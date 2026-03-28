@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="TenderAI.API/TenderAI.API.csproj" />
+  <Project Path="TenderAI.Core/TenderAI.Core.csproj" />
+  <Project Path="TenderAI.Infrastructure/TenderAI.Infrastructure.csproj" />
+</Solution>

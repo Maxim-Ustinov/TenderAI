@@ -1,0 +1,10 @@
+using TenderAI.Core.Entities;
+public class SearchProfileDTO
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public string? RawQuery { get; set; }
+    public string? ParsedParams { get; set; }
+    public bool IsActive { get; set; }
+    public DateTime CreatedAt { get; set; }
+}

@@ -1,0 +1,14 @@
+# Build outputs
+**/bin/
+**/obj/
+
+# Secrets
+**/appsettings.Development.json
+**/appsettings.json
+
+# IDE
+.vs/
+.vscode/
+*.user
+
+# Hangfire
