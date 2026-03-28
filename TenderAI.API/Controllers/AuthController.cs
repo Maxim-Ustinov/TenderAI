@@ -12,9 +12,9 @@ public class AuthController : ControllerBase
         _authService = authService;
     }
     [HttpPost("register")]
-    public IActionResult Register(string email, string name, string password)
+    public IActionResult Register([FromBody] RegisterRequest request)
     {
-        var result = _authService.Register(email, name, password);
+        var result = _authService.Register(request.Email, request.Name, request.Password);
         return Ok(new
     {
             Token = result.Token,
@@ -29,9 +29,9 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("login")]
-    public IActionResult Login(string email, string password)
+    public IActionResult Login([FromBody] LoginRequest request)
     {
-        var result = _authService.Login(email, password);
+        var result = _authService.Login(request.Email, request.Password);
         if (result == null)
         {
             return BadRequest("Неверный Email или пароль");
