@@ -1,0 +1,13 @@
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/bin/Debug/net10.0/TenderAI.Core.deps.json
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/bin/Debug/net10.0/TenderAI.Core.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/bin/Debug/net10.0/TenderAI.Core.pdb
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/TenderAI.Core.GeneratedMSBuildEditorConfig.editorconfig
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/TenderAI.Core.AssemblyInfoInputs.cache
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/TenderAI.Core.AssemblyInfo.cs
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/TenderAI.Core.csproj.CoreCompileInputs.cache
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/TenderAI.Core.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/refint/TenderAI.Core.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/TenderAI.Core.pdb
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/ref/TenderAI.Core.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/TenderAI.Core.csproj.AssemblyReference.cache
+/home/Maxim_Ustinov/SmartTender/TenderAI.Core/obj/Debug/net10.0/TenderAI.Core.sourcelink.json

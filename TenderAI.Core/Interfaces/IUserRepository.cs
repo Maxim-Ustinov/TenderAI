@@ -6,5 +6,7 @@ namespace TenderAI.Core.Interfaces
     {
         void Add(User user);
         User GetByEmail(string email);
+        void UpdateNotifications(Guid userId, bool enabled);
+        List<User> GetUsersWithNotifications();
     }
 }

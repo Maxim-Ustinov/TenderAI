@@ -16,10 +16,10 @@ public class SearchController : ControllerBase
         _searchProfileService = searchProfileService;
     }
     [HttpPost("Create")]
-    public IActionResult CreateProfile([FromBody] string rawQuery)
+    public async Task<IActionResult> CreateProfile([FromBody] string rawQuery)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var createProfile = _searchProfileService.CreateProfile(userId, rawQuery);
+        var createProfile = await _searchProfileService.CreateProfile(userId, rawQuery);
         return Ok(new SearchProfileDTO
         {
             Id = createProfile.Id,
@@ -36,7 +36,16 @@ public class SearchController : ControllerBase
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         var allProfiles = _searchProfileService.GetByUserId(userId);
-        return Ok(allProfiles);
+        var result = allProfiles.Select(p => new SearchProfileDTO
+        {
+            Id = p.Id,
+            UserId = p.UserId,
+            RawQuery = p.RawQuery,
+            ParsedParams = p.ParsedParams,
+            IsActive = p.IsActive,
+            CreatedAt = p.CreatedAt
+        }).ToList();
+        return Ok(result);
     }
 
     [HttpDelete("{id}")]

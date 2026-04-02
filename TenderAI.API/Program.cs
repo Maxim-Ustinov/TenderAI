@@ -23,6 +23,9 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<Parser>();
 builder.Services.AddScoped<ISearchRepository, SearchRepository>();
 builder.Services.AddScoped<SearchProfileService>();
+builder.Services.AddScoped<GptService>();
+builder.Services.AddScoped<ITenderRepository, TenderRepository>();
+builder.Services.AddScoped<TenderService>();
 
 builder.Services.AddAuthentication("Bearer")
 .AddJwtBearer(options =>

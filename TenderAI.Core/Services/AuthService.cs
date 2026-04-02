@@ -64,7 +64,7 @@ namespace TenderAI.Core.Services
 
             var claims = new[]
             {
-                new Claim("userId", user.Id.ToString()),
+                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new Claim("email", user.Email)
             };
 

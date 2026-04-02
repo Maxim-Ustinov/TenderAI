@@ -7,5 +7,6 @@ namespace TenderAI.Core.Entities
         public string Email { get; set; }
         public string PasswordHash { get; set; }
         public string Name { get; set; }
+        public bool NotificationsEnabled { get; set; } = true;
     }
 }

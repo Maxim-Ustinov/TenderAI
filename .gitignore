@@ -1,10 +1,10 @@
 # Build outputs
-**/bin/
-**/obj/
+/bin/
+/obj/
 
 # Secrets
-**/appsettings.Development.json
-**/appsettings.json
+/appsettings.Development.json
+/appsettings.json
 
 # IDE
 .vs/

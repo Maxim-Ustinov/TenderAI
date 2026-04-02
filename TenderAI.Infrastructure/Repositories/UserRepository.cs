@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Infrastructure.Database;
@@ -21,6 +20,19 @@ namespace TenderAI.Infrastructure.Repositories
         public User GetByEmail(string email)
         {
             return _db.Users.FirstOrDefault(u => u.Email == email);
+        }
+
+        public void UpdateNotifications(Guid userId, bool enabled)
+        {
+            var user = _db.Users.FirstOrDefault(u => u.Id == userId);
+            if (user == null) return;
+            user.NotificationsEnabled = enabled;
+            _db.SaveChanges();
+        }
+
+        public List<User> GetUsersWithNotifications()
+        {
+            return _db.Users.Where(u => u.NotificationsEnabled == true).ToList();
         }
     }
 }
