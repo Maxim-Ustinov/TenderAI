@@ -23,6 +23,7 @@ public class AuthController : ControllerBase
                 Id = result.User.Id,
                 Email = result.User.Email,
                 Name = result.User.Name,
+                NotificationsEnabled = true,
                 CreatedAt = result.User.CreatedAt
             }
         });
@@ -46,6 +47,7 @@ public class AuthController : ControllerBase
                     Id = result.User.Id,
                     Email = result.User.Email,
                     Name = result.User.Name,
+                    NotificationsEnabled = result.User.NotificationsEnabled,
                     CreatedAt = result.User.CreatedAt
                 }
             });

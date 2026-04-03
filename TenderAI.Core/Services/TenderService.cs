@@ -28,7 +28,8 @@ namespace TenderAI.Core.Services
             (!deserializatedParams.Stage.Any() || (t.Stage != null && deserializatedParams.Stage.Contains(t.Stage))) &&
             (!deserializatedParams.RegionCodes.Any() || (t.RegionCode != null && deserializatedParams.RegionCodes.Contains(t.RegionCode))) &&
             (deserializatedParams.PriceFrom == null || t.Budget >= deserializatedParams.PriceFrom) &&
-            (deserializatedParams.PriceTo == null || t.Budget <= deserializatedParams.PriceTo)
+            (deserializatedParams.PriceTo == null || t.Budget <= deserializatedParams.PriceTo) &&
+            (string.IsNullOrEmpty(deserializatedParams.MinProfitability) || t.TenderScore != null && t.TenderScore.Profitability == deserializatedParams.MinProfitability)
             ).ToList();
                 result.AddRange(filtered);
             }

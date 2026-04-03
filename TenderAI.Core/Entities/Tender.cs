@@ -13,6 +13,7 @@ namespace TenderAI.Core.Entities
     public string? Url { get; set; }
     public string? LawType { get; set; }    
     public string? Stage { get; set; }    
+    public TenderScore? TenderScore { get; set ;}
     public DateTime? PublishedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
     }

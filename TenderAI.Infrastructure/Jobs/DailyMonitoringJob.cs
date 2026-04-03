@@ -8,16 +8,18 @@ namespace TenderAI.Infrastructure.Jobs
     {
         private readonly TenderService _tenderService;
         private readonly IUserRepository _userRepository;
-        private readonly ISearchRepository _searchRepository;
-        private readonly ITenderRepository _tenderRepository;
         private readonly IAlertRepository _alertRepository;
-        public DailyMonitoringJobs(TenderService tenderService,IUserRepository userRepository, ISearchRepository searchRepository, ITenderRepository tenderRepository, IAlertRepository alertRepository)
+        private readonly IScoreRepository _scoreRepository;
+        private readonly ITenderRepository _tenderRepository;
+        private readonly GptService _gptService;
+        public DailyMonitoringJobs(TenderService tenderService,IUserRepository userRepository, IAlertRepository alertRepository, IScoreRepository scoreRepository, ITenderRepository tenderRepository, GptService gptService)
         {
             _tenderService = tenderService;
             _userRepository = userRepository;
-            _searchRepository = searchRepository;
-            _tenderRepository = tenderRepository;
             _alertRepository = alertRepository;
+            _scoreRepository = scoreRepository;
+            _tenderRepository = tenderRepository;
+            _gptService = gptService;
         }
         public async Task run()
         {
@@ -37,6 +39,20 @@ namespace TenderAI.Infrastructure.Jobs
                             SentAt = DateTime.UtcNow
                         });
                     }
+                }
+            }
+            await ScoreNewTenders();
+        }
+    
+        private async Task ScoreNewTenders()
+        {
+            var allTenders = _tenderRepository.GetAll();
+            foreach(var tender in allTenders)
+            {
+                if(_scoreRepository.GetByTenderId(tender.Id) == null)
+                {
+                    var score = await _gptService.ScoreTender(tender);
+                    _scoreRepository.Add(score);
                 }
             }
         }

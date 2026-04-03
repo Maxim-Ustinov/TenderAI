@@ -3,6 +3,7 @@ using TenderAI.Core.Interfaces;
 using Microsoft.Extensions.Configuration;
 using OpenAI;
 using OpenAI.Chat;
+using System.Text.Json;
 
 namespace TenderAI.Core.Services
 {
@@ -51,6 +52,49 @@ namespace TenderAI.Core.Services
             };
     var response = await chat.CompleteChatAsync(messages);
             return """{"keywords": ["тест"], "regionCodes": [], "priceFrom": null, "priceTo": null, "okpdCodes": []}""";
+        }
+        public async Task<TenderScore> ScoreTender(Tender score)
+        {
+            var userMessage = $"""
+            Название: {score.Title}
+            Бюджет: {score.Budget} руб
+            Заказчик: {score.CustomerName}
+            Регион: {score.RegionCode}
+            Дедлайн: {score.Deadline}
+            """;
+            var client = new OpenAIClient(_configuration["OpenAI:ApiKey"]);
+            var chat = client.GetChatClient("gpt-4o-mini");
+            var messages = new List<ChatMessage>
+            {
+                new SystemChatMessage (""" 
+                Ты эксперт по госзакупкам в России.
+                Оцени тендер для малого бизнеса.
+                Тендер:
+            - Название: {title}
+            - Бюджет: {budget} руб
+            - Заказчик: {customer}
+            - Регион: {region}
+            - Дедлайн: {deadline}
+            - Среднее участников в похожих: {avg_participants}
+            - Средний процент снижения цены: {avg_price_drop}%
+
+        Верни ТОЛЬКО валидный JSON:
+   {
+      "profitability": "high|medium|low",
+      "competition": "high|medium|low",
+      "win_chance": "high|medium|low",
+      "reasoning": "2-3 предложения на русском почему стоит или не стоит участвовать"
+   }
+   """),
+   new UserChatMessage(userMessage)
+            };
+        var response = await chat.CompleteChatAsync(messages);
+        var json = response.Value.Content[0].Text;
+        var tenderScore = JsonSerializer.Deserialize<TenderScore>(json);
+        tenderScore.Id = Guid.NewGuid();
+        tenderScore.TenderId = score.Id;
+        tenderScore.CreatedAt = DateTime.UtcNow;
+        return tenderScore; 
         }
     }
 }

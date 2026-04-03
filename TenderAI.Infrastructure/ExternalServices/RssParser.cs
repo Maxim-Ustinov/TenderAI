@@ -19,7 +19,7 @@ namespace TenderAI.Infrastructure.ExternalServices
                 {
                     var client = new HttpClient();
                     var response = await client.GetStringAsync("https://zakupki.gov.ru/epz/order/extendedsearch/rss.html");
-                //  https://zakupki.gov.ru/epz/order/extendedsearch/rss.html - Ссылка на RSS
+                    https://zakupki.gov.ru/epz/order/extendedsearch/rss.html - Ссылка на RSS
                     return response;
                 }
         */

@@ -14,7 +14,7 @@ namespace TenderAI.Infrastructure.Repositories
         }
         public List<Tender> GetAll()
         {
-            return _db.Tenders.ToList();
+            return _db.Tenders.Include(t => t.TenderScore).ToList();
         }
     }
 }
