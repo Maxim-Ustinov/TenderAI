@@ -19,6 +19,9 @@ namespace TenderAI.Core.Services
         }
         public AuthResult Register(string email, string name, string password)
         {
+            var existing = _userRepository.GetByEmail(email);
+            if (existing != null)
+            throw new Exception("Email already exists");
             var user = new User
             {
                 Id = Guid.NewGuid(),
