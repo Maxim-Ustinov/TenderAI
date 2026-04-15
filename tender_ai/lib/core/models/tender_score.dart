@@ -20,5 +20,4 @@ class TenderScore
     reasoning: json['reasoning'],
   );
 }
-
 }

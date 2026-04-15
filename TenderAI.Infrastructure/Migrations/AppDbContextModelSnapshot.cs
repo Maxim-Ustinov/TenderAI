@@ -86,6 +86,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("Name")
+                        .HasColumnType("text");
+
                     b.Property<string>("ParsedParams")
                         .HasColumnType("text");
 
@@ -175,7 +178,8 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TenderId");
+                    b.HasIndex("TenderId")
+                        .IsUnique();
 
                     b.ToTable("TenderScores");
                 });
@@ -253,12 +257,17 @@ namespace TenderAI.Infrastructure.Migrations
             modelBuilder.Entity("TenderAI.Core.Entities.TenderScore", b =>
                 {
                     b.HasOne("TenderAI.Core.Entities.Tender", "Tender")
-                        .WithMany()
-                        .HasForeignKey("TenderId")
+                        .WithOne("TenderScore")
+                        .HasForeignKey("TenderAI.Core.Entities.TenderScore", "TenderId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
                     b.Navigation("Tender");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.Tender", b =>
+                {
+                    b.Navigation("TenderScore");
                 });
 #pragma warning restore 612, 618
         }

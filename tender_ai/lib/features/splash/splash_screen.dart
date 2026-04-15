@@ -12,7 +12,8 @@ class SplashScreen extends StatefulWidget
   _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>{
+class _SplashScreenState extends State<SplashScreen>
+{
     @override
   void initState() {
     super.initState();
@@ -27,7 +28,7 @@ class _SplashScreenState extends State<SplashScreen>{
       context.go('/login');
     } else 
     {
-      context.go('/tenders');
+      context.go('/home');
     }
   }
   @override 

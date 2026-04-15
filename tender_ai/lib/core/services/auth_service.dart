@@ -6,17 +6,21 @@ class AuthService
 
   Future<String?> login(String email, String password) async
   {
+    print('login called with $email');
     try 
     {
+    print('sending request...');
     final response = await apiClient.post('/api/auth/login', 
     {
       'email': email,
       'password': password
     });
+    print('response received: ${response.data}');
     return response.data['token'];
   } 
   catch(e) 
   {
+    print('login error: $e');
     return null;
   }
 }

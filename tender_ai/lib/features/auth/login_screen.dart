@@ -28,6 +28,7 @@ class LoginScreen extends StatefulWidget
       TextField(controller: passwordController),
       ElevatedButton(onPressed:() async {
         final token = await authService.login(emailController.text, passwordController.text);
+        print('token: $token');
         if(token == null)
         {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -36,7 +37,9 @@ class LoginScreen extends StatefulWidget
           return;
         }
         await tokenStorage.saveToken(token);
-        context.go('/tenders');
+        print('token saved');
+        if (!mounted) return;
+        context.go('/home');
       },
       child: Text('Войти'),
       ),

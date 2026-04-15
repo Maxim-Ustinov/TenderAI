@@ -28,4 +28,8 @@ class ApiClient
   Future<Response> get(String path) async {
     return await dio.get(path);
   }
+
+  Future<Response> delete(String path) async {
+    return await dio.delete(path);
+  }
 }

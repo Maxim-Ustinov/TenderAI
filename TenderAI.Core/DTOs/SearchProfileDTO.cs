@@ -1,6 +1,7 @@
 using TenderAI.Core.Entities;
 public class SearchProfileDTO
 {
+    public string? Name { get; set; }
     public Guid Id { get; set; }
     public Guid UserId { get; set; }
     public string? RawQuery { get; set; }

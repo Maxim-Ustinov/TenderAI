@@ -12,10 +12,12 @@ namespace TenderAI.Core.Services
     {
         private readonly IUserRepository _userRepository;
         private readonly IConfiguration _configuration;
-        public AuthService(IUserRepository userRepository, IConfiguration configuration)
+        private readonly ISearchRepository _searchRepository;
+        public AuthService(IUserRepository userRepository, IConfiguration configuration, ISearchRepository searchRepository)
         {
             _userRepository = userRepository;
             _configuration = configuration;
+            _searchRepository = searchRepository;
         }
         public AuthResult Register(string email, string name, string password)
         {
@@ -32,6 +34,15 @@ namespace TenderAI.Core.Services
                 CreatedAt = DateTime.UtcNow
             };
             _userRepository.Add(user);
+            _searchRepository.Add(new SearchProfile
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                RawQuery = "Все профили",
+                ParsedParams = "{\"keywords\":[],\"regionCodes\":[],\"stage\":[],\"lawType\":[],\"minProfitability\":null,\"priceFrom\":null,\"priceTo\":null}",
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            });
             return new AuthResult
             {
                 Token = GenerateToken(user),

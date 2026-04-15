@@ -1,0 +1,44 @@
+import 'package:tender_ai/core/api/api_client.dart';
+import 'package:tender_ai/core/models/search_profile.dart';
+
+class SearchService 
+{
+   final ApiClient apiClient = ApiClient();
+
+    Future <List<SearchProfile>> getProfiles() async
+    {
+      final response = await apiClient.get('/api/search/GetProfiles');
+      final list = response.data as List;
+      return list.map((json) => SearchProfile.fromJson(json)).toList();
+    }
+
+    Future <bool> createProfile(String rawQuery) async
+    {
+      try
+      {
+
+      await apiClient.post('/api/search/Create',
+      {
+        "rawQuery": rawQuery,
+      });
+      return true;
+      }
+      catch(e)
+      {
+        return false;
+      }
+    }
+
+    Future<bool> deleteProfile(String id) async
+    {
+      try
+      {
+      await apiClient.delete('/api/search/$id');
+      return true;
+      }
+      catch(e)
+      {
+        return false;
+      }
+    }
+}

@@ -31,23 +31,38 @@ class _RegisterScreenState extends State<RegisterScreen>
       TextField(controller: emailController),
       TextField(controller: passwordController),
       ElevatedButton(onPressed: () async
-      {
-        final registration = await authService.register(nameController.text, emailController.text, passwordController.text);
-        if(registration == true)
-        { 
-        final token = await authService.login(emailController.text, passwordController.text);
-        await tokenStorage.saveToken(token!);
-        context.go('/tenders');
-        }
-        else 
-        {
-          ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Пользователь с таким Email уже зарегистрирован.')),
-          );
-          return;
-        }
-      },
-      child: Text('Зарегистрироваться'),)
+{
+  final registration = await authService.register(
+    nameController.text, 
+    emailController.text, 
+    passwordController.text
+  );
+  print('registration: $registration');
+  
+  if (registration == true) { 
+    print('calling login...');
+    final loginService = AuthService();
+    final token = await loginService.login(emailController.text, passwordController.text);
+    print('token received: $token');
+    if (token == null) {
+      print('ERROR: token is null after successful registration!');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ошибка входа после регистрации')),
+      );
+      return;
+    }
+    
+    await tokenStorage.saveToken(token);
+    if (!mounted) return;
+    context.go('/home');
+  } else {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Пользователь с таким Email уже зарегистрирован.')),
+    );
+  }
+},
+child: Text('Зарегистрироваться'),)
       ],
       ),
     );

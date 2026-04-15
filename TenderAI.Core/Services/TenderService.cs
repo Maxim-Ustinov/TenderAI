@@ -14,9 +14,11 @@ namespace TenderAI.Core.Services
             _searchRepository = searchRepository;
         }
 
-        public List<Tender> GetTendersForUser(Guid userId)
+        public List<Tender> GetTendersForUser(Guid userId, Guid? profileId)
         {
-            var searchProfiles = _searchRepository.GetByUserId(userId);
+            var searchProfiles = profileId == null 
+            ? _searchRepository.GetByUserId(userId)
+            : _searchRepository.GetByUserId(userId).Where(p =>p.Id == profileId).ToList();
             var tenders = _tenderRepository.GetAll();
             var result = new List<Tender>();
             foreach (var profile in searchProfiles)

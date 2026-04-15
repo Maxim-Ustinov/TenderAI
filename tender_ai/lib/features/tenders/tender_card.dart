@@ -11,8 +11,8 @@ class TenderCard extends StatelessWidget {
     {
       case 'high' : return Colors.green;
       case 'medium' : return Colors.orange;
-      default: return Colors.red
-;    }
+      default: return Colors.red;
+    }
   }
   
   @override
@@ -31,18 +31,18 @@ class TenderCard extends StatelessWidget {
               ),
               child: Text(
                 "${tender.tenderscore?.profitability}",
-                style: TextStyle(color: Colors.white, fontSize: 12),
+                style: TextStyle(fontSize: 12),
               ),
             ),
             ],
             ),
             Text(
               "${tender.title}",
-              style: TextStyle(color: Colors.white, fontSize:10),
+              style: TextStyle(fontSize:10),
             ),
             Text(
               "${tender.budget}",
-              style: TextStyle(color: Colors.white, fontSize: 10),
+              style: TextStyle(fontSize: 10),
             ),
             Row(
               children: [
@@ -54,11 +54,11 @@ class TenderCard extends StatelessWidget {
             ),
             Text(
               "${tender.customerName}",
-              style: TextStyle(fontSize:12, color: Colors.white),
+              style: TextStyle(fontSize:12),
             ),
             Text(
               "${tender.deadLine}",
-              style: TextStyle(fontSize:12, color: Colors.white),
+              style: TextStyle(fontSize:12),
             ),
           ],
         ),

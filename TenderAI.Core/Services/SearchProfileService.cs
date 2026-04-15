@@ -16,6 +16,7 @@ namespace TenderAI.Core.Services
         {
             var createProfile = new SearchProfile
             {
+                Name = rawQuery,
                 Id = Guid.NewGuid(),
                 RawQuery = rawQuery,
                 ParsedParams = await _gptService.ParseQuery(rawQuery),
