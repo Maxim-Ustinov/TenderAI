@@ -33,9 +33,22 @@ namespace TenderAI.Core.Services
             return searchProfile;
         }
 
-        public void DeleteProfile(Guid id)
+        public void DeleteProfile(Guid id, Guid userId)
         {
             _searchRepository.Delete(id);
+            if(!_searchRepository.GetByUserId(userId).Any())
+            {
+                _searchRepository.Add(new SearchProfile
+            {
+                Name = "Все тендеры",
+                Id = Guid.NewGuid(),
+                UserId = userId,
+                RawQuery = "Все тендеры",
+                ParsedParams = "{\"keywords\":[],\"regionCodes\":[],\"stage\":[],\"lawType\":[],\"minProfitability\":null,\"priceFrom\":null,\"priceTo\":null}",
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            });
+            }
         }
     }
 }

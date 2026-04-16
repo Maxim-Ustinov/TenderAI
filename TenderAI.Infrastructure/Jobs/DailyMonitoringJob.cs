@@ -26,7 +26,7 @@ namespace TenderAI.Infrastructure.Jobs
             var users = _userRepository.GetUsersWithNotifications();
             foreach (var user in users)
             {
-                var tenders = _tenderService.GetTendersForUser(user.Id);
+                var tenders = _tenderService.GetTendersForUser(user.Id, null);
                 foreach (var tender in tenders)
                 {
                     if(!_alertRepository.Exists(user.Id, tender.Id))

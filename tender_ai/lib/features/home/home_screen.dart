@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:tender_ai/features/profile/profile_screen.dart';
+import 'package:tender_ai/features/account/account_screen.dart';
 import 'package:tender_ai/features/tenders/tenders_screen.dart';
-import 'package:tender_ai/features/search/search_screen.dart';
+import 'package:tender_ai/features/profile/profile_screen.dart';
 
 class HomeScreen extends StatefulWidget
 {
@@ -25,7 +25,7 @@ class _HomeScreenState extends State<HomeScreen>
       body:[
         TendersScreen(),
         SearchScreen(),
-        ProfileScreen(),
+        AccountScreen(),
       ][_currentIndex],
       bottomNavigationBar: BottomNavigationBar(
       currentIndex: _currentIndex,
@@ -38,8 +38,8 @@ class _HomeScreenState extends State<HomeScreen>
       },
       items: [
     BottomNavigationBarItem(icon: Icon(Icons.list), label: 'Тендеры'),
-    BottomNavigationBarItem(icon: Icon(Icons.search), label: 'Поиск'),
-    BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Профиль'),      
+    BottomNavigationBarItem(icon: Icon(Icons.manage_search), label: 'Профили'),
+    BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Аккаунт'),      
     ],
     ));
   }

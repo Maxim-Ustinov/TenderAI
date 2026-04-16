@@ -4,6 +4,7 @@ import 'package:tender_ai/features/splash/splash_screen.dart';
 import 'package:tender_ai/features/auth/login_screen.dart';
 import 'package:tender_ai/features/auth/register_screen.dart';
 import 'package:tender_ai/features/home/home_screen.dart';
+import 'package:tender_ai/core/storage/token_storage.dart';
 
 final router = GoRouter(
   routes: [
@@ -25,22 +26,36 @@ final router = GoRouter(
     ),
   ],
 );
-
-void main() {
+final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
+void main() async
+ {
+  WidgetsFlutterBinding.ensureInitialized();
+  final savedTheme = await TokenStorage().getTheme();
+  if (savedTheme == 'dark')
+  {
+    themeNotifier.value = ThemeMode.dark;
+  }
   runApp(const MyApp());
-}
+ }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeNotifier,
+      builder: (context, themeMode, child) {
     return MaterialApp.router(
       routerConfig: router,
       title: 'TenderAI',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
       ),
+        darkTheme: ThemeData.dark(),
+        themeMode: themeMode,
+    );
+      },
     );
   }
 }

@@ -1,5 +1,5 @@
 import 'package:tender_ai/core/models/search_profile.dart';
-import 'package:tender_ai/core/services/search_service.dart';
+import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 

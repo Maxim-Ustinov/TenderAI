@@ -22,6 +22,7 @@ public class SearchController : ControllerBase
         var createProfile = await _searchProfileService.CreateProfile(userId, rawQuery);
         return Ok(new SearchProfileDTO
         {
+            Name = createProfile.Name,
             Id = createProfile.Id,
             UserId = createProfile.UserId,
             CreatedAt = createProfile.CreatedAt,
@@ -38,6 +39,7 @@ public class SearchController : ControllerBase
         var allProfiles = _searchProfileService.GetByUserId(userId);
         var result = allProfiles.Select(p => new SearchProfileDTO
         {
+            Name = p.Name,
             Id = p.Id,
             UserId = p.UserId,
             RawQuery = p.RawQuery,
@@ -51,7 +53,8 @@ public class SearchController : ControllerBase
     [HttpDelete("{id}")]
     public IActionResult DeleteProfile(Guid id)
     {
-        _searchProfileService.DeleteProfile(id);
+        var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        _searchProfileService.DeleteProfile(id, userId);
         return NoContent();
     }
 }

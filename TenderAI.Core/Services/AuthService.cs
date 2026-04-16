@@ -36,9 +36,10 @@ namespace TenderAI.Core.Services
             _userRepository.Add(user);
             _searchRepository.Add(new SearchProfile
             {
+                Name = "Все тендеры",
                 Id = Guid.NewGuid(),
                 UserId = user.Id,
-                RawQuery = "Все профили",
+                RawQuery = "Все тендеры",
                 ParsedParams = "{\"keywords\":[],\"regionCodes\":[],\"stage\":[],\"lawType\":[],\"minProfitability\":null,\"priceFrom\":null,\"priceTo\":null}",
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow
