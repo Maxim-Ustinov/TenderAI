@@ -89,6 +89,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("Name")
                         .HasColumnType("text");
 
+                    b.Property<bool>("NotificationsEnabled")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("ParsedParams")
                         .HasColumnType("text");
 

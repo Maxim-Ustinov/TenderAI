@@ -26,5 +26,17 @@ namespace TenderAI.Infrastructure.Repositories
         {
             _db.SearchProfiles.Where(sp => sp.Id == id).ExecuteDelete();
         }
+
+        public SearchProfile Update(SearchProfile profile)
+        {
+            _db.SearchProfiles.Update(profile);
+            _db.SaveChanges();
+            return profile;
+        }
+
+        public SearchProfile? GetById(Guid id)
+        {
+            return _db.SearchProfiles.FirstOrDefault(sp => sp.Id == id);
+        }
     }
 }

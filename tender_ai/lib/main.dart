@@ -27,6 +27,9 @@ final router = GoRouter(
   ],
 );
 final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
+final ValueNotifier<int> tabIndexNotifier = ValueNotifier(0);
+final ValueNotifier<String?> selectedProfileIdNotifier = ValueNotifier(null);
+
 void main() async
  {
   WidgetsFlutterBinding.ensureInitialized();

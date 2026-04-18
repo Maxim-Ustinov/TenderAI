@@ -1,13 +1,13 @@
 import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 
-class SearchProfileCard extends StatelessWidget
+class ProfileCard extends StatelessWidget
 {
   final SearchProfile searchProfile;
   final SearchService searchService;
-  const SearchProfileCard ({super.key, required this.searchProfile, required this.searchService});
+  final VoidCallback? onTap;
+  const ProfileCard ({super.key, required this.searchProfile, required this.searchService, this.onTap,});
 
   @override
   Widget build(BuildContext context)
@@ -33,10 +33,7 @@ class SearchProfileCard extends StatelessWidget
         );
         },
           ),
-          onTap: () 
-        {
-          context.go('/home');
-        },
+          onTap: onTap,
           ),
       ),
     );

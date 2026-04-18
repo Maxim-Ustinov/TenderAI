@@ -24,8 +24,17 @@ class LoginScreen extends StatefulWidget
     return Scaffold(
       body: Center(child: Column(mainAxisAlignment: MainAxisAlignment.center,
       children: [
-      TextField(controller: emailController), 
-      TextField(controller: passwordController),
+      TextField(controller: emailController,
+      decoration: InputDecoration(
+        labelText: 'Email',
+        border: OutlineInputBorder(),
+      ),), 
+      SizedBox(height: 16),
+      TextField(controller: passwordController,
+      decoration: InputDecoration(
+        labelText: 'Пароль',
+        border: OutlineInputBorder(),
+      ),),
       ElevatedButton(onPressed:() async {
         final token = await authService.login(emailController.text, passwordController.text);
         print('token: $token');
@@ -43,12 +52,13 @@ class LoginScreen extends StatefulWidget
       },
       child: Text('Войти'),
       ),
+      SizedBox(height: 10),
       TextButton(
         onPressed: () {
           context.go('/register');
         },
         child: Text('Нет аккаунта? Зарегистрироваться'),
-      )
+      ),
       ],
       ),
       )

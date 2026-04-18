@@ -27,25 +27,34 @@ class _RegisterScreenState extends State<RegisterScreen>
       appBar: AppBar(title: Text('Регистрация')),
       body: Column(mainAxisAlignment: MainAxisAlignment.center,
       children:[
-      TextField(controller: nameController),
-      TextField(controller: emailController),
-      TextField(controller: passwordController),
+      TextField(controller: nameController,
+      decoration: InputDecoration(
+        labelText: 'Имя пользователя',
+        border: OutlineInputBorder(),
+      ),),
+      SizedBox(height: 16),
+      TextField(controller: emailController,
+      decoration: InputDecoration(
+        labelText: 'Email',
+        border: OutlineInputBorder(),
+      ),),
+      SizedBox(height: 16),
+      TextField(controller: passwordController,
+      decoration: InputDecoration(
+        labelText: 'Пароль',
+        border: OutlineInputBorder(),
+      ),),
       ElevatedButton(onPressed: () async
 {
   final registration = await authService.register(
     nameController.text, 
     emailController.text, 
     passwordController.text
-  );
-  print('registration: $registration');
-  
+  );  
   if (registration == true) { 
-    print('calling login...');
     final loginService = AuthService();
     final token = await loginService.login(emailController.text, passwordController.text);
-    print('token received: $token');
     if (token == null) {
-      print('ERROR: token is null after successful registration!');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Ошибка входа после регистрации')),
@@ -62,7 +71,14 @@ class _RegisterScreenState extends State<RegisterScreen>
     );
   }
 },
-child: Text('Зарегистрироваться'),)
+      child: Text('Зарегистрироваться'),),
+      SizedBox(height: 10),
+      TextButton(
+        onPressed: () {
+          context.go('/login');
+        },
+        child: Text('Уже есть аккаунт? Войти'),
+      ),
       ],
       ),
     );

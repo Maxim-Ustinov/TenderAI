@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:tender_ai/features/account/account_screen.dart';
 import 'package:tender_ai/features/tenders/tenders_screen.dart';
 import 'package:tender_ai/features/profile/profile_screen.dart';
+import 'package:tender_ai/main.dart';
 
 class HomeScreen extends StatefulWidget
 {
@@ -16,31 +17,29 @@ class HomeScreen extends StatefulWidget
 
 class _HomeScreenState extends State<HomeScreen>
 {
-  int _currentIndex = 0;
   @override
   Widget build(BuildContext context)
   {
-    return Scaffold
-    (
+    return ValueListenableBuilder<int>(
+      valueListenable: tabIndexNotifier,
+      builder: (context, currentIndex, child) {
+        return Scaffold(
       body:[
         TendersScreen(),
-        SearchScreen(),
+        ProfileScreen(),
         AccountScreen(),
-      ][_currentIndex],
+      ][currentIndex],
       bottomNavigationBar: BottomNavigationBar(
-      currentIndex: _currentIndex,
-      onTap: (index) 
-      {
-        setState(()
-        {
-          _currentIndex = index;
-        });
-      },
+      currentIndex: currentIndex,
+      onTap: (index) => tabIndexNotifier.value = index,
       items: [
     BottomNavigationBarItem(icon: Icon(Icons.list), label: 'Тендеры'),
     BottomNavigationBarItem(icon: Icon(Icons.manage_search), label: 'Профили'),
     BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Аккаунт'),      
     ],
-    ));
+      ),
+        );
+      },
+      );
   }
 }

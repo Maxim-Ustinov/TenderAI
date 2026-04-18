@@ -5,14 +5,14 @@ class SearchService
 {
    final ApiClient apiClient = ApiClient();
 
-    Future <List<SearchProfile>> getProfiles() async
+    Future<List<SearchProfile>> getProfiles() async
     {
       final response = await apiClient.get('/api/search/GetProfiles');
       final list = response.data as List;
       return list.map((json) => SearchProfile.fromJson(json)).toList();
     }
 
-    Future <bool> createProfile(String rawQuery) async
+    Future<bool> createProfile(String rawQuery) async
     {
       try
       {
@@ -39,6 +39,19 @@ class SearchService
       catch(e)
       {
         return false;
+      }
+    }
+
+    Future<SearchProfile?> updateProfile(String id, Map<String, dynamic> body) async
+    {
+      try
+      {
+        final response = await apiClient.put('/api/search/$id', body);
+        return SearchProfile.fromJson(response.data);
+      }
+      catch(e)
+      {
+        return null;
       }
     }
 }

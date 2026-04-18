@@ -50,6 +50,19 @@ namespace TenderAI.Core.Services
             });
             }
         }
+
+        public SearchProfile UpdateProfile(Guid id, UpdateSearchProfileDTO profileDTO)
+        {
+            var profile = _searchRepository.GetById(id);
+            if(profile == null)
+            {
+                throw new Exception("Profile not found");
+            }
+            profile.Name = profileDTO.Name ?? profile.Name;
+            profile.ParsedParams = profileDTO.ParsedParams ?? profile.ParsedParams;
+            profile.NotificationsEnabled = profileDTO.NotificationsEnabled;
+            return _searchRepository.Update(profile);
+        }
     }
 }
 

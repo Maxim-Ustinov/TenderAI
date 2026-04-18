@@ -2,16 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/features/profile/profile_card.dart';
+import 'package:tender_ai/main.dart';
 
-class SearchScreen extends StatefulWidget
+class ProfileScreen extends StatefulWidget
 {
-  const SearchScreen({super.key});
+  const ProfileScreen({super.key});
 
   @override
-  State<SearchScreen> createState() =>
-  _SearchScreenState();
+  State<ProfileScreen> createState() =>
+  _ProfileScreenState();
 }
-  class _SearchScreenState extends State<SearchScreen>
+  class _ProfileScreenState extends State<ProfileScreen>
   {
     final rawQueryController = TextEditingController();
     final SearchService searchService = SearchService();
@@ -71,9 +72,16 @@ class SearchScreen extends StatefulWidget
         itemCount: profiles.length,
         itemBuilder:(context, index) 
         {
-          return SearchProfileCard(searchProfile: profiles[index], searchService: searchService);
+          return ProfileCard(
+              searchProfile: profiles[index],
+              searchService: searchService,
+              onTap: () {
+                selectedProfileIdNotifier.value = profiles[index].id;
+                tabIndexNotifier.value = 0;
+              },
+            );
         }
-        ),
-      );
+      ),
+          );
+        }
   }
-}

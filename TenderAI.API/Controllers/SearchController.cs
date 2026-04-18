@@ -3,6 +3,7 @@ using TenderAI.Core.Services;
 using TenderAI.Core.Entities;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
+using TenderAI.Core.Interfaces;
 
 [ApiController]
 [Route("api/search")]
@@ -56,5 +57,12 @@ public class SearchController : ControllerBase
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         _searchProfileService.DeleteProfile(id, userId);
         return NoContent();
+    }
+
+    [HttpPut("{id}")]
+    public IActionResult UpdateProfile(Guid id, [FromBody] UpdateSearchProfileDTO profileDTO)
+    {
+        var  updated = _searchProfileService.UpdateProfile(id, profileDTO);
+        return Ok(updated);
     }
 }

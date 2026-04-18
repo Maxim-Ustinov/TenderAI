@@ -32,4 +32,8 @@ class ApiClient
   Future<Response> delete(String path) async {
     return await dio.delete(path);
   }
+
+  Future<Response> put(String path, Map<String, dynamic> data) async {
+    return await dio.put(path, data: data);
+  }
 }

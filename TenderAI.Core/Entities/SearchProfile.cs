@@ -10,5 +10,6 @@ namespace TenderAI.Core.Entities
         public string? ParsedParams { get; set; }
         public bool IsActive { get; set; }
         public DateTime CreatedAt { get; set; }
+        public bool NotificationsEnabled { get; set; } = false;
     }
 }
