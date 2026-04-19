@@ -1,10 +1,12 @@
 import 'package:tender_ai/core/api/api_client.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
+import 'package:dio/dio.dart';
 
 class AuthService 
 {
   final ApiClient apiClient = ApiClient();
   final TokenStorage tokenStorage = TokenStorage();
+
   Future<String?> login(String email, String password) async
   {
     try 
@@ -24,7 +26,7 @@ class AuthService
     return null;
   }
 }
-  Future<bool> register(String name, String email, String password) async 
+  Future<String?> register(String name, String email, String password) async 
   {
     try 
     {
@@ -35,12 +37,29 @@ class AuthService
         'password': password,
     }
     );
-    return true;
+    return null;
     } 
-    catch(e) 
+    on DioException catch(e) 
     {
-      print(e);
-      return false;
+      if (e.response?.statusCode == 400)
+      {
+        final errors = e.response?.data['errors'] as Map<String, dynamic>?;
+        if (errors != null && errors.isNotEmpty)
+        {
+          final firstField = errors.values.first;
+          return (firstField as List).first.toString();
+        }
+        return 'Неверные данные';
+      }
+      if (e.response?.statusCode == 409)
+      {
+        return 'Email уже занят';
+      }
+      return 'Ошибка сети';
+    }
+    catch(e)
+    {
+      return 'Ошибка: $e';
     }
   } 
 }

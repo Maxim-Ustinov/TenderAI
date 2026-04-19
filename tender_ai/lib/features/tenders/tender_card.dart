@@ -3,7 +3,8 @@ import 'package:tender_ai/core/models/tender.dart';
 
 class TenderCard extends StatelessWidget {
   final Tender tender;
-  const TenderCard({super.key, required this.tender});
+  final VoidCallback? onTap;
+  const TenderCard({super.key, required this.tender, this.onTap});
 
   Color _getColor(String? profitability)
   {
@@ -18,6 +19,8 @@ class TenderCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
+      child: InkWell(
+      onTap: onTap,
       child: Padding(padding: EdgeInsets.all(16),
       child: Column(
         children: [
@@ -26,11 +29,11 @@ class TenderCard extends StatelessWidget {
             Container(
               padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: _getColor(tender.tenderscore?.profitability),
+                color: _getColor(tender.tenderScore?.profitability),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                "${tender.tenderscore?.profitability}",
+                "${tender.tenderScore?.profitability}",
                 style: TextStyle(fontSize: 12),
               ),
             ),
@@ -62,6 +65,7 @@ class TenderCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

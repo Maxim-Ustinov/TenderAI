@@ -53,13 +53,18 @@ namespace TenderAI.Infrastructure.ExternalServices
                 {
                     title = matchTitle.Groups[1].Value;
                 }
+                decimal? budget = null;
+                if (matchBudget.Success && decimal.TryParse(matchBudget.Groups[1].Value, out var parsed))
+                {
+                    budget = parsed;
+                }
                 var tender = new Tender
                 {
                     Title = title,
                     PublishedAt = DateTime.Parse(pubDate).ToUniversalTime(),
                     CustomerName = author,
-                    Url = link,
-                    Budget = matchBudget.Success ? decimal.Parse(matchBudget.Groups[1].Value) : null,
+                    Url = "https://zakupki.gov.ru" + link,
+                    Budget = budget,
                     UpdatedAt = matchUpdate.Success ? DateTime.SpecifyKind(DateTime.ParseExact(matchUpdate.Groups[1].Value, "dd.MM.yyyy", null), DateTimeKind.Utc) : null,
                     LawType = matchLawType.Success ? matchLawType.Groups[1].Value : null,
                     Stage = matchStage.Success ? matchStage.Groups[1].Value : null,
@@ -72,7 +77,7 @@ namespace TenderAI.Infrastructure.ExternalServices
                 }
             }            
             _db.Tenders.AddRange(tenders);
-            _db.SaveChanges();
+            await _db.SaveChangesAsync();
             return tenders;
         }
     }

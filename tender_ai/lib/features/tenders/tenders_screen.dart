@@ -5,6 +5,7 @@ import 'package:tender_ai/features/tenders/tender_card.dart';
 import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:tender_ai/core/models/parsedSearchParams.dart';
+import 'package:tender_ai/features/tenders/tender_screen.dart';
 import 'dart:convert';
 
 import 'package:tender_ai/main.dart';
@@ -258,8 +259,14 @@ class _TendersScreenState extends State<TendersScreen>
       body: ListView.builder(
         itemCount: tenders.length,
         itemBuilder: (context, index) {
-          return TenderCard(tender: tenders[index]);
-        })
+          return TenderCard(tender: tenders[index],
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => TenderScreen(tender: tenders[index]),
+            ),
+          ));
+        }),
     );
   }
 }

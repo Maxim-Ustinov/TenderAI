@@ -43,5 +43,10 @@ namespace TenderAI.Core.Services
             Console.WriteLine($"Final result count: {result.DistinctBy(t => t.Id).Count()}");
             return result.DistinctBy(t => t.Id).ToList();
         }
+
+        public Tender? GetById(Guid id)
+        {
+            return _tenderRepository.GetById(id);
+        }
     }
 }

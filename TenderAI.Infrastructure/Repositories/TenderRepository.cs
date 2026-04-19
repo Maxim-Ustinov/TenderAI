@@ -16,5 +16,10 @@ namespace TenderAI.Infrastructure.Repositories
         {
             return _db.Tenders.Include(t => t.TenderScore).ToList();
         }
+
+        public Tender? GetById(Guid id)
+        {
+            return _db.Tenders.Include(t => t.TenderScore).FirstOrDefault( t=> t.Id == id);
+        }
     }
 }

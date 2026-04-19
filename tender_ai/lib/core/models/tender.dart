@@ -13,7 +13,7 @@ class Tender
   String? url;
   String? lawType;
   String? stage;
-  TenderScore? tenderscore;
+  TenderScore? tenderScore;
   DateTime? publishedAt;
   DateTime? updatedAt;
 
@@ -30,7 +30,7 @@ class Tender
     this.url,
     this.lawType,
     this.stage,
-    this.tenderscore,
+    this.tenderScore,
     this.publishedAt,
     this.updatedAt,
   });
@@ -45,7 +45,7 @@ class Tender
       stage: json['stage'],
       lawType: json['lawType'],
       url: json['url'],
-      tenderscore: json['tenderScore'] != null ? TenderScore.fromJson(json['tenderScore']) : null,
+      tenderScore: json['tenderScore'] != null ? TenderScore.fromJson(json['tenderScore']) : null,
       publishedAt: json['publishedAt'] != null ? DateTime.parse(json['publishedAt']) : null,
     );
   }

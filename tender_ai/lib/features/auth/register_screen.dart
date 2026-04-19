@@ -46,12 +46,13 @@ class _RegisterScreenState extends State<RegisterScreen>
       ),),
       ElevatedButton(onPressed: () async
 {
-  final registration = await authService.register(
+  final error = await authService.register(
     nameController.text, 
     emailController.text, 
     passwordController.text
   );  
-  if (registration == true) { 
+  
+  if (error == null) { 
     final loginService = AuthService();
     final token = await loginService.login(emailController.text, passwordController.text);
     if (token == null) {
@@ -67,7 +68,7 @@ class _RegisterScreenState extends State<RegisterScreen>
     context.go('/home');
   } else {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Пользователь с таким Email уже зарегистрирован.')),
+      SnackBar(content: Text(error)),
     );
   }
 },
@@ -83,4 +84,4 @@ class _RegisterScreenState extends State<RegisterScreen>
       ),
     );
   }
-}
+} 
