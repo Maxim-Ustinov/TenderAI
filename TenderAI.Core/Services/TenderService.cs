@@ -23,30 +23,31 @@ namespace TenderAI.Core.Services
             var result = new List<Tender>();
             foreach (var profile in searchProfiles)
             {
-                Console.WriteLine($"profileId: {profileId}");
-                Console.WriteLine($"profile.Id: {profile.Id}");
-                Console.WriteLine($"params: {profile.ParsedParams}");
                 var deserializatedParams = JsonSerializer.Deserialize<ParsedSearchParams>(profile.ParsedParams, new JsonSerializerOptions {PropertyNameCaseInsensitive = true});
-                Console.WriteLine($"Sample tender LawTypes: {string.Join(", ", tenders.Take(3).Select(t => $"'{t.LawType}'"))}");
-                var filtered = tenders.Where(t =>
-            (!deserializatedParams.Keywords.Any() || deserializatedParams.Keywords.Any(k => t.Title != null && t.Title.Contains(k))) &&
-            (!deserializatedParams.LawType.Any() || (t.LawType != null && deserializatedParams.LawType.Contains(t.LawType))) &&
-            (!deserializatedParams.Stage.Any() || (t.Stage != null && deserializatedParams.Stage.Contains(t.Stage))) &&
-            (!deserializatedParams.RegionCodes.Any() || (t.RegionCode != null && deserializatedParams.RegionCodes.Contains(t.RegionCode))) &&
-            (deserializatedParams.PriceFrom == null || t.Budget >= deserializatedParams.PriceFrom) &&
-            (deserializatedParams.PriceTo == null || t.Budget <= deserializatedParams.PriceTo) &&
-            (string.IsNullOrEmpty(deserializatedParams.MinProfitability) || t.TenderScore != null && t.TenderScore.Profitability == deserializatedParams.MinProfitability)
-            ).ToList();
-                Console.WriteLine($"Filtered count: {filtered.Count} из {tenders.Count}");
+                if (deserializatedParams == null) continue;
+                var filtered = FilterTenders(tenders, deserializatedParams);
                 result.AddRange(filtered);
             }
-            Console.WriteLine($"Final result count: {result.DistinctBy(t => t.Id).Count()}");
             return result.DistinctBy(t => t.Id).ToList();
         }
 
         public Tender? GetById(Guid id)
         {
             return _tenderRepository.GetById(id);
+        }
+
+        public static List<Tender> FilterTenders(List<Tender> tenders, ParsedSearchParams p)
+        {
+            return tenders.Where(t =>
+        (!p.Keywords.Any() || p.Keywords.Any(k => t.Title != null && t.Title.Contains(k))) &&
+        (!p.LawType.Any() || (t.LawType != null && p.LawType.Contains(t.LawType))) &&
+        (!p.Stage.Any() || (t.Stage != null && p.Stage.Contains(t.Stage))) &&
+        (!p.RegionCodes.Any() || (t.RegionCode != null && p.RegionCodes.Contains(t.RegionCode))) &&
+        (p.PriceFrom == null || t.Budget >= p.PriceFrom) &&
+        (p.PriceTo == null || t.Budget <= p.PriceTo) &&
+        (string.IsNullOrEmpty(p.MinProfitability) 
+            || t.TenderScore != null && t.TenderScore.Profitability == p.MinProfitability)
+    ).ToList();
         }
     }
 }

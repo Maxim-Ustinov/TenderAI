@@ -33,9 +33,10 @@ namespace TenderAI.Core.Services
             return searchProfile;
         }
 
-        public void DeleteProfile(Guid id, Guid userId)
+        public bool DeleteProfile(Guid id, Guid userId)
         {
-            _searchRepository.Delete(id);
+            var profile = _searchRepository.GetByIdForUser(id, userId);
+            _searchRepository.Delete(id, userId);
             if(!_searchRepository.GetByUserId(userId).Any())
             {
                 _searchRepository.Add(new SearchProfile
@@ -49,15 +50,13 @@ namespace TenderAI.Core.Services
                 CreatedAt = DateTime.UtcNow
             });
             }
+            return true;
         }
 
-        public SearchProfile UpdateProfile(Guid id, UpdateSearchProfileDTO profileDTO)
+        public SearchProfile UpdateProfile(Guid id, UpdateSearchProfileDTO profileDTO, Guid userId)
         {
-            var profile = _searchRepository.GetById(id);
-            if(profile == null)
-            {
-                throw new Exception("Profile not found");
-            }
+            var profile = _searchRepository.GetByIdForUser(id, userId);
+            if (profile == null) return null;
             profile.Name = profileDTO.Name ?? profile.Name;
             profile.ParsedParams = profileDTO.ParsedParams ?? profile.ParsedParams;
             profile.NotificationsEnabled = profileDTO.NotificationsEnabled;

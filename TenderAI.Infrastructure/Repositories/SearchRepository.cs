@@ -22,9 +22,9 @@ namespace TenderAI.Infrastructure.Repositories
             return _db.SearchProfiles.Where(sp => sp.UserId == userId).ToList();
         }
 
-        public void Delete(Guid id)
+        public void Delete(Guid id, Guid userId)
         {
-            _db.SearchProfiles.Where(sp => sp.Id == id).ExecuteDelete();
+            _db.SearchProfiles.Where(sp => sp.Id == id && sp.UserId == userId).ExecuteDelete();
         }
 
         public SearchProfile Update(SearchProfile profile)
@@ -34,9 +34,9 @@ namespace TenderAI.Infrastructure.Repositories
             return profile;
         }
 
-        public SearchProfile? GetById(Guid id)
+        public SearchProfile? GetByIdForUser(Guid id, Guid userId)
         {
-            return _db.SearchProfiles.FirstOrDefault(sp => sp.Id == id);
+            return _db.SearchProfiles.FirstOrDefault(sp => sp.Id == id && sp.UserId == userId);
         }
     }
 }

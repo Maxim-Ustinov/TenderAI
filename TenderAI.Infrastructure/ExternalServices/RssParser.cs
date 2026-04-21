@@ -4,15 +4,20 @@ using TenderAI.Core.Entities;
 using System.Text.RegularExpressions;
 using System.Net;
 using TenderAI.Infrastructure.Database;
+using System.Globalization;
+using Microsoft.Extensions.Logging;
 
 namespace TenderAI.Infrastructure.ExternalServices
 {
     public class Parser
     {
         private readonly AppDbContext _db;
-        public Parser(AppDbContext db)
+        private readonly ILogger<Parser> _logger;
+        public Parser(AppDbContext db, ILogger<Parser> logger)
         {
             _db = db;
+            _logger = logger;
+
         }
         /*
                 public async Task<string> Parsing()
@@ -37,11 +42,19 @@ namespace TenderAI.Infrastructure.ExternalServices
             var items = elements.Descendants("item");
             foreach (var item in items)
             {
-                string title = item.Element("title").Value;
-                string pubDate = item.Element("pubDate").Value;
-                string author = item.Element("author").Value;
-                string link = item.Element("link").Value;
-                var description = item.Element("description").Value;
+                string? title = null;
+                try
+                {
+                title = item.Element("title")?.Value;
+                if (title == null) continue;
+                var pubDate = item.Element("pubDate")?.Value;
+                if (pubDate == null) continue;
+                var author = item.Element("author")?.Value;
+                if (author == null) continue;
+                var link = item.Element("link")?.Value;
+                if (link == null) continue;
+                var description = item.Element("description")?.Value;
+                if (description == null) continue;
                 description = WebUtility.HtmlDecode(description);
                 var matchBudget = Regex.Match(description, @"Начальная цена контракта: </strong>(.+?)<strong>");
                 var matchUpdate = Regex.Match(description, @"Обновлено: </strong>(.+?)<br/>");
@@ -54,10 +67,17 @@ namespace TenderAI.Infrastructure.ExternalServices
                     title = matchTitle.Groups[1].Value;
                 }
                 decimal? budget = null;
-                if (matchBudget.Success && decimal.TryParse(matchBudget.Groups[1].Value, out var parsed))
+                if (matchBudget.Success)
                 {
-                    budget = parsed;
+                    var raw = matchBudget.Groups[1].Value;
+                    var cleaned = Regex.Replace(raw, @"[^\d.,]", "");
+                    cleaned = cleaned.Replace(",", ".");
+                    if (decimal.TryParse(cleaned, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed))
+                        {
+                            budget = parsed;
+                        }
                 }
+                if (!matchExternalId.Success) continue;
                 var tender = new Tender
                 {
                     Title = title,
@@ -68,17 +88,27 @@ namespace TenderAI.Infrastructure.ExternalServices
                     UpdatedAt = matchUpdate.Success ? DateTime.SpecifyKind(DateTime.ParseExact(matchUpdate.Groups[1].Value, "dd.MM.yyyy", null), DateTimeKind.Utc) : null,
                     LawType = matchLawType.Success ? matchLawType.Groups[1].Value : null,
                     Stage = matchStage.Success ? matchStage.Groups[1].Value : null,
-                    ExternalId = matchExternalId.Success ? matchExternalId.Groups[1].Value : null,
+                    ExternalId = matchExternalId.Groups[1].Value,
                     Id = Guid.NewGuid()
                 };
-                if (_db.Tenders.Any(t => t.ExternalId == tender.ExternalId) == false)
-                {
-                    tenders.Add(tender);
+                tenders.Add(tender);
                 }
-            }            
-            _db.Tenders.AddRange(tenders);
+                catch (Exception e)
+                {
+                    _logger.LogWarning(e, "Failed to parse RSS item: {Title}", title);
+                }
+            }
+            var incomingIds = tenders.Select(t => t.ExternalId).ToList();
+            var existingIds = _db.Tenders
+                .Where(t => incomingIds.Contains(t.ExternalId))
+                .Select(t => t.ExternalId)
+                .ToHashSet();
+
+            var newTenders = tenders.Where(t => !existingIds.Contains(t.ExternalId)).ToList();
+            _logger.LogInformation("Parsed {Count} new tenders", newTenders.Count);            
+            _db.Tenders.AddRange(newTenders);
             await _db.SaveChangesAsync();
-            return tenders;
+            return newTenders;
         }
     }
 }

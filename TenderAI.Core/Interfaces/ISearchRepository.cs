@@ -6,8 +6,8 @@ namespace TenderAI.Core.Interfaces
     {
         void Add(SearchProfile searchProfile);
         List<SearchProfile> GetByUserId(Guid userId);
-        void Delete(Guid id);
+        void Delete(Guid id, Guid userId);
         SearchProfile Update(SearchProfile profile);
-        SearchProfile? GetById(Guid id);
+        SearchProfile? GetByIdForUser(Guid id, Guid userId);
     }
 }

@@ -3,7 +3,7 @@ namespace TenderAI.Core.Entities
     public class Tender
     {
     public Guid Id { get; set; }
-    public string? ExternalId { get; set; }    
+    public string ExternalId { get; set; }    
     public string? Title { get; set; }
     public string? TenderType { get; set; } 
     public decimal? Budget { get; set; }

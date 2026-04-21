@@ -50,11 +50,15 @@ namespace TenderAI.Core.Services
     """),
     new UserChatMessage(rawQuery)
             };
-    var response = await chat.CompleteChatAsync(messages);
+            // var response = await chat.CompleteChatAsync(messages);
             return """{"keywords": ["тест"], "regionCodes": [], "priceFrom": null, "priceTo": null, "okpdCodes": []}""";
         }
-        public async Task<TenderScore> ScoreTender(Tender score)
+        public async Task<TenderScore?> ScoreTender(Tender score)
         {
+            var options = new ChatCompletionOptions
+            {
+                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat()
+            };
             var userMessage = $"""
             Название: {score.Title}
             Бюджет: {score.Budget} руб
@@ -69,32 +73,33 @@ namespace TenderAI.Core.Services
                 new SystemChatMessage (""" 
                 Ты эксперт по госзакупкам в России.
                 Оцени тендер для малого бизнеса.
-                Тендер:
-            - Название: {title}
-            - Бюджет: {budget} руб
-            - Заказчик: {customer}
-            - Регион: {region}
-            - Дедлайн: {deadline}
-            - Среднее участников в похожих: {avg_participants}
-            - Средний процент снижения цены: {avg_price_drop}%
-
-        Верни ТОЛЬКО валидный JSON:
-   {
-      "profitability": "high|medium|low",
-      "competition": "high|medium|low",
-      "win_chance": "high|medium|low",
-      "reasoning": "2-3 предложения на русском почему стоит или не стоит участвовать"
-   }
+                Верни ТОЛЬКО валидный JSON в формате:
+                {
+                "profitability": "high|medium|low",
+                "competition": "high|medium|low",
+                "winChance": "high|medium|low",
+                "reasoning": "2-3 предложения на русском почему стоит или не стоит участвовать"
+                }
    """),
    new UserChatMessage(userMessage)
             };
-        var response = await chat.CompleteChatAsync(messages);
+            try
+            {
+        var response = await chat.CompleteChatAsync(messages, options);
         var json = response.Value.Content[0].Text;
-        var tenderScore = JsonSerializer.Deserialize<TenderScore>(json);
+        var tenderScore = JsonSerializer.Deserialize<TenderScore>(json,
+        new JsonSerializerOptions { PropertyNameCaseInsensitive = true});
+        if (tenderScore == null) return null;        
         tenderScore.Id = Guid.NewGuid();
         tenderScore.TenderId = score.Id;
         tenderScore.CreatedAt = DateTime.UtcNow;
         return tenderScore; 
-        }
+          }
+          catch(Exception e)
+            {
+                Console.WriteLine($"GPT scoring failed: {e.Message}");
+                return null;
+            }
     }
+  }
 }

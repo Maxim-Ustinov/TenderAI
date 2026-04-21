@@ -55,14 +55,17 @@ public class SearchController : ControllerBase
     public IActionResult DeleteProfile(Guid id)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        _searchProfileService.DeleteProfile(id, userId);
+        var ok = _searchProfileService.DeleteProfile(id, userId);
+        if (!ok) return NotFound();
         return NoContent();
     }
 
     [HttpPut("{id}")]
     public IActionResult UpdateProfile(Guid id, [FromBody] UpdateSearchProfileDTO profileDTO)
     {
-        var  updated = _searchProfileService.UpdateProfile(id, profileDTO);
+        var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        var updated = _searchProfileService.UpdateProfile(id, profileDTO, userId);
+        if (updated == null) return NotFound();
         return Ok(updated);
     }
 }

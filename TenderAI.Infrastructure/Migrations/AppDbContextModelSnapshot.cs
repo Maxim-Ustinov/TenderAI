@@ -95,7 +95,7 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("savedTenders");
+                    b.ToTable("SavedTenders");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.SearchProfile", b =>
@@ -148,6 +148,7 @@ namespace TenderAI.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("ExternalId")
+                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("LawType")
@@ -175,6 +176,9 @@ namespace TenderAI.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ExternalId")
+                        .IsUnique();
 
                     b.ToTable("Tenders");
                 });

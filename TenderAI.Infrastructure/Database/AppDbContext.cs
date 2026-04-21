@@ -16,6 +16,15 @@ namespace TenderAI.Infrastructure.Database
         public DbSet<TenderScore> TenderScores { get; set; }
         public DbSet<Alert> Alerts { get; set; }
         public DbSet<Payment> Payments { get; set; }
-        public DbSet<SavedTender> savedTenders { get; set; }
+        public DbSet<SavedTender> SavedTenders { get; set; }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Tender>()
+               .HasIndex(t => t.ExternalId)
+               .IsUnique();
+
+            base.OnModelCreating(modelBuilder);
+        }
     }
 }

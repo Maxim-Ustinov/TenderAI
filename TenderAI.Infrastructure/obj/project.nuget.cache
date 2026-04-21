@@ -1,10 +1,11 @@
 {
   "version": 2,
-  "dgSpecHash": "Gc4PTkB4Eoo=",
+  "dgSpecHash": "qZUP7IjzvQE=",
   "success": true,
   "projectFilePath": "/home/Maxim_Ustinov/SmartTender/TenderAI.Infrastructure/TenderAI.Infrastructure.csproj",
   "expectedPackageFiles": [
     "/home/Maxim_Ustinov/.nuget/packages/bcrypt.net-next/4.1.0/bcrypt.net-next.4.1.0.nupkg.sha512",
+    "/home/Maxim_Ustinov/.nuget/packages/hangfire.core/1.8.23/hangfire.core.1.8.23.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.entityframeworkcore/10.0.4/microsoft.entityframeworkcore.10.0.4.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.entityframeworkcore.abstractions/10.0.4/microsoft.entityframeworkcore.abstractions.10.0.4.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.entityframeworkcore.analyzers/10.0.4/microsoft.entityframeworkcore.analyzers.10.0.4.nupkg.sha512",
@@ -25,6 +26,7 @@
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.identitymodel.jsonwebtokens/8.16.0/microsoft.identitymodel.jsonwebtokens.8.16.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.identitymodel.logging/8.16.0/microsoft.identitymodel.logging.8.16.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.identitymodel.tokens/8.16.0/microsoft.identitymodel.tokens.8.16.0.nupkg.sha512",
+    "/home/Maxim_Ustinov/.nuget/packages/newtonsoft.json/11.0.1/newtonsoft.json.11.0.1.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/npgsql/10.0.2/npgsql.10.0.2.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/npgsql.entityframeworkcore.postgresql/10.0.1/npgsql.entityframeworkcore.postgresql.10.0.1.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/openai/2.9.1/openai.2.9.1.nupkg.sha512",
@@ -33,5 +35,18 @@
     "/home/Maxim_Ustinov/.nuget/packages/system.memory.data/10.0.1/system.memory.data.10.0.1.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.aspnetcore.app.ref/10.0.0/microsoft.aspnetcore.app.ref.10.0.0.nupkg.sha512"
   ],
-  "logs": []
+  "logs": [
+    {
+      "code": "NU1903",
+      "level": "Warning",
+      "message": "Package 'Newtonsoft.Json' 11.0.1 has a known high severity vulnerability, https://github.com/advisories/GHSA-5crp-9r3c-p9vr",
+      "projectPath": "/home/Maxim_Ustinov/SmartTender/TenderAI.Infrastructure/TenderAI.Infrastructure.csproj",
+      "warningLevel": 1,
+      "filePath": "/home/Maxim_Ustinov/SmartTender/TenderAI.Infrastructure/TenderAI.Infrastructure.csproj",
+      "libraryId": "Newtonsoft.Json",
+      "targetGraphs": [
+        "net10.0"
+      ]
+    }
+  ]
 }

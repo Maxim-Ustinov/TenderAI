@@ -27,7 +27,8 @@ builder.Services.AddScoped<SearchProfileService>();
 builder.Services.AddScoped<GptService>();
 builder.Services.AddScoped<ITenderRepository, TenderRepository>();
 builder.Services.AddScoped<TenderService>();
-builder.Services.AddScoped<DailyMonitoringJobs>();
+builder.Services.AddScoped<NotificationJob>();
+builder.Services.AddScoped<ScoringJob>();
 builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
 
@@ -47,10 +48,10 @@ builder.Services.AddAuthentication("Bearer")
 
 builder.Services.AddControllers();
 var app = builder.Build();
-app.UseHangfireDashboard();
 app.MapHangfireDashboard();
 RecurringJob.AddOrUpdate<Parser>("rss-parser", parser => parser.UnParse(), "*/3 * * * *");
-RecurringJob.AddOrUpdate<DailyMonitoringJobs>("monitoring", alerts => alerts.run(), "*/3 * * * *");
+RecurringJob.AddOrUpdate<NotificationJob>("notifications", alerts => alerts.Run(), "*/5 * * * *");
+RecurringJob.AddOrUpdate<ScoringJob>("scoring", score => score.Run(), "*/10 * * * *");
 
 
 app.UseAuthentication();
@@ -58,3 +59,11 @@ app.UseAuthorization();
 app.MapControllers();
 app.Run();
 
+/*       ВАЖНО 
+         ПЕРЕД ДЕПЛОЕМ ОГРАДИТЬ HANGFIRE DASHBOARD
+
+  app.MapHangfireDashboard("/hangfire", new DashboardOptions
+{
+    Authorization = new[] { new HangfireLocalhostAuthFilter() }  // см. ниже
+});
+*/

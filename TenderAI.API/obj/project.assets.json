@@ -1277,6 +1277,7 @@
         "type": "project",
         "framework": ".NETCoreApp,Version=v10.0",
         "dependencies": {
+          "Hangfire.Core": "1.8.23",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "10.0.1",
           "TenderAI.Core": "1.0.0"
         },
