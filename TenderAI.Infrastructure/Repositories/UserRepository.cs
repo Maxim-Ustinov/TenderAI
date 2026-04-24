@@ -17,7 +17,7 @@ namespace TenderAI.Infrastructure.Repositories
             _db.SaveChanges();
         }
 
-        public User GetByEmail(string email)
+        public User? GetByEmail(string email)
         {
             return _db.Users.FirstOrDefault(u => u.Email == email);
         }
@@ -33,6 +33,17 @@ namespace TenderAI.Infrastructure.Repositories
         public List<User> GetUsersWithNotifications()
         {
             return _db.Users.Where(u => u.NotificationsEnabled == true).ToList();
+        }
+
+        public User? GetById(Guid userId)
+        {
+            return _db.Users.FirstOrDefault(u => u.Id == userId);
+        }
+
+        public void Update(User user)
+        {
+            _db.Users.Update(user);
+            _db.SaveChanges();
         }
     }
 }

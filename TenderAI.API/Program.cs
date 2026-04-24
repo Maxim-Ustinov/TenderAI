@@ -10,10 +10,15 @@ using Microsoft.IdentityModel.Tokens;
 using TenderAI.Infrastructure.ExternalServices;
 using Hangfire.PostgreSql;
 using Hangfire;
+using OpenAI;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
+builder.Services.AddSingleton(sp => 
+    new OpenAIClient(builder.Configuration["OpenAI:ApiKey"]));
 
 builder.Services.AddDbContext<AppDbContext>(options =>
 options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
@@ -31,6 +36,41 @@ builder.Services.AddScoped<NotificationJob>();
 builder.Services.AddScoped<ScoringJob>();
 builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
+builder.Services.AddScoped<HtmlParser>();
+builder.Services.AddScoped<HtmlParseJob>();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddFixedWindowLimiter("chat", opt =>
+    {
+        opt.PermitLimit = 5;
+        opt.Window = TimeSpan.FromMinutes(1);
+        opt.QueueLimit = 0;
+    });
+    options.AddFixedWindowLimiter("auth", opt =>
+    {
+        opt.PermitLimit = 5;
+        opt.Window = TimeSpan.FromMinutes(1);
+        opt.QueueLimit = 0;
+    });
+    options.AddPolicy("auth", httpContext =>
+    RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        factory: _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+    options.RejectionStatusCode = 429;
+});
+
+builder.Services.AddHttpClient<HtmlParseJob>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.Add("User-Agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+});
 
 builder.Services.AddAuthentication("Bearer")
 .AddJwtBearer(options =>
@@ -52,15 +92,19 @@ app.MapHangfireDashboard();
 RecurringJob.AddOrUpdate<Parser>("rss-parser", parser => parser.UnParse(), "*/3 * * * *");
 RecurringJob.AddOrUpdate<NotificationJob>("notifications", alerts => alerts.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<ScoringJob>("scoring", score => score.Run(), "*/10 * * * *");
+RecurringJob.AddOrUpdate<HtmlParseJob>("html-parse", j => j.Run(), "*/5 * * * *");
 
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 app.MapControllers();
 app.Run();
 
 /*       ВАЖНО 
-         ПЕРЕД ДЕПЛОЕМ ОГРАДИТЬ HANGFIRE DASHBOARD
+         1) ПЕРЕД ДЕПЛОЕМ ОГРАДИТЬ HANGFIRE DASHBOARD
+         2) ПЕРЕД ДЕПЛОЕМ  Перенести OpenAI:ApiKey из appsettings.json в env переменные
+ Убедиться что appsettings.json в .gitignore (если там ключ)
 
   app.MapHangfireDashboard("/hangfire", new DashboardOptions
 {

@@ -294,3 +294,91 @@ Push уведомления (Firebase) — не реализованы, доба
 ### ЭТАП 7 — Деплой
 - [ ] Railway (бэкенд)
 - [ ] Google Play + RuStore (APK)
+
+---
+
+## TODO (актуальное)
+
+### 🔴 Перед деплоем (блокеры)
+
+**Безопасность:**
+- [ ] Оградить Hangfire dashboard авторизацией (сейчас `/hangfire` открыт всем)
+      Пример: `app.MapHangfireDashboard("/hangfire", new DashboardOptions { Authorization = new[] { new HangfireLocalhostAuthFilter() } })`
+- [ ] Перенести `OpenAI:ApiKey` из `appsettings.json` в env переменные (Railway → Environment Variables)
+- [ ] Убедиться что `appsettings.json` в `.gitignore` (если там ключи)
+- [ ] reCAPTCHA v3 на `/register` (защита от ботов и спам-регистраций)
+- [ ] Rate limit на `/login` — политика `"auth"`, 5 попыток/мин на IP (партиционирование по IP)
+- [ ] ForwardedHeaders middleware — чтобы RateLimiter за прокси Railway видел реальный IP из `X-Forwarded-For`
+- [ ] Newtonsoft.Json 11.0.1 — обновить до ≥13.0.1 (CVE high severity)
+
+**Функциональность:**
+- [ ] Переключить `RssParser` с `test_rss.xml` на реальный HttpClient (`zakupki.gov.ru/epz/order/extendedsearch/rss.html`)
+- [ ] Пополнить OpenAI (или прокси proxyapi.ru/vsegpt.ru) и убрать заглушку в `GptService.ParseQuery`
+- [ ] Middleware для обработки ошибок (единый формат 500-ответов)
+- [ ] Проверить что `GET /api/tenders/{id}` работает (детальная страница)
+
+**БД / EF:**
+- [ ] Настроить cascade delete явно в `OnModelCreating`:
+  - `User → SearchProfile`, `User → Alert`, `User → SavedTender`
+  - `Tender → TenderScore`, `Tender → Alert`, `Tender → SavedTender`
+- [ ] Индексы на FK-колонках (Postgres не создаёт автоматически):
+  - `Alert(UserId)`, `Alert(TenderId)`
+  - `SavedTender(UserId)`, `SavedTender(TenderId)`
+  - `SearchProfile(UserId)`
+  - `TenderScore(TenderId)`
+- [ ] Миграция `ConfigureRelationshipsAndIndexes` после правок `OnModelCreating`
+
+### 🟡 MVP фичи
+
+- [ ] HTML-парсер страниц тендера (HtmlAgilityPack / AngleSharp) — основная информация живёт в HTML, не в RSS
+- [ ] Отдельный Hangfire job `ParseTenderDetailsJob` — батчи по 30, задержка 500мс между запросами
+- [ ] `SavedTender` — фичa "избранное": репозиторий, сервис, контроллер, миграция
+- [ ] Endpoint `POST /api/search/{id}/toggle-notifications` (per-profile toggle уведомлений)
+- [ ] Refresh tokens + logout endpoint + revoke mechanism (сейчас JWT 7 дней, временный костыль)
+- [ ] Логика Free/Pro разграничения (поля `IsPro`, `ProExpiresAt` уже есть, логика не везде написана)
+
+### 🟢 Технический долг / Рефакторинг
+
+- [ ] Email-валидация: заменить узкий regex на `[EmailAddress]` (сейчас только 3 домена)
+- [ ] Name/Password-валидация — ослабить regex (сейчас запрещены пробелы и кириллица)
+- [ ] `AlertRepository.Add` — убрать `SaveChanges` из одиночного `Add`, сделать `AddRange` + `SaveChangesAsync` (см. `NotificationJob`)
+- [ ] Вынести "создать дефолтный профиль" в хелпер (сейчас дублируется в `AuthService.Register` и `SearchProfileService.DeleteProfile`)
+- [ ] Удалить `FilterTenders(List)` из `TenderService` если никто не зовёт (заменено на `ApplyFilters(IQueryable)`)
+- [ ] Удалить `ITenderRepository.GetAll()` если не используется
+- [ ] Переименовать `DbSet<SavedTender> savedTenders` → `SavedTenders` (консистентность)
+- [ ] Пофиксить null-check ordering в `SearchProfileService.UpdateProfile`
+- [ ] Убрать дублирующее присваивание `title` в `RssParser.UnParse` (`string? title = ...` снаружи И внутри try)
+- [ ] Hangfire `UsePostgreSqlStorage(string)` — мигрировать на новый overload с Action<PostgreSqlBootstrapperOptions>
+- [ ] `DateTime.Parse(pubDate)` в `RssParser` — добавить `CultureInfo.InvariantCulture` (на сервере с не-английской локалью может упасть)
+
+### 📱 Flutter (этап 5)
+
+- [ ] Создать Flutter проект, настроить зависимости (dio, flutter_bloc, go_router, firebase_messaging, flutter_secure_storage)
+- [ ] API client с interceptors для JWT
+- [ ] Auth: регистрация + логин (парсинг 400-ответов для валидационных ошибок)
+- [ ] Онбординг для новичков
+- [ ] Экран создания/редактирования профиля поиска
+- [ ] Лента тендеров с карточками + infinite scroll (`PagedResult<Tender>`)
+- [ ] Детальный экран тендера + AI-оценка
+- [ ] Wire up `TenderCard.onTap` через InkWell (колбэк добавлен, не использован)
+- [ ] Добавить `<queries>` тег в `AndroidManifest.xml` для `url_launcher` (Android 11+)
+- [ ] Экран чата GPT с профилем (история в `flutter_secure_storage`, кнопка "Применить к профилю")
+- [ ] Настройки уведомлений (глобальный toggle + per-profile)
+- [ ] Push уведомления (Firebase Messaging)
+- [ ] Paywall экран
+
+### 💳 Оплата (этап 6)
+
+- [ ] YuKassa `PaymentController` + webhook на подтверждение оплаты
+- [ ] Обновление `User.IsPro` и `ProExpiresAt` после успешной оплаты
+- [ ] Логика продления подписки
+- [ ] Google OAuth (опционально, для удобного входа)
+
+### 🚀 Деплой (этап 7)
+
+- [ ] Supabase — создать Postgres instance, получить connection string
+- [ ] Firebase — создать проект, получить Admin SDK credentials
+- [ ] Railway — деплой бэкенда
+- [ ] Google Play + RuStore — публикация APK
+- [ ] Проверить что все env переменные заданы в Railway
+- [ ] Настроить прокси для OpenAI (proxyapi.ru / vsegpt.ru) если работаем из России

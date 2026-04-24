@@ -63,6 +63,10 @@
               "target": "Package",
               "version": "[1.21.1, )"
             },
+            "HtmlAgilityPack": {
+              "target": "Package",
+              "version": "[1.12.4, )"
+            },
             "Microsoft.AspNetCore.Authentication.JwtBearer": {
               "target": "Package",
               "version": "[10.0.5, )"
@@ -785,6 +789,10 @@
             "Hangfire.Core": {
               "target": "Package",
               "version": "[1.8.23, )"
+            },
+            "HtmlAgilityPack": {
+              "target": "Package",
+              "version": "[1.12.4, )"
             },
             "Npgsql.EntityFrameworkCore.PostgreSQL": {
               "target": "Package",

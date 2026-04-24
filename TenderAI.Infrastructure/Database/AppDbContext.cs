@@ -23,6 +23,31 @@ namespace TenderAI.Infrastructure.Database
             modelBuilder.Entity<Tender>()
                .HasIndex(t => t.ExternalId)
                .IsUnique();
+            modelBuilder.Entity<Alert>()
+        .HasIndex(a => a.UserId);
+            modelBuilder.Entity<Alert>()
+                .HasIndex(a => a.TenderId);
+            modelBuilder.Entity<SavedTender>()
+                .HasIndex(s => s.UserId);
+            modelBuilder.Entity<SavedTender>()
+                .HasIndex(s => s.TenderId);
+            modelBuilder.Entity<SearchProfile>()
+                .HasIndex(sp => sp.UserId);
+            modelBuilder.Entity<TenderScore>()
+                .HasIndex(ts => ts.TenderId);
+
+            modelBuilder.Entity<SearchProfile>()
+            .HasOne(sp => sp.User)
+            .WithMany(u => u.SearchProfiles)
+            .HasForeignKey(sp => sp.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.Customer);
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.TenderProcedure);
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.ContractPrice);
 
             base.OnModelCreating(modelBuilder);
         }

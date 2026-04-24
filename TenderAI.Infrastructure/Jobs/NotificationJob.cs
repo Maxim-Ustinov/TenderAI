@@ -48,7 +48,7 @@ namespace TenderAI.Infrastructure.Jobs
                         new JsonSerializerOptions { PropertyNameCaseInsensitive = true});
                     if (parsed == null) continue;
 
-                    var matching = TenderService.FilterTenders(allTenders, parsed);
+                    var matching = TenderService.ApplyFilters(allTenders.AsQueryable(), parsed).ToList();
                     foreach (var tender in matching)
                 {
                     var key = (profile.UserId, tender.Id);

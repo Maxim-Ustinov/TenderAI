@@ -3,6 +3,7 @@ using TenderAI.Core.Services;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using TenderAI.Core.Entities;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 [ApiController]
 [Route("api/tenders")]
@@ -17,10 +18,10 @@ public class TenderController : ControllerBase
     }
 
     [HttpGet("TendersFeed")]
-    public ActionResult GetTendersForUser([FromQuery] Guid? profileId)
+    public ActionResult<PagedResult<Tender>> GetTendersForUser([FromQuery, BindRequired] Guid profileId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        return Ok(_tenderService.GetTendersForUser(userId, profileId));
+        return Ok(_tenderService.GetTendersForUser(userId, profileId, page, pageSize));
     }
 
     [HttpGet("{id}")]

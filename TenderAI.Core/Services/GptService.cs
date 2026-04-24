@@ -1,6 +1,4 @@
 using TenderAI.Core.Entities;
-using TenderAI.Core.Interfaces;
-using Microsoft.Extensions.Configuration;
 using OpenAI;
 using OpenAI.Chat;
 using System.Text.Json;
@@ -9,15 +7,15 @@ namespace TenderAI.Core.Services
 {
     public class GptService
     {
-        public readonly IConfiguration _configuration;        
-        public GptService(IConfiguration configuration)
+        private readonly OpenAIClient _client;
+        private const string CHAT_MODEL = "gpt-4o-mini";
+        public GptService(OpenAIClient client)
         {
-            _configuration = configuration;
+            _client = client;
         }
         public async Task<string?> ParseQuery(string rawQuery)
         {
-            var client = new OpenAIClient(_configuration["OpenAI:ApiKey"]);
-            var chat = client.GetChatClient("gpt-4o-mini");
+            var chat = _client.GetChatClient(CHAT_MODEL);
             var messages = new List<ChatMessage>
             {
                 new SystemChatMessage("""    
@@ -66,8 +64,7 @@ namespace TenderAI.Core.Services
             Регион: {score.RegionCode}
             Дедлайн: {score.Deadline}
             """;
-            var client = new OpenAIClient(_configuration["OpenAI:ApiKey"]);
-            var chat = client.GetChatClient("gpt-4o-mini");
+            var chat = _client.GetChatClient(CHAT_MODEL);
             var messages = new List<ChatMessage>
             {
                 new SystemChatMessage (""" 
@@ -85,21 +82,119 @@ namespace TenderAI.Core.Services
             };
             try
             {
-        var response = await chat.CompleteChatAsync(messages, options);
-        var json = response.Value.Content[0].Text;
-        var tenderScore = JsonSerializer.Deserialize<TenderScore>(json,
-        new JsonSerializerOptions { PropertyNameCaseInsensitive = true});
-        if (tenderScore == null) return null;        
-        tenderScore.Id = Guid.NewGuid();
-        tenderScore.TenderId = score.Id;
-        tenderScore.CreatedAt = DateTime.UtcNow;
-        return tenderScore; 
-          }
-          catch(Exception e)
+                var response = await chat.CompleteChatAsync(messages, options);
+                var json = response.Value.Content[0].Text;
+                var tenderScore = JsonSerializer.Deserialize<TenderScore>(json,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (tenderScore == null) return null;
+                tenderScore.Id = Guid.NewGuid();
+                tenderScore.TenderId = score.Id;
+                tenderScore.CreatedAt = DateTime.UtcNow;
+                return tenderScore;
+            }
+            catch (Exception e)
             {
                 Console.WriteLine($"GPT scoring failed: {e.Message}");
                 return null;
             }
+        }
+        public async Task<string?> ChatReply(SearchProfile profile, List<ChatMessageDTO> history, string userMessage)
+        {
+            var messages = new List<ChatMessage>();
+            messages.Add(new SystemChatMessage(BuildChatSystemPrompt(profile)));
+            foreach (var item in history.TakeLast(20))
+            {
+                if (item.Role == "user")
+                    messages.Add(new UserChatMessage(item.Content));
+                else if (item.Role == "assistant")
+                    messages.Add(new AssistantChatMessage(item.Content));
+            }
+
+            messages.Add(new UserChatMessage(userMessage));
+
+            try
+            {
+                var chat = _client.GetChatClient(CHAT_MODEL);
+                var response = await chat.CompleteChatAsync(messages);
+                return response.Value.Content[0].Text;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"ChatReply failed: {e.Message}");
+                return null;
+            }
+
+        }
+        public async Task<string?> ApplyChatToProfile(SearchProfile profile, List<ChatMessageDTO> history)
+        {
+            var messages = new List<ChatMessage>();
+            messages.Add(new SystemChatMessage(BuildApplySystemPrompt()));
+
+            foreach (var item in history.TakeLast(20))
+            {
+                if (item.Role == "user")
+                    messages.Add(new UserChatMessage(item.Content));
+                else if (item.Role == "assistant")
+                    messages.Add(new AssistantChatMessage(item.Content));
+            }
+
+            messages.Add(new UserChatMessage(
+                "На основе этого диалога верни JSON с параметрами поиска."));
+
+            var options = new ChatCompletionOptions
+            {
+                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat()
+            };
+
+            try
+            {
+                var chat = _client.GetChatClient(CHAT_MODEL);
+                var response = await chat.CompleteChatAsync(messages, options);
+                return response.Value.Content[0].Text;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"ApplyChatToProfile failed: {e.Message}");
+                return null;
+            }
+        }
+        private static string BuildChatSystemPrompt(SearchProfile profile)
+        {
+            return $"""
+           Ты помощник для настройки фильтров поиска госзакупок на платформе TenderAI.
+
+           Текущие настройки профиля "{profile.Name ?? "без имени"}":
+           {profile.ParsedParams ?? "пусто"}
+
+           Помогай пользователю уточнить фильтры: задавай наводящие вопросы,
+           предлагай варианты регионов, ценовых диапазонов, типов работ.
+
+           Отвечай кратко, по делу. Не более 2-3 предложений.
+           Не отвечай на вопросы вне темы госзакупок — вежливо возвращай к теме.
+           """;
+
+        }
+        private static string BuildApplySystemPrompt()
+        {
+            return """
+    На основе диалога с пользователем извлеки параметры поиска госзакупок.
+
+    Коды регионов: Москва=77, СПб=78, МО=50, Екатеринбург=66,
+    Новосибирск=54, Казань=16, Краснодар=23, Ростов=61
+
+    Верни ТОЛЬКО валидный JSON в формате:
+    {
+      "keywords": [],
+      "regionCodes": [],
+      "stage": [],
+      "lawType": [],
+      "minProfitability": null,
+      "priceFrom": null,
+      "priceTo": null
     }
-  }
+
+    Если параметр не упомянут в диалоге — оставь пустым/null.
+    """;
+        }
+    }
 }

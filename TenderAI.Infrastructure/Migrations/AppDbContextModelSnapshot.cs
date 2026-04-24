@@ -221,12 +221,21 @@ namespace TenderAI.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("ChatCountResetAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DailyChatCount")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<bool>("IsPro")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -238,6 +247,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateTime?>("ProExpiresAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
 
@@ -296,7 +308,7 @@ namespace TenderAI.Infrastructure.Migrations
             modelBuilder.Entity("TenderAI.Core.Entities.SearchProfile", b =>
                 {
                     b.HasOne("TenderAI.Core.Entities.User", "User")
-                        .WithMany()
+                        .WithMany("SearchProfiles")
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -318,6 +330,11 @@ namespace TenderAI.Infrastructure.Migrations
             modelBuilder.Entity("TenderAI.Core.Entities.Tender", b =>
                 {
                     b.Navigation("TenderScore");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.User", b =>
+                {
+                    b.Navigation("SearchProfiles");
                 });
 #pragma warning restore 612, 618
         }

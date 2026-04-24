@@ -1,34 +1,59 @@
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace TenderAI.Core.Services
 {
     public class TenderService
     {
+        private readonly ILogger<TenderService> _logger;
         public readonly ITenderRepository _tenderRepository;
         public readonly ISearchRepository _searchRepository;
-        public TenderService(ITenderRepository tenderRepository, ISearchRepository searchRepository)
+        public TenderService(ILogger<TenderService> logger, ITenderRepository tenderRepository, ISearchRepository searchRepository)
         {
+            _logger = logger;
             _tenderRepository = tenderRepository;
             _searchRepository = searchRepository;
         }
 
-        public List<Tender> GetTendersForUser(Guid userId, Guid? profileId)
+        public PagedResult<Tender> GetTendersForUser(Guid userId, Guid profileId, int page = 1, int pageSize = 20)
         {
-            var searchProfiles = profileId == null 
-            ? _searchRepository.GetByUserId(userId)
-            : _searchRepository.GetByUserId(userId).Where(p =>p.Id == profileId).ToList();
-            var tenders = _tenderRepository.GetAll();
-            var result = new List<Tender>();
-            foreach (var profile in searchProfiles)
+            if (pageSize > 100) pageSize = 100;
+            if (pageSize < 1) pageSize = 20;
+            if (page < 1) page = 1;
+
+            var empty = new PagedResult<Tender> { Page = page, PageSize = pageSize};
+
+            var profile = _searchRepository.GetByIdForUser(profileId, userId);
+
+            if (profile == null || string.IsNullOrEmpty(profile.ParsedParams))
+               return empty; 
+
+            var parsed = JsonSerializer.Deserialize<ParsedSearchParams>(
+                profile.ParsedParams,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true});
+            
+            if (parsed == null)
+            return empty;
+
+            var filtered = ApplyFilters(_tenderRepository.Query(), parsed);
+
+            var total = filtered.Count();
+
+            var items = filtered
+                .OrderByDescending(t => t.PublishedAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToList();
+
+            return new PagedResult<Tender>
             {
-                var deserializatedParams = JsonSerializer.Deserialize<ParsedSearchParams>(profile.ParsedParams, new JsonSerializerOptions {PropertyNameCaseInsensitive = true});
-                if (deserializatedParams == null) continue;
-                var filtered = FilterTenders(tenders, deserializatedParams);
-                result.AddRange(filtered);
-            }
-            return result.DistinctBy(t => t.Id).ToList();
+                Items = items,
+                Page = page,
+                PageSize = pageSize,
+                Total = total
+            };
         }
 
         public Tender? GetById(Guid id)
@@ -36,18 +61,30 @@ namespace TenderAI.Core.Services
             return _tenderRepository.GetById(id);
         }
 
-        public static List<Tender> FilterTenders(List<Tender> tenders, ParsedSearchParams p)
+        public static IQueryable<Tender> ApplyFilters(IQueryable<Tender> query, ParsedSearchParams p)
         {
-            return tenders.Where(t =>
-        (!p.Keywords.Any() || p.Keywords.Any(k => t.Title != null && t.Title.Contains(k))) &&
-        (!p.LawType.Any() || (t.LawType != null && p.LawType.Contains(t.LawType))) &&
-        (!p.Stage.Any() || (t.Stage != null && p.Stage.Contains(t.Stage))) &&
-        (!p.RegionCodes.Any() || (t.RegionCode != null && p.RegionCodes.Contains(t.RegionCode))) &&
-        (p.PriceFrom == null || t.Budget >= p.PriceFrom) &&
-        (p.PriceTo == null || t.Budget <= p.PriceTo) &&
-        (string.IsNullOrEmpty(p.MinProfitability) 
-            || t.TenderScore != null && t.TenderScore.Profitability == p.MinProfitability)
-    ).ToList();
+            if (p.Keywords.Any())
+                query = query.Where(t => p.Keywords.Any(k => t.Title != null && t.Title.Contains(k)));
+
+            if (p.LawType.Any())
+                query = query.Where(t => t.LawType != null && p.LawType.Contains(t.LawType));
+
+            if (p.Stage.Any())
+                query = query.Where(t => t.Stage != null && p.Stage.Contains(t.Stage));
+
+            if (p.RegionCodes.Any())
+                query = query.Where(t => t.RegionCode != null && p.RegionCodes.Contains(t.RegionCode));
+                
+            if (p.PriceFrom != null)
+                query = query.Where(t => t.Budget >= p.PriceFrom);
+            
+            if (p.PriceTo != null)
+                query = query.Where(t => t.Budget <= p.PriceTo);
+
+            if (!string.IsNullOrEmpty(p.MinProfitability))
+                query = query.Where(t => t.TenderScore != null && t.TenderScore.Profitability == p.MinProfitability);
+
+                return query;
         }
     }
 }

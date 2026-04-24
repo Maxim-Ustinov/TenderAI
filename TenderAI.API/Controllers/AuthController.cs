@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using TenderAI.Core.Services;
-
+using Microsoft.AspNetCore.RateLimiting;
 
 [ApiController]
 [Route("api/auth")]
@@ -29,6 +29,7 @@ public class AuthController : ControllerBase
         });
     }
 
+    [EnableRateLimiting("auth")]
     [HttpPost("login")]
     public IActionResult Login([FromBody] LoginRequest request)
     {
