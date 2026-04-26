@@ -1,7 +1,6 @@
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using TenderAI.Core.Entities;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Infrastructure.ExternalServices;
 
@@ -51,11 +50,11 @@ namespace TenderAI.Infrastructure.Jobs
                 }
                 catch (Exception e)
                 {
-                    _logger.LogWarning(e, "Failed to parse HTML for tender {Id} ({Url})", 
+                    _logger.LogWarning(e, "Failed to parse HTML for tender {Id} ({Url})",
                         tender.Id, tender.Url);
                 }
 
-                await Task.Delay(500); // вежливая пауза
+                await Task.Delay(500);
             }
 
             await _db.SaveChangesAsync();

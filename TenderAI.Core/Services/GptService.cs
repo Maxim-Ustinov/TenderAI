@@ -2,6 +2,7 @@ using TenderAI.Core.Entities;
 using OpenAI;
 using OpenAI.Chat;
 using System.Text.Json;
+using TenderAI.Core.DTOs;
 
 namespace TenderAI.Core.Services
 {
@@ -59,10 +60,7 @@ namespace TenderAI.Core.Services
             };
             var userMessage = $"""
             Название: {score.Title}
-            Бюджет: {score.Budget} руб
-            Заказчик: {score.CustomerName}
             Регион: {score.RegionCode}
-            Дедлайн: {score.Deadline}
             """;
             var chat = _client.GetChatClient(CHAT_MODEL);
             var messages = new List<ChatMessage>

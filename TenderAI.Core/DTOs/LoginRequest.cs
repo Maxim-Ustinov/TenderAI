@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
-
+namespace TenderAI.Core.DTOs
+{
 public class LoginRequest
 {
     [Required]
@@ -7,4 +8,5 @@ public class LoginRequest
 
     [Required]
     public string Password { get; set; }
+}
 }

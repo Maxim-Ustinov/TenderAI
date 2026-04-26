@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+namespace TenderAI.Core.DTOs
+{
 public class RegisterRequest
 {
     [Required(ErrorMessage = "Email обязателен")]
@@ -17,4 +19,5 @@ public class RegisterRequest
         @"^[a-zA-Z0-9!@#$%^&*]+$",
         ErrorMessage = "Только латиница, цифры и спецсимволы")]
     public string Password { get; set; }
+}
 }

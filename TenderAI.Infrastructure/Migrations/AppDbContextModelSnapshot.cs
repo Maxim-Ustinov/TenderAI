@@ -138,15 +138,6 @@ namespace TenderAI.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<decimal?>("Budget")
-                        .HasColumnType("numeric");
-
-                    b.Property<string>("CustomerName")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("Deadline")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<string>("ExternalId")
                         .IsRequired()
                         .HasColumnType("text");
@@ -314,6 +305,109 @@ namespace TenderAI.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.Tender", b =>
+                {
+                    b.OwnsOne("TenderAI.Core.Entities.ContractPrice", "ContractPrice", b1 =>
+                        {
+                            b1.Property<Guid>("TenderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<string>("Currency")
+                                .IsRequired()
+                                .HasColumnType("text");
+
+                            b1.Property<string>("IKZ")
+                                .HasColumnType("text");
+
+                            b1.Property<decimal?>("StartPrice")
+                                .HasColumnType("numeric");
+
+                            b1.HasKey("TenderId");
+
+                            b1.ToTable("Tenders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("TenderId");
+                        });
+
+                    b.OwnsOne("TenderAI.Core.Entities.Customer", "Customer", b1 =>
+                        {
+                            b1.Property<Guid>("TenderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<string>("AdditionalInformation")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Email")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Inn")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Kpp")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Location")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Ogrn")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Organization")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("PhoneNumber")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("PostalAddress")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Region")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("ResponsiblePerson")
+                                .HasColumnType("text");
+
+                            b1.HasKey("TenderId");
+
+                            b1.ToTable("Tenders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("TenderId");
+                        });
+
+                    b.OwnsOne("TenderAI.Core.Entities.TenderProcedure", "TenderProcedure", b1 =>
+                        {
+                            b1.Property<Guid>("TenderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<DateTime?>("ApplicationDeadline")
+                                .HasColumnType("timestamp with time zone");
+
+                            b1.Property<DateTime?>("ApplicationStartAt")
+                                .HasColumnType("timestamp with time zone");
+
+                            b1.Property<DateTime?>("DeterminingSupplierTime")
+                                .HasColumnType("timestamp with time zone");
+
+                            b1.Property<DateTime?>("ProposalDate")
+                                .HasColumnType("timestamp with time zone");
+
+                            b1.HasKey("TenderId");
+
+                            b1.ToTable("Tenders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("TenderId");
+                        });
+
+                    b.Navigation("ContractPrice");
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("TenderProcedure");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.TenderScore", b =>

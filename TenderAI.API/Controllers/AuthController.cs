@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using TenderAI.Core.Services;
 using Microsoft.AspNetCore.RateLimiting;
+using TenderAI.Core.DTOs;
 
 [ApiController]
 [Route("api/auth")]

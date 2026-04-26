@@ -37,17 +37,10 @@ builder.Services.AddScoped<ScoringJob>();
 builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
 builder.Services.AddScoped<HtmlParser>();
-builder.Services.AddScoped<HtmlParseJob>();
 
 builder.Services.AddRateLimiter(options =>
 {
     options.AddFixedWindowLimiter("chat", opt =>
-    {
-        opt.PermitLimit = 5;
-        opt.Window = TimeSpan.FromMinutes(1);
-        opt.QueueLimit = 0;
-    });
-    options.AddFixedWindowLimiter("auth", opt =>
     {
         opt.PermitLimit = 5;
         opt.Window = TimeSpan.FromMinutes(1);

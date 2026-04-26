@@ -1,5 +1,6 @@
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
+using TenderAI.Core.DTOs;
 
 namespace TenderAI.Core.Services
 {

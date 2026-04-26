@@ -11,6 +11,7 @@
           "Hangfire.AspNetCore": "1.8.23",
           "Hangfire.Core": "1.8.23",
           "Hangfire.PostgreSql": "1.21.1",
+          "HtmlAgilityPack": "1.12.4",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "10.0.5",
           "Microsoft.AspNetCore.OpenApi": "10.0.0",
           "Microsoft.EntityFrameworkCore.Design": "10.0.5",
@@ -136,6 +137,14 @@
           "lib/netstandard2.0/Hangfire.PostgreSql.dll": {
             "assemblyVersion": "1.21.1.0",
             "fileVersion": "1.21.1.0"
+          }
+        }
+      },
+      "HtmlAgilityPack/1.12.4": {
+        "runtime": {
+          "lib/net7.0/HtmlAgilityPack.dll": {
+            "assemblyVersion": "1.12.4.0",
+            "fileVersion": "1.12.4.0"
           }
         }
       },
@@ -911,6 +920,7 @@
       "TenderAI.Infrastructure/1.0.0": {
         "dependencies": {
           "Hangfire.Core": "1.8.23",
+          "HtmlAgilityPack": "1.12.4",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "10.0.1",
           "TenderAI.Core": "1.0.0"
         },
@@ -977,6 +987,13 @@
       "sha512": "sha512-hFNZAxv+1p72/XCZdImnH6ovCzZ2DKAMTOI8CReT0P3yw/k0b0YJP2teA18agNH1ZYInPzhtxGk8hx5n2cxbbQ==",
       "path": "hangfire.postgresql/1.21.1",
       "hashPath": "hangfire.postgresql.1.21.1.nupkg.sha512"
+    },
+    "HtmlAgilityPack/1.12.4": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-ljqvBabvFwKoLniuoQKO8b5bJfJweKLs4fUNS/V5dsvpo0A8MlJqxxn9XVmP2DaskbUXty6IYaWAi1SArGIMeQ==",
+      "path": "htmlagilitypack/1.12.4",
+      "hashPath": "htmlagilitypack.1.12.4.nupkg.sha512"
     },
     "Humanizer.Core/2.14.1": {
       "type": "package",

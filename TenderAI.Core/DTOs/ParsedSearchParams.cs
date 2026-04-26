@@ -1,3 +1,5 @@
+namespace TenderAI.Core.DTOs
+{
 public class ParsedSearchParams
 {
     public List<string> Keywords { get; set; } = new();
@@ -7,4 +9,5 @@ public class ParsedSearchParams
     public string? MinProfitability { get; set; } // "high", "medium", "low"
     public decimal? PriceFrom { get; set; }
     public decimal? PriceTo { get; set; }
+}
 }

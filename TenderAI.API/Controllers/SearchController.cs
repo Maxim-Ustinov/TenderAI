@@ -4,6 +4,7 @@ using TenderAI.Core.Entities;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using TenderAI.Core.Interfaces;
+using TenderAI.Core.DTOs;
 
 [ApiController]
 [Route("api/search")]

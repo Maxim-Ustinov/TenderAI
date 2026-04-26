@@ -21,8 +21,7 @@ class _SplashScreenState extends State<SplashScreen>
   }
     Future<void> _checkToken() async {
     await Future.delayed(Duration(seconds:2));
-    // final token = await TokenStorage().getToken();
-    final token = null;
+    final token = await TokenStorage().getToken();
     if(token == null)
     {
       context.go('/login');

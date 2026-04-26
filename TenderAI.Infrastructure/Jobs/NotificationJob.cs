@@ -6,6 +6,7 @@ using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Text.Json;
+using TenderAI.Core.DTOs;
 
 namespace TenderAI.Infrastructure.Jobs
 {

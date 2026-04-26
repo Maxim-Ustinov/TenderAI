@@ -2,6 +2,7 @@ using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using TenderAI.Core.DTOs;
 
 namespace TenderAI.Core.Services
 {
@@ -74,12 +75,6 @@ namespace TenderAI.Core.Services
 
             if (p.RegionCodes.Any())
                 query = query.Where(t => t.RegionCode != null && p.RegionCodes.Contains(t.RegionCode));
-                
-            if (p.PriceFrom != null)
-                query = query.Where(t => t.Budget >= p.PriceFrom);
-            
-            if (p.PriceTo != null)
-                query = query.Where(t => t.Budget <= p.PriceTo);
 
             if (!string.IsNullOrEmpty(p.MinProfitability))
                 query = query.Where(t => t.TenderScore != null && t.TenderScore.Profitability == p.MinProfitability);

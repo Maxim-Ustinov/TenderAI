@@ -4,6 +4,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using TenderAI.Core.Entities;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using TenderAI.Core.DTOs;
 
 [ApiController]
 [Route("api/tenders")]

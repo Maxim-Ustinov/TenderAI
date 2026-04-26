@@ -1,4 +1,6 @@
 using TenderAI.Core.Entities;
+namespace TenderAI.Core.DTOs
+{
 public class SearchProfileDTO
 {
     public string? Name { get; set; }
@@ -9,5 +11,5 @@ public class SearchProfileDTO
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
     public bool NotificationsEnabled { get; set; } = false;
-
+}
 }
