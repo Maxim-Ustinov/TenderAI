@@ -2,6 +2,7 @@ using HtmlAgilityPack;
 using TenderAI.Core.Entities;
 using System.Text.RegularExpressions;
 using System.Globalization;
+using TenderAI.Core.Constants;
 
 namespace TenderAI.Infrastructure.ExternalServices
 {
@@ -13,6 +14,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             doc.LoadHtml(html);
 
             var sections = ExtractSections(doc);
+
 
             tender.Customer ??= new Customer();
             tender.TenderProcedure ??= new TenderProcedure();
@@ -26,9 +28,11 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.Customer.PhoneNumber = sections.GetValueOrDefault("Номер контактного телефона");
             tender.Customer.Region = sections.GetValueOrDefault("Регион");
             tender.Customer.AdditionalInformation = sections.GetValueOrDefault("Дополнительная информация");
+            tender.RegionCode = RegionMap.GetCode(tender.Customer.Region);
 
             tender.ContractPrice.StartPrice = ParseDecimal(
-                sections.GetValueOrDefault("Начальная (максимальная) цена контракта"));
+    sections.GetValueOrDefault("Начальная (максимальная) цена контракта")
+    ?? sections.GetValueOrDefault("Максимальное значение цены контракта"));
             tender.ContractPrice.Currency = sections.GetValueOrDefault("Валюта")
                 ?? "РОССИЙСКИЙ РУБЛЬ";
             tender.ContractPrice.IKZ = sections.GetValueOrDefault("Идентификационный код закупки (ИКЗ)");
@@ -39,12 +43,6 @@ namespace TenderAI.Infrastructure.ExternalServices
                 ?? sections.GetValueOrDefault("Объект закупки")
                 ?? tender.TenderType;
 
-            if (!string.IsNullOrEmpty(tender.TenderType))
-            {
-                var lawMatch = Regex.Match(tender.TenderType, @"(\d{2,3}-ФЗ)");
-                if (lawMatch.Success)
-                    tender.LawType = lawMatch.Groups[1].Value;
-            }
             var headerNode = doc.DocumentNode
     .SelectSingleNode("//div[contains(@class, 'cardMainInfo__title')]");
             if (headerNode != null)
@@ -53,8 +51,21 @@ namespace TenderAI.Infrastructure.ExternalServices
                 if (lawMatch.Success)
                     tender.LawType = lawMatch.Groups[1].Value;
             }
+            tender.TenderProcedure.ApplicationStartAt = ParseDate(
+                sections.GetValueOrDefault("Дата и время начала срока подачи заявок"));
+
+            tender.TenderProcedure.ApplicationDeadline = ParseDate(
+                sections.GetValueOrDefault("Дата и время окончания срока подачи заявок"));
+
+            tender.TenderProcedure.ProposalDate = ParseDate(
+                sections.GetValueOrDefault("Дата проведения процедуры подачи предложений о цене контракта либо о сумме цен единиц товара, работы, услуги"));
+
+            tender.TenderProcedure.DeterminingSupplierTime = ParseDate(
+                sections.GetValueOrDefault("Дата подведения итогов определения поставщика (подрядчика, исполнителя)"));
+
 
         }
+
         private static decimal? ParseDecimal(string? raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return null;
@@ -92,5 +103,25 @@ namespace TenderAI.Infrastructure.ExternalServices
 
             return result;
         }
+
+        private static DateTime? ParseDate(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+
+            var cleaned = Regex.Replace(raw, @"\s*\(.*?\)\s*", "").Trim();
+
+            string[] formats = {
+        "dd.MM.yyyy HH:mm",
+        "dd.MM.yyyy",
+        "dd.MM.yyyy HH:mm:ss"
+    };
+
+            if (DateTime.TryParseExact(cleaned, formats,
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var result))
+                return DateTime.SpecifyKind(result, DateTimeKind.Utc);
+
+            return null;
+        }
+
     }
 }

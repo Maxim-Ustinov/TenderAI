@@ -8,6 +8,7 @@ namespace TenderAI.Core.Services
 {
     public class GptService
     {
+        private static readonly SemaphoreSlim _semaphore = new(20);
         private readonly OpenAIClient _client;
         private const string CHAT_MODEL = "gpt-4o-mini";
         public GptService(OpenAIClient client)
@@ -78,6 +79,7 @@ namespace TenderAI.Core.Services
    """),
    new UserChatMessage(userMessage)
             };
+            await _semaphore.WaitAsync();
             try
             {
                 var response = await chat.CompleteChatAsync(messages, options);
@@ -95,6 +97,10 @@ namespace TenderAI.Core.Services
                 Console.WriteLine($"GPT scoring failed: {e.Message}");
                 return null;
             }
+            finally
+            {
+                _semaphore.Release();
+            }
         }
         public async Task<string?> ChatReply(SearchProfile profile, List<ChatMessageDTO> history, string userMessage)
         {
@@ -109,7 +115,8 @@ namespace TenderAI.Core.Services
             }
 
             messages.Add(new UserChatMessage(userMessage));
-
+            
+            await _semaphore.WaitAsync();
             try
             {
                 var chat = _client.GetChatClient(CHAT_MODEL);
@@ -120,6 +127,10 @@ namespace TenderAI.Core.Services
             {
                 Console.WriteLine($"ChatReply failed: {e.Message}");
                 return null;
+            }
+            finally
+            {
+                _semaphore.Release();
             }
 
         }
@@ -143,7 +154,7 @@ namespace TenderAI.Core.Services
             {
                 ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat()
             };
-
+            await _semaphore.WaitAsync();
             try
             {
                 var chat = _client.GetChatClient(CHAT_MODEL);
@@ -154,6 +165,10 @@ namespace TenderAI.Core.Services
             {
                 Console.WriteLine($"ApplyChatToProfile failed: {e.Message}");
                 return null;
+            }
+            finally
+            {
+                _semaphore.Release();
             }
         }
         private static string BuildChatSystemPrompt(SearchProfile profile)
@@ -193,6 +208,6 @@ namespace TenderAI.Core.Services
 
     Если параметр не упомянут в диалоге — оставь пустым/null.
     """;
-        }
+        }        
     }
 }

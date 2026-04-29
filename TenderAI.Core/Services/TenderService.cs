@@ -9,13 +9,15 @@ namespace TenderAI.Core.Services
     public class TenderService
     {
         private readonly ILogger<TenderService> _logger;
-        public readonly ITenderRepository _tenderRepository;
-        public readonly ISearchRepository _searchRepository;
-        public TenderService(ILogger<TenderService> logger, ITenderRepository tenderRepository, ISearchRepository searchRepository)
+        private readonly ITenderRepository _tenderRepository;
+        private readonly ISearchRepository _searchRepository;
+        private readonly ISavedRepository _savedRepository;
+        public TenderService(ILogger<TenderService> logger, ITenderRepository tenderRepository, ISearchRepository searchRepository, ISavedRepository savedRepository)
         {
             _logger = logger;
             _tenderRepository = tenderRepository;
             _searchRepository = searchRepository;
+            _savedRepository = savedRepository;
         }
 
         public PagedResult<Tender> GetTendersForUser(Guid userId, Guid profileId, int page = 1, int pageSize = 20)

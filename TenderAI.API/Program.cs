@@ -37,6 +37,8 @@ builder.Services.AddScoped<ScoringJob>();
 builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
 builder.Services.AddScoped<HtmlParser>();
+builder.Services.AddScoped<ISavedRepository, SavedRepository>();
+builder.Services.AddScoped<SavedService>();
 
 builder.Services.AddRateLimiter(options =>
 {
