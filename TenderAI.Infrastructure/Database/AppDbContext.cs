@@ -17,6 +17,8 @@ namespace TenderAI.Infrastructure.Database
         public DbSet<Alert> Alerts { get; set; }
         public DbSet<Payment> Payments { get; set; }
         public DbSet<SavedTender> SavedTenders { get; set; }
+        public DbSet<PersonalTenderScore> PersonalTenderScores { get; set; }
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -48,6 +50,23 @@ namespace TenderAI.Infrastructure.Database
             .OwnsOne(t => t.TenderProcedure);
             modelBuilder.Entity<Tender>()
             .OwnsOne(t => t.ContractPrice);
+
+            modelBuilder.Entity<PersonalTenderScore>()
+                .HasIndex(p => new { p.ProfileId, p.TenderId })
+                .IsUnique();
+
+            modelBuilder.Entity<PersonalTenderScore>()
+                .HasOne(p => p.Profile)
+                .WithMany()
+                .HasForeignKey(p => p.ProfileId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<PersonalTenderScore>()
+                .HasOne(p => p.Tender)
+                .WithMany()
+                .HasForeignKey(p => p.TenderId)
+                .OnDelete(DeleteBehavior.Cascade);
+
 
             base.OnModelCreating(modelBuilder);
         }

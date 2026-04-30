@@ -26,19 +26,19 @@ namespace TenderAI.Core.Services
             if (pageSize < 1) pageSize = 20;
             if (page < 1) page = 1;
 
-            var empty = new PagedResult<Tender> { Page = page, PageSize = pageSize};
+            var empty = new PagedResult<Tender> { Page = page, PageSize = pageSize };
 
             var profile = _searchRepository.GetByIdForUser(profileId, userId);
 
             if (profile == null || string.IsNullOrEmpty(profile.ParsedParams))
-               return empty; 
+                return empty;
 
             var parsed = JsonSerializer.Deserialize<ParsedSearchParams>(
                 profile.ParsedParams,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true});
-            
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
             if (parsed == null)
-            return empty;
+                return empty;
 
             var filtered = ApplyFilters(_tenderRepository.Query(), parsed);
 
@@ -78,10 +78,16 @@ namespace TenderAI.Core.Services
             if (p.RegionCodes.Any())
                 query = query.Where(t => t.RegionCode != null && p.RegionCodes.Contains(t.RegionCode));
 
-            if (!string.IsNullOrEmpty(p.MinProfitability))
-                query = query.Where(t => t.TenderScore != null && t.TenderScore.Profitability == p.MinProfitability);
+            if (p.MinProfitability.HasValue)
+                query = query.Where(t => t.TenderScore != null && t.TenderScore.Profitability >= p.MinProfitability.Value);
 
-                return query;
+            if (p.PriceFrom.HasValue)
+                query = query.Where(t => t.ContractPrice != null && t.ContractPrice.StartPrice >= p.PriceFrom.Value);
+
+            if (p.PriceTo.HasValue)
+                query = query.Where(t => t.ContractPrice != null && t.ContractPrice.StartPrice <= p.PriceTo.Value);
+
+            return query;
         }
     }
 }

@@ -6,7 +6,7 @@ public class ParsedSearchParams
     public List<string> RegionCodes { get; set; } = new();
     public List<string> Stage { get; set; } = new();
     public List<string> LawType { get; set; } = new();
-    public string? MinProfitability { get; set; } // "high", "medium", "low"
+    public int? MinProfitability { get; set; } // "high", "medium", "low"
     public decimal? PriceFrom { get; set; }
     public decimal? PriceTo { get; set; }
 }

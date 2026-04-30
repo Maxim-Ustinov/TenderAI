@@ -39,6 +39,7 @@ builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
 builder.Services.AddScoped<HtmlParser>();
 builder.Services.AddScoped<ISavedRepository, SavedRepository>();
 builder.Services.AddScoped<SavedService>();
+builder.Services.AddScoped<IPersonalScoreRepository, PersonalScoreRepository>();
 
 builder.Services.AddRateLimiter(options =>
 {

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("TenderAI.API")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+a1dba77ed4345c7ebae3361b6629d630a3f5282f")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+34bf2adf01eb02a29e5f69dcee37d0e6abcc5750")]
 [assembly: System.Reflection.AssemblyProductAttribute("TenderAI.API")]
 [assembly: System.Reflection.AssemblyTitleAttribute("TenderAI.API")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

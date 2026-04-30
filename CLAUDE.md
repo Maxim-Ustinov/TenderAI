@@ -1,384 +1,306 @@
-# TenderAI — Мобильное приложение для мониторинга тендеров
+# TenderAI
 
-## Что мы строим
+Мобильное приложение (Flutter) для участников госзакупок РФ. Юзер описывает что ищет → GPT парсит в фильтры → бэк мониторит `zakupki.gov.ru` → push-уведомления + AI-оценка.
 
-Мобильное приложение (Flutter) для участников госзакупок. Пользователь описывает словами что ищет — GPT переводит это в параметры поиска — система мониторит zakupki.gov.ru и отображает новые тендеры в приложении с push-уведомлениями и AI-оценкой выгодности.
+**Аудитория:** ИП/малые ООО без тендерного отдела. Не для крупняка (у них Контур).
+**MVP scope:** только 44-ФЗ через `zakupki.gov.ru`. 223-ФЗ и коммерческие площадки — после релиза.
+**Pro:** 699 руб/мес.
 
-**Целевая аудитория:**
-- Новички — ИП и ООО которые хотят попробовать тендеры впервые
-- Опытные одиночки — ИП которые мониторят вручную
-- Малые компании без тендерного отдела
+---
 
-**Не наша аудитория:** крупные компании с тендерными отделами (у них Контур).
+## Ключевые архитектурные решения
 
-**Scope MVP — только 44-ФЗ.** 223-ФЗ — версия 2.0.
+**Двухступенчатый парсинг.** `RssParser` достаёт только URL+ExternalId+PublishedAt новых тендеров и enqueue'ит `HtmlParseJob`. `HtmlParser` (HtmlAgilityPack) парсит HTML страницы тендера, заполняет всё остальное. RSS даёт мало инфы — основное живёт в HTML.
 
-**Цена подписки Pro: 699 руб/мес**
+**Owned Entities.** `Customer`, `TenderProcedure`, `ContractPrice` хранятся в той же таблице `Tenders` через `OwnsOne`. Один SELECT тянет всё, нет JOIN'ов. EF считает owned entity == null, если все его поля null → запрос `Where(t => t.Customer == null)` работает как "не парсили HTML".
+
+**IQueryable + пагинация.** `TenderService.GetTendersForUser(userId, profileId, page, pageSize)` → `PagedResult<Tender>`. profileId обязателен, IDOR-защита через `GetByIdForUser`. `ApplyFilters` — static, добавляет `Where` условно. Фильтрация и пагинация на уровне SQL.
+
+**Singleton OpenAIClient + Semaphore(20).** Один клиент на всё приложение. Все вызовы к OpenAI обёрнуты глобальным семафором — макс 20 параллельных, остальные ждут.
+
+**Чат stateless.** История на клиенте (`flutter_secure_storage`), бэк не хранит. Каждый запрос фронт шлёт `{message, history[]}`. Бэк добавляет свой system prompt + history (берёт `TakeLast(20)`, игнорирует `system` от клиента — защита от prompt injection).
+
+**Динамический профиль через чат.** `SearchProfile` — живой стейт, который меняет либо юзер вручную, либо GPT по итогам чата. Каждый чат-ход — GPT возвращает JSON `{reply, action, newFilters?}`. Если `action == updateFilters` → бэк перезаписывает `ParsedParams` (полная замена, без частичных слияний). Если `action == answer` → профиль не трогаем. Кнопки "Применить к профилю" нет — всё происходит автоматически.
+
+**Универсальный vs персональный скоринг.**
+- `TenderScore` (per-tender, persisted): `Profitability` (int 0-100), `Competition` (int 0-100), `Description`. Считает `ScoringJob` один раз. Используется как фильтр (`MinProfitability`).
+- `PersonalTenderScore` (per-profile, persisted с ротацией): `WinChance` (int 0-100), `Reasoning`. Считается батчем на каждом ходу чата для топ-20 видимых тендеров. На каждом ходу — `DELETE WHERE ProfileId=X` + INSERT новых. Не используется как фильтр (для MVP).
+
+**Готовность к мульти-источнику** (НЕ сделано). Архитектура поддерживает. Минимальная подготовка когда понадобится: добавить `Tender.Source`, `ParsedSearchParams.Sources`, составной уникальный индекс `(Source, ExternalId)`, отдельные папки `ExternalServices/Zakupki/`, `ExternalServices/B2BCenter/`.
 
 ---
 
 ## Стек
 
-### Бэкенд (ГОТОВ)
-- ASP.NET Core (.NET 10)
-- PostgreSQL + Entity Framework Core
-- Hangfire — планировщик задач (раз в 3 минуты)
-- OpenAI SDK для .NET (gpt-4o-mini) — пока заглушка, нет оплаты
-- Firebase Admin SDK — push уведомления (не реализовано)
-
-### Мобильное приложение (СЛЕДУЮЩИЙ ЭТАП)
-- Flutter (Dart)
-- flutter_bloc — state management
-- dio — HTTP клиент
-- firebase_messaging — push уведомления
-- go_router — навигация
-- flutter_secure_storage — хранение токенов
-
-### Инфраструктура
-- Railway — хостинг бэкенда
-- Supabase — PostgreSQL в облаке
-- Firebase — push уведомления
-- Google Play + RuStore — публикация
-- ЮKassa — российский эквайринг (не реализовано)
+**Бэкенд:** ASP.NET Core (.NET 10), PostgreSQL + EF Core (с OwnsOne), Hangfire, OpenAI SDK (`gpt-4o-mini`), HtmlAgilityPack.
+**Фронтенд:** Flutter, flutter_bloc, dio, go_router, flutter_secure_storage, firebase_messaging, url_launcher.
+**Деплой (НЕ сделано):** Railway, Supabase, Firebase, Google Play + RuStore, ЮKassa, прокси OpenAI (proxyapi.ru/vsegpt.ru) для России.
 
 ---
 
-## Структура проекта (текущая)
+## Структура проекта
 
 ```
 SmartTender/
-  TenderAI.slnx
-  CLAUDE.md
-  test_rss.xml                            ← тестовый XML (для локальной разработки без VPN)
-
-  TenderAI.API/                           ← запускается на http://localhost:5033
-    Program.cs                            ← DI, JWT auth, Hangfire, запуск
-    appsettings.json                      ← строка подключения PostgreSQL + JWT ключ + OpenAI ключ
+  TenderAI.API/                           ← http://localhost:5033
+    Program.cs                            ← DI, JWT, Hangfire, RateLimiter, OpenAIClient singleton
     Controllers/
-      AuthController.cs                   ← POST /api/auth/register, POST /api/auth/login
-      SearchController.cs                 ← POST /api/search/Create, GET /api/search/GetProfiles, DELETE /api/search/{id}
-      TenderController.cs                 ← GET /api/tenders/TendersFeed
-      NotificationController.cs          ← POST /api/notifications/toggle
+      AuthController.cs                   ← /api/auth/register, /login
+      SearchController.cs                 ← /api/search/Create, GetProfiles, PUT/DELETE {id:guid}
+      TenderController.cs                 ← /api/tenders/TendersFeed (PagedResult), /{id}
+      NotificationController.cs           ← /api/notifications/toggle (мастер-свитч на User)
+      GptController.cs                    ← /api/gpt/chat/{profileId}, /apply/{profileId}
+      SavedController.cs                  ← /api/storage/Save/{id:guid}, DELETE {id:guid}, GetSaved
 
   TenderAI.Core/
+    Constants/
+      RegionMap.cs                        ← static. NameToCode dict (85+ регионов РФ), GetCode()
     Entities/
-      User.cs                             ← Id, Email, PasswordHash, Name, NotificationsEnabled, CreatedAt
-      Tender.cs                           ← Id, ExternalId, Title, TenderType, Budget, Deadline, CustomerName, RegionCode, Url, LawType, Stage, PublishedAt, UpdatedAt, TenderScore?
-      SearchProfile.cs                    ← Id, UserId, User?, RawQuery, ParsedParams(JSON), IsActive, CreatedAt
-      TenderScore.cs                      ← Id, TenderId, Tender?, Profitability, Competition, WinChance, Reasoning, CreatedAt
-      Alert.cs                            ← Id, UserId, User?, TenderId, Tender?, SentAt
-      Payment.cs                          ← Id, UserId, User?, Amount, Status, YukassaPaymentId, CreatedAt
+      User.cs                             ← + DailyChatCount, ChatCountResetAt, IsPro, ProExpiresAt, NotificationsEnabled
+      Tender.cs                           ← Id, ExternalId, Title, TenderType, RegionCode, Url, LawType, Stage,
+                                            PublishedAt, UpdatedAt, nav: Customer, TenderProcedure, ContractPrice, TenderScore
+      Customer.cs                         ← OWNED. Organization, PostalAddress, Location, ResponsiblePerson,
+                                            Email, PhoneNumber, AdditionalInformation, Region, Inn, Ogrn, Kpp
+      TenderProcedure.cs                  ← OWNED. ApplicationStartAt, ApplicationDeadline, ProposalDate, DeterminingSupplierTime
+      ContractPrice.cs                    ← OWNED. StartPrice (decimal?), Currency, IKZ
+      SearchProfile.cs                    ← + Name, NotificationsEnabled (per-profile)
+      TenderScore.cs                      ← Profitability (int 0-100), Competition (int 0-100), Description. UNIVERSAL.
+      PersonalTenderScore.cs              ← Id, ProfileId (FK), TenderId (FK), WinChance (int 0-100), Reasoning, CreatedAt.
+                                            PER-PROFILE. Уникальный индекс (ProfileId, TenderId), каскад от SearchProfile/Tender.
+      Alert, Payment, SavedTender         ← стандартные
     DTOs/
-      UserDTO.cs
-      AuthResult.cs                       ← Token + User
-      RegisterRequest.cs                  ← Email, Name, Password
-      LoginRequest.cs                     ← Email, Password
-      SearchProfileDTO.cs                 ← Id, UserId, RawQuery, ParsedParams, IsActive, CreatedAt
-      ParsedSearchParams.cs               ← Keywords, RegionCodes, Stage, LawType, MinProfitability (List<string>), PriceFrom, PriceTo (decimal?)
+      AuthResult, RegisterRequest (с DataAnnotations), LoginRequest, UserDTO,
+      SearchProfileDTO, UpdateSearchProfileDTO,
+      ParsedSearchParams                  ← Keywords, RegionCodes, Stage, LawType, MinProfitability (int? 0-100),
+                                            PriceFrom, PriceTo (на будущее — Sources, MaxCompetition)
+      PagedResult<T>                      ← Items, Page, PageSize, Total
+      ChatMessageDTO                      ← Role ("user"/"assistant"), Content
+      ChatRequestDTO                      ← Message [Required, MaxLength(250)], History[]
+      ChatHistoryDTO                      ← History[]
     Interfaces/
-      IUserRepository.cs                  ← Add, GetByEmail, UpdateNotifications, GetUsersWithNotifications
-      ISearchRepository.cs                ← Add, GetByUserId, Delete
-      ITenderRepository.cs                ← GetAll (с Include TenderScore)
-      IAlertRepository.cs                 ← Exists, Add
-      IScoreRepository.cs                 ← Add, GetByTenderId
+      IUserRepository                     ← Add, GetByEmail, GetById, Update, UpdateNotifications, GetUsersWithNotifications
+      ISearchRepository                   ← Add, GetByUserId, GetByIdForUser (IDOR), Delete(id, userId), Update
+      ITenderRepository                   ← GetById, Query() → IQueryable<Tender>
+      IAlertRepository, IScoreRepository
+      ISavedRepository                    ← AddTender, Delete(userId, tenderId), GetByUserId, Exists
+      IPersonalScoreRepository (TODO)     ← ReplaceForProfile(profileId, scores), GetByProfileAndTender, GetByProfile
     Services/
-      AuthService.cs                      ← Register, Login, GenerateToken (BCrypt + JWT)
-      SearchProfileService.cs             ← CreateProfile, GetByUserId, DeleteProfile
-      TenderService.cs                    ← GetTendersForUser (фасетная фильтрация + DistinctBy)
-      GptService.cs                       ← ParseQuery (заглушка), ScoreTender (заглушка — нет OpenAI)
+      AuthService                         ← Register (создаёт default "Все тендеры" профиль), Login. JWT 7 дней (костыль)
+      SearchProfileService                ← CRUD + auto-recreate default при удалении последнего
+      TenderService                       ← GetTendersForUser → PagedResult. ApplyFilters static
+                                            (Keywords, LawType, Stage, RegionCodes, MinProfitability >=, PriceFrom/To).
+      GptService                          ← ParseQuery (ЗАГЛУШКА), ScoreTender (числа 0-100), ChatReply, ApplyChatToProfile.
+                                            BuildChatSystemPrompt, BuildApplySystemPrompt. SemaphoreSlim(20).
+                                            Инжектит OpenAIClient (singleton).
+                                            (TODO Этап 2: ChatReply → структурный JSON; ApplyChatToProfile → удалить)
+      SavedService                        ← Add (с Exists check), Delete, GetByUserId
 
   TenderAI.Infrastructure/
     Database/
-      AppDbContext.cs                     ← DbSet для всех сущностей
-    Migrations/
-      InitialCreate, AddTenders, AddRemainingModels, AddNotifications
-    Repositories/
-      UserRepository.cs
-      SearchRepository.cs
-      TenderRepository.cs                 ← GetAll с .Include(t => t.TenderScore)
-      AlertRepository.cs
-      ScoreRepository.cs
+      AppDbContext.cs                     ← OwnsOne (Customer, TenderProcedure, ContractPrice).
+                                            Unique index ExternalId. FK indexes (Alert, SavedTender, SearchProfile, TenderScore).
+                                            Unique composite index PersonalTenderScores (ProfileId, TenderId).
+                                            Cascade User → SearchProfile, SearchProfile → PersonalTenderScore,
+                                            Tender → PersonalTenderScore.
+    Migrations/                            ← много миграций включая RestructureTenderWithOwnedEntities, AddSavedTenders,
+                                              AddChatLimitAndProFields, ConfigureRelationshipsAndIndexes,
+                                              AddPersonalScoreAndProfitabilityToInt, ...
+    Repositories/                          ← реализации интерфейсов
     ExternalServices/
-      RssParser.cs                        ← читает test_rss.xml (заглушка), парсит XML+HTML через XDocument+Regex, сохраняет в БД с дедупликацией по ExternalId
+      RssParser.cs                        ← class Parser. Только Url + ExternalId + PublishedAt.
+                                            Дедуп через HashSet (один SQL). Enqueue HtmlParseJob если есть новые.
+                                            (TODO: переключить test_rss.xml → HttpClient)
+      HtmlParser.cs                       ← EnrichTender(Tender, html). ExtractSections → Dictionary<string,string>.
+                                            Хелперы ParseDecimal, ParseDate. Использует RegionMap.GetCode().
     Jobs/
-      DailyMonitoringJob.cs               ← Run(): алерты для пользователей + ScoreNewTenders()
+      HtmlParseJob                        ← Take(30) where Customer==null, HTTP GET, EnrichTender, 500мс delay,
+                                            [DisableConcurrentExecution]. Зарегистрирован через AddHttpClient<>.
+      ScoringJob                          ← Take(50) where !TenderScores.Any(), OpenAI ScoreTender (числа 0-100),
+                                            batch SaveChanges, [DisableConcurrentExecution]. UNIVERSAL only —
+                                            персональный скоринг считается per-chat-turn, не job'ом.
+      NotificationJob                     ← Активные профили + alerts в HashSet, ApplyFilters per-profile,
+                                            batch newAlerts → SaveChanges
 ```
 
----
-
-## Что работает (протестировано через Postman)
-
-- `POST /api/auth/register` — регистрация
-- `POST /api/auth/login` — логин, возвращает JWT
-- `POST /api/search/Create` — создать профиль поиска (GPT заглушка)
-- `GET /api/search/GetProfiles` — список профилей пользователя
-- `DELETE /api/search/{id}` — удалить профиль
-- `GET /api/tenders/TendersFeed` — лента тендеров с фасетной фильтрацией
-- `POST /api/notifications/toggle` — вкл/выкл уведомления
-- Hangfire dashboard: `http://localhost:5033/hangfire`
-- `rss-parser` job — каждые 3 минуты
-- `monitoring` job — каждые 3 минуты (алерты + оценка новых тендеров)
+**Hangfire recurring jobs** (Program.cs):
+- `rss-parser` — */3 мин
+- `notifications` — */5 мин
+- `scoring` — */10 мин
+- `html-parse` — */5 мин (плюс enqueue из RssParser)
 
 ---
 
-## Что НЕ реализовано (делать с Flutter)
+## Что работает (Postman-протестировано)
 
-- Firebase push уведомления
-- ЮKassa оплата
-- `GET /api/tenders/{id}` — детальная страница тендера
-- Middleware для обработки ошибок
-- Free/Pro разграничение (поля в User есть, логика не написана)
-- Реальный OpenAI (заглушка в GptService — нет денег на счету, решить)
-- Реальный RSS парсер (переключить с test_rss.xml на HttpClient)
-
----
-
-## Фасетная фильтрация тендеров
-
-`ParsedSearchParams` содержит:
-- `Keywords` — поиск по Title
-- `LawType` — 44-ФЗ / 223-ФЗ
-- `Stage` — этап размещения
-- `RegionCodes` — регионы
-- `PriceFrom` / `PriceTo` — диапазон бюджета
-- `MinProfitability` — минимальная оценка GPT (high/medium/low)
-
-Если список пустой — фильтр не применяется. Результат дедуплицируется по Id.
+**Auth:** `POST /register` (создаёт default profile, возвращает JWT 7 дней), `POST /login`.
+**Search profiles:** `POST /Create` (GPT-парсинг — заглушка), `GET /GetProfiles`, `PUT /{id}`, `DELETE /{id}` (auto-recreate "Все тендеры").
+**Tenders:** `GET /TendersFeed?profileId=&page=&pageSize=` → `PagedResult<Tender>`. `GET /{id}`.
+**Notifications:** `POST /toggle` (мастер-свитч).
+**GPT:** `POST /chat/{profileId}` (rate-limit 5/мин, Free 3/день), `POST /apply/{profileId}` (TODO: удалить в Этапе 4 — логика встроится в /chat).
+**Saved:** `POST /Save/{id}`, `DELETE /{id}`, `GET /GetSaved` (с Include Tender).
+**Hangfire dashboard:** `/hangfire` (TODO: закрыть авторизацией).
 
 ---
 
-## Источник данных — RSS-фид zakupki.gov.ru
+## Что НЕ реализовано
 
-- URL: `https://zakupki.gov.ru/epz/order/extendedsearch/rss.html`
-- Архитектура: один парсер качает ВСЕ тендеры → сохраняет в БД → пользователи получают отфильтрованные данные
-- Парсинг: XDocument для XML, Regex для HTML внутри `<description>`
-- Дедупликация: по ExternalId перед сохранением
-- Для локальной разработки: `File.ReadAllTextAsync("test_rss.xml")` (VPN блокирует сайт)
-- В продакшене: переключить на `HttpClient.GetStringAsync(url)`
+**Бэкенд:**
+- Реальный OpenAI (заглушка `ParseQuery`; `ScoreTender` падает 429 insufficient_quota — нужен баланс/прокси)
+- Реальный RSS парсер (используется `test_rss.xml`)
+- Middleware для ошибок
+- Refresh tokens / logout / revoke (JWT 7 дней — костыль)
+- reCAPTCHA на /register
+- Rate limit на /login (политика `"auth"` зарегистрирована, но не привязана)
+- ForwardedHeaders middleware (для реального IP за прокси)
+- Endpoint `POST /api/search/{id}/toggle-notifications` (per-profile)
+- Free/Pro проверки в endpoints (поля есть, логика не везде)
+- ЮKassa, Firebase push
 
----
-
-## TenderScore — AI оценка
-
-- GPT оценивает каждый новый тендер **один раз** при парсинге
-- Результат кэшируется в таблице `TenderScores`
-- Повторно не оценивается (проверка через `IScoreRepository.GetByTenderId`)
-- Модель: `gpt-4o-mini`
-- Free: статичная оценка (одна на весь срок)
-- Pro версия 2.0: переоценка раз в 24 часа для активных тендеров
-
----
-
-## DailyMonitoringJob
-
-1. Берёт всех пользователей с `NotificationsEnabled = true`
-2. Для каждого вызывает `TenderService.GetTendersForUser(userId)`
-3. Проверяет алерты — не отправляли ли уже (через `IAlertRepository.Exists`)
-4. Сохраняет новые алерты в БД
-5. Вызывает `ScoreNewTenders()` — оценивает тендеры без TenderScore
-
-Push уведомления (Firebase) — не реализованы, добавить с Flutter.
-
----
-
-## GPT промпты
-
-### Парсинг запроса пользователя
-```
-Ты помощник для поиска госзакупок в России по 44-ФЗ и 223-ФЗ.
-Пользователь описывает что хочет найти на естественном языке.
-Извлеки параметры поиска.
-
-Коды регионов: Москва=77, СПб=78, МО=50, Екатеринбург=66,
-Новосибирск=54, Казань=16, Краснодар=23, Ростов=61
-
-Основные коды ОКПД2:
-62.01 — разработка ПО, 62.02 — IT консалтинг, 81.21 — уборка зданий
-43 — строительные работы, 71 — архитектура, 85 — образование
-86 — здравоохранение, 55 — проживание, 56 — питание
-
-Верни ТОЛЬКО валидный JSON:
-{
-  "keywords": ["ключевое слово"],
-  "regionCodes": ["77"],
-  "priceFrom": null,
-  "priceTo": null,
-  "okpdCodes": ["62.01"]
-}
-```
-
-### Оценка тендера
-```
-Ты эксперт по госзакупкам в России. Оцени тендер для малого бизнеса.
-
-Верни ТОЛЬКО валидный JSON:
-{
-  "profitability": "high|medium|low",
-  "competition": "high|medium|low",
-  "win_chance": "high|medium|low",
-  "reasoning": "2-3 предложения на русском"
-}
-```
+**Фронтенд:** не начат.
 
 ---
 
 ## Технические заметки
 
-- **Runtime:** .NET 10, в .csproj добавлен `AllowMissingPrunePackageData`
-- **БД:** PostgreSQL локально, база `tenderai`, пользователь `postgres`
-- **JWT:** BCrypt хеширование, токены 1 час, claim `ClaimTypes.NameIdentifier` = userId
-- **DI:** все сервисы `AddScoped`, Hangfire jobs тоже `AddScoped`
-- **NuGet:** Hangfire.Core + Hangfire.PostgreSql + Hangfire.AspNetCore, OpenAI, Npgsql.EF, JwtBearer, BCrypt.Net-Next
-- **dotnet-ef** установлен глобально, PATH в `~/.zshrc`
+- .NET 10, PostgreSQL `tenderai`, JWT BCrypt 7 дней
+- DI: `OpenAIClient` — Singleton; `HtmlParseJob` через `AddHttpClient<>`; всё остальное — Scoped
 - Команды миграций: `dotnet ef migrations add NAME --project TenderAI.Infrastructure --startup-project TenderAI.API`
+- **HtmlParser таймзоны:** игнорирует `(МСК+N)`. Время хранится с пометкой UTC, но фактически смещено. Для сортировки норм. На MVP допустимо.
 
 ---
 
 ## Freemium модель
 
 | Функция | Free | Pro (699 руб/мес) |
-|---------|------|-------------------|
+|---|---|---|
 | Профилей поиска | 1 | 10 |
-| AI оценка тендеров | статичная | статичная (2.0: динамичная) |
-| История тендеров | 7 дней | 90 дней |
+| AI оценка | универсальная | универсальная **+ персональная** |
+| Чат с GPT | 3/день | без ограничений |
+| История | 7 дней | 90 дней |
 | Регионов | 1 | Все |
+| Площадки (после релиза) | только госзакупки | + коммерческие |
 
 ---
 
-## Метрики успеха
+## TODO
 
-```
-10  платящих = валидация идеи
-50  платящих = 35,000 руб/мес
-150 платящих = 100,000+ руб/мес
-```
+### 🎯 Глобальный план до релиза
 
----
+1. **Динамический профиль через чат + персональный скоринг для Pro**
 
-## Этапы разработки
+   *Принцип:* юзер пишет в чате → GPT решает (a) обновить фильтры профиля, (b) ничего не трогать. Полная замена фильтров (без частичных слияний). Персональный скор для Pro — считается батчем для топ-20 видимых тендеров на каждом чат-ходу, перезаписывается полностью.
 
-### ЭТАП 1-4 — Бэкенд (ЗАВЕРШЁН)
-- [x] N-Layer архитектура (API, Core, Infrastructure)
-- [x] PostgreSQL + EF Core + миграции
-- [x] JWT авторизация (BCrypt + JWT)
-- [x] RSS парсер (XDocument + Regex + Hangfire)
-- [x] Все модели: User, Tender, SearchProfile, TenderScore, Alert, Payment
-- [x] Все репозитории и интерфейсы
-- [x] SearchProfileService + контроллер (Create, GetProfiles, Delete)
-- [x] TenderService с фасетной фильтрацией
-- [x] GptService (ParseQuery + ScoreTender — заглушки)
-- [x] DailyMonitoringJob (алерты + оценка тендеров)
-- [x] NotificationController (toggle)
-- [x] Hangfire dashboard
-- [ ] Переключить RssParser на реальный HttpClient (убрать test_rss.xml)
-- [ ] Пополнить OpenAI и убрать заглушки
-- [ ] GET /api/tenders/{id} — детальная страница
-- [ ] Middleware для ошибок
+   - [x] **Этап 1 — фундамент** (✅ ГОТОВО)
+     - [x] `TenderScore`: убрать `WinChance`, переименовать `Reasoning` → `Description`, `Profitability/Competition` → `int 0-100`.
+     - [x] `PersonalTenderScore` сущность: `(ProfileId, TenderId)` уникальный, каскад.
+     - [x] `ParsedSearchParams.MinProfitability (int?)`.
+     - [x] `TenderService.ApplyFilters`: фильтр `MinProfitability`, починены `PriceFrom/To`.
+     - [x] Миграция `AddPersonalScoreAndProfitabilityToInt` применена.
 
-### ЭТАП 5 — Flutter приложение (СЛЕДУЮЩИЙ)
-- [ ] Создать Flutter проект, настроить зависимости
-- [ ] API client (dio + interceptors для JWT)
-- [ ] Auth: регистрация + логин
-- [ ] Онбординг для новичков
-- [ ] Экран создания профиля поиска
-- [ ] Лента тендеров с карточками
-- [ ] Детальный экран тендера + AI оценка
-- [ ] Настройки уведомлений
-- [ ] Push уведомления (Firebase)
-- [ ] Paywall экран
+   - [ ] **Этап 2 — структурный ответ от GPT в чате**
+     - [ ] `BuildChatSystemPrompt`: переписать на JSON-ответ `{reply, action: "answer"|"updateFilters", newFilters?: ParsedSearchParams}`. Промпт описывает критерии: явный запрос тендеров → updateFilters; вопрос/беседа → answer.
+     - [ ] `ChatReply` парсит JSON. Если `updateFilters` → перезаписать `profile.ParsedParams` через `ISearchRepository.Update`. Возвращает `(reply, profileChanged: bool)`.
+     - [ ] `ScoreTender` промпт обновить на числа 0-100 (если ещё не).
+     - [ ] `BuildApplySystemPrompt` — `minProfitability: число 0-100 или null` (актуализировать).
 
-### ЭТАП 6 — Оплата
-- [ ] ЮKassa PaymentController + webhook
-- [ ] Логика Free/Pro
+   - [ ] **Этап 3 — персональный скоринг (display-only)**
+     - [ ] `PersonalScoreDTO` (in-memory): `TenderId, WinChance, Reasoning`.
+     - [ ] `IPersonalScoreRepository`: `ReplaceForProfile(profileId, scores)` — одна транзакция: DELETE WHERE ProfileId + INSERT новых. `GetByProfileAndTender`, `GetByProfile`.
+     - [ ] `GptService.ScorePersonalBatch(profile, history, tenders)` — один батч-вызов GPT: на вход критерии + до 20 саммари тендеров → массив скоров. Под семафором.
+     - [ ] Системный промпт для персонального скоринга: учитывает контекст из `history` ("я Вася, бюджет 5 млн").
 
-### ЭТАП 7 — Деплой
-- [ ] Railway (бэкенд)
-- [ ] Google Play + RuStore (APK)
+   - [ ] **Этап 4 — оркестрация в endpoint /chat**
+     - [ ] `POST /api/gpt/chat/{profileId}` теперь делает: ChatReply → если профиль обновлён → загрузить топ-20 через `TenderService` → для Pro батч `ScorePersonalBatch` → `ReplaceForProfile`. Ответ: `{reply, profileUpdated, tenders?, scores?}`.
+     - [ ] **Удалить** `POST /api/gpt/apply/{profileId}` и `ApplyChatToProfile` метод (логика теперь в /chat).
+     - [ ] Free → `scores = null` (только universal `TenderScore` в карточках). Pro → персональный скор.
 
----
+   - [ ] **Этап 5 — фронт-интеграция (Flutter)**
+     - [ ] ChatScreen: после ответа от /chat — если `profileUpdated`, обновить ленту в стейте; показать `tenders[]` + персональный скор в карточках.
+     - [ ] TenderCard: блок "Общая оценка" (universal) + блок "Ваша оценка" (personal, только Pro).
 
-## TODO (актуальное)
+2. **Frontend — фича "Сохранённые"**
+   - [ ] `lib/features/saved/ui/saved_tenders_screen.dart` через `GET /api/storage/GetSaved`.
+   - [ ] **Bookmark-кнопку на карточке НЕ делаем** (динамическая лента её обесценивает). Доступ к сохранёнкам — через swipe / long-press / меню. UX продумать на этапе фронта.
+   - [ ] Bloc хранит локально HashSet сохранённых ID для быстрого UI.
+
+3. **Полностью доделать дизайн фронта**
+   - [ ] LoginScreen, RegisterScreen
+   - [ ] OnboardingScreen
+   - [ ] TendersScreen (infinite scroll через PagedResult)
+   - [ ] TenderScreen (детальный + AI-оценка universal + personal для Pro + url_launcher на zakupki)
+   - [ ] SearchProfilesScreen (CRUD)
+   - [ ] ChatScreen (история в flutter_secure_storage. Кнопки "Применить к профилю" нет — фильтры обновляются автоматически).
+   - [ ] SavedTendersScreen
+   - [ ] SettingsScreen (глобальный + per-profile toggle)
+   - [ ] PaywallScreen
+
+4. **Тестирование**
+   - [ ] E2E: register → создать профиль → лента → чат меняет фильтры → сохранить тендер
+   - [ ] Edge cases: 401, 403, 429, 502, отключение интернета, GPT вернул битый JSON
+   - [ ] Push (когда Firebase будет)
+
+5. **После релиза — масштабирование на другие площадки**
+   - [ ] Поле `Tender.Source` + миграция
+   - [ ] Составной уникальный индекс `(Source, ExternalId)`
+   - [ ] `ParsedSearchParams.Sources` + фильтр в `ApplyFilters`
+   - [ ] Реструктура `ExternalServices/Zakupki/`, `ExternalServices/B2BCenter/`, ...
+   - [ ] Свой Hangfire job на каждый источник
+   - [ ] На фронте: фильтр по площадке + бейдж источника на карточке (виджет уже принимает `showSourceBadge`)
+   - [ ] **Юридический аудит** перед коммерческими площадками (B2B-Center и т.д. могут запрещать парсинг в ToS)
 
 ### 🔴 Перед деплоем (блокеры)
 
 **Безопасность:**
-- [ ] Оградить Hangfire dashboard авторизацией (сейчас `/hangfire` открыт всем)
-      Пример: `app.MapHangfireDashboard("/hangfire", new DashboardOptions { Authorization = new[] { new HangfireLocalhostAuthFilter() } })`
-- [ ] Перенести `OpenAI:ApiKey` из `appsettings.json` в env переменные (Railway → Environment Variables)
-- [ ] Убедиться что `appsettings.json` в `.gitignore` (если там ключи)
-- [ ] reCAPTCHA v3 на `/register` (защита от ботов и спам-регистраций)
-- [ ] Rate limit на `/login` — политика `"auth"`, 5 попыток/мин на IP (партиционирование по IP)
-- [ ] ForwardedHeaders middleware — чтобы RateLimiter за прокси Railway видел реальный IP из `X-Forwarded-For`
-- [ ] Newtonsoft.Json 11.0.1 — обновить до ≥13.0.1 (CVE high severity)
+- [ ] Закрыть Hangfire dashboard авторизацией (`/hangfire` сейчас открыт)
+- [ ] `OpenAI:ApiKey` из `appsettings.json` → env переменные (Railway)
+- [ ] `appsettings.json` в `.gitignore`
+- [ ] reCAPTCHA v3 на `/register`
+- [ ] Привязать политику `"auth"` к `/login` через `[EnableRateLimiting("auth")]`
+- [ ] ForwardedHeaders middleware для реального IP за прокси
+- [ ] Newtonsoft.Json 11.0.1 → ≥13.0.1 (CVE)
+- [ ] Refresh tokens + logout + revoke
 
 **Функциональность:**
-- [ ] Переключить `RssParser` с `test_rss.xml` на реальный HttpClient (`zakupki.gov.ru/epz/order/extendedsearch/rss.html`)
-- [ ] Пополнить OpenAI (или прокси proxyapi.ru/vsegpt.ru) и убрать заглушку в `GptService.ParseQuery`
-- [ ] Middleware для обработки ошибок (единый формат 500-ответов)
-- [ ] Проверить что `GET /api/tenders/{id}` работает (детальная страница)
+- [ ] `RssParser`: `test_rss.xml` → HttpClient
+- [ ] OpenAI: пополнить или прокси (proxyapi.ru/vsegpt.ru), убрать заглушку `ParseQuery`
+- [ ] Middleware ошибок (единый формат 500)
+- [ ] Endpoint `POST /api/search/{id}/toggle-notifications`
+- [ ] `IsUserPro(user)` хелпер + проверки в endpoints
 
-**БД / EF:**
-- [ ] Настроить cascade delete явно в `OnModelCreating`:
-  - `User → SearchProfile`, `User → Alert`, `User → SavedTender`
-  - `Tender → TenderScore`, `Tender → Alert`, `Tender → SavedTender`
-- [ ] Индексы на FK-колонках (Postgres не создаёт автоматически):
-  - `Alert(UserId)`, `Alert(TenderId)`
-  - `SavedTender(UserId)`, `SavedTender(TenderId)`
-  - `SearchProfile(UserId)`
-  - `TenderScore(TenderId)`
-- [ ] Миграция `ConfigureRelationshipsAndIndexes` после правок `OnModelCreating`
+### 🟡 Технический долг
 
-### 🟡 MVP фичи
-
-- [ ] HTML-парсер страниц тендера (HtmlAgilityPack / AngleSharp) — основная информация живёт в HTML, не в RSS
-- [ ] Отдельный Hangfire job `ParseTenderDetailsJob` — батчи по 30, задержка 500мс между запросами
-- [ ] `SavedTender` — фичa "избранное": репозиторий, сервис, контроллер, миграция
-- [ ] Endpoint `POST /api/search/{id}/toggle-notifications` (per-profile toggle уведомлений)
-- [ ] Refresh tokens + logout endpoint + revoke mechanism (сейчас JWT 7 дней, временный костыль)
-- [ ] Логика Free/Pro разграничения (поля `IsPro`, `ProExpiresAt` уже есть, логика не везде написана)
-
-### 🟢 Технический долг / Рефакторинг
-
-- [ ] Email-валидация: заменить узкий regex на `[EmailAddress]` (сейчас только 3 домена)
-- [ ] Name/Password-валидация — ослабить regex (сейчас запрещены пробелы и кириллица)
-- [ ] `AlertRepository.Add` — убрать `SaveChanges` из одиночного `Add`, сделать `AddRange` + `SaveChangesAsync` (см. `NotificationJob`)
-- [ ] Вынести "создать дефолтный профиль" в хелпер (сейчас дублируется в `AuthService.Register` и `SearchProfileService.DeleteProfile`)
-- [ ] Удалить `FilterTenders(List)` из `TenderService` если никто не зовёт (заменено на `ApplyFilters(IQueryable)`)
-- [ ] Удалить `ITenderRepository.GetAll()` если не используется
-- [ ] Переименовать `DbSet<SavedTender> savedTenders` → `SavedTenders` (консистентность)
-- [ ] Пофиксить null-check ordering в `SearchProfileService.UpdateProfile`
-- [ ] Убрать дублирующее присваивание `title` в `RssParser.UnParse` (`string? title = ...` снаружи И внутри try)
-- [ ] Hangfire `UsePostgreSqlStorage(string)` — мигрировать на новый overload с Action<PostgreSqlBootstrapperOptions>
-- [ ] `DateTime.Parse(pubDate)` в `RssParser` — добавить `CultureInfo.InvariantCulture` (на сервере с не-английской локалью может упасть)
+- [ ] Email: `[RegularExpression]` (3 домена) → `[EmailAddress]`
+- [ ] Name/Password regex ослабить (сейчас запрещены пробелы и кириллица)
+- [ ] `AlertRepository.Add` — убрать SaveChanges из одиночного Add
+- [ ] Хелпер "создать default профиль" (дублируется в Register и DeleteProfile)
+- [ ] Удалить неиспользуемые методы (`ITenderRepository.GetAll()`)
+- [ ] Null-check ordering в `SearchProfileService.UpdateProfile`
+- [ ] Hangfire `UsePostgreSqlStorage(string)` → новый overload
+- [ ] HtmlParser таймзоны: учитывать `(МСК+N)` в `ParseDate`
+- [ ] `GptService.ParseQuery` — раскомментировать реальный вызов + семафор
+- [ ] Семафор таймаут: `WaitAsync(TimeSpan.FromSeconds(30))`
+- [ ] `ApplyChatToProfile` — учитывать в дневном лимите (сейчас только rate limit)
 
 ### 📱 Flutter (этап 5)
 
-- [ ] Создать Flutter проект, настроить зависимости (dio, flutter_bloc, go_router, firebase_messaging, flutter_secure_storage)
-- [ ] API client с interceptors для JWT
-- [ ] Auth: регистрация + логин (парсинг 400-ответов для валидационных ошибок)
-- [ ] Онбординг для новичков
-- [ ] Экран создания/редактирования профиля поиска
-- [ ] Лента тендеров с карточками + infinite scroll (`PagedResult<Tender>`)
-- [ ] Детальный экран тендера + AI-оценка
-- [ ] Wire up `TenderCard.onTap` через InkWell (колбэк добавлен, не использован)
-- [ ] Добавить `<queries>` тег в `AndroidManifest.xml` для `url_launcher` (Android 11+)
-- [ ] Экран чата GPT с профилем (история в `flutter_secure_storage`, кнопка "Применить к профилю")
-- [ ] Настройки уведомлений (глобальный toggle + per-profile)
-- [ ] Push уведомления (Firebase Messaging)
-- [ ] Paywall экран
+- [ ] Flutter проект + зависимости (dio, flutter_bloc, go_router, firebase_messaging, flutter_secure_storage, url_launcher)
+- [ ] Feature-based структура `lib/features/{auth, tenders, search_profiles, chat, saved, settings}/{data, domain, bloc, ui}/`
+- [ ] `lib/core/api/api_client.dart` (dio + JWT interceptors)
+- [ ] Модель `Tender` с полем `source` (опц., готовность к мульти-источнику)
+- [ ] `TenderCard` принимает `showSourceBadge: bool` (на MVP false)
+- [ ] Тексты универсальные ("госзакупки и тендеры", не "zakupki.gov.ru")
+- [ ] `<queries>` в `AndroidManifest.xml` для url_launcher (Android 11+)
 
 ### 💳 Оплата (этап 6)
 
-- [ ] YuKassa `PaymentController` + webhook на подтверждение оплаты
-- [ ] Обновление `User.IsPro` и `ProExpiresAt` после успешной оплаты
-- [ ] Логика продления подписки
-- [ ] Google OAuth (опционально, для удобного входа)
+- [ ] YuKassa `PaymentController` + webhook
+- [ ] Обновление `User.IsPro`/`ProExpiresAt` после оплаты
+- [ ] Cron job на проверку истечения подписки
+- [ ] Google OAuth (опц.)
 
 ### 🚀 Деплой (этап 7)
 
-- [ ] Supabase — создать Postgres instance, получить connection string
-- [ ] Firebase — создать проект, получить Admin SDK credentials
-- [ ] Railway — деплой бэкенда
-- [ ] Google Play + RuStore — публикация APK
-- [ ] Проверить что все env переменные заданы в Railway
-- [ ] Настроить прокси для OpenAI (proxyapi.ru / vsegpt.ru) если работаем из России
+- [ ] Supabase (Postgres) + Firebase (push) + Railway (бэк)
+- [ ] Google Play + RuStore (APK)
+- [ ] Все env в Railway (OpenAI, JWT, DB, Firebase)
+- [ ] Прокси для OpenAI если из России

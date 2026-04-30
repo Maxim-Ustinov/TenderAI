@@ -5,6 +5,7 @@ using System.Security.Claims;
 using TenderAI.Core.Services;
 using TenderAI.Core.Interfaces;
 using TenderAI.Core.DTOs;
+using System.Text.Json;
 
 namespace TenderAI.API.Controllers
 {
@@ -52,13 +53,20 @@ namespace TenderAI.API.Controllers
             if (!isPro && user.DailyChatCount >= FREE_DAILY_LIMIT)
                 return StatusCode(429, new { error = "Дневной лимит исчерпан. Оформите Pro-подписку." });
 
-            var reply = await _gptService.ChatReply(profile, dto.History, dto.Message);
-            if (reply == null) return StatusCode(502, new { error = "GPT недоступен, попробуйте позже" });
+            var result = await _gptService.ChatReply(profile, dto.History, dto.Message);
+            if (result == null) return StatusCode(502, new { error = "GPT недоступен, попробуйте позже" });
+
+            if (result.ProfileUpdated && result.NewFilters != null)
+            {
+                profile.ParsedParams = JsonSerializer.Serialize(result.NewFilters);
+                _searchRepository.Update(profile);
+            }
 
             user.DailyChatCount++;
             _userRepository.Update(user);
 
-            return Ok(new { reply });
+            return Ok(result);
+
         }
 
         [EnableRateLimiting("chat")]

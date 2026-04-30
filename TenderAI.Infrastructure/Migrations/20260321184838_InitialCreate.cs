@@ -11,6 +11,7 @@ namespace TenderAI.Infrastructure.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            
             migrationBuilder.CreateTable(
                 name: "Users",
                 columns: table => new

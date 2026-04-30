@@ -74,6 +74,38 @@ namespace TenderAI.Infrastructure.Migrations
                     b.ToTable("Payments");
                 });
 
+            modelBuilder.Entity("TenderAI.Core.Entities.PersonalTenderScore", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ProfileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reasoning")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("TenderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("WinChance")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenderId");
+
+                    b.HasIndex("ProfileId", "TenderId")
+                        .IsUnique();
+
+                    b.ToTable("PersonalTenderScores");
+                });
+
             modelBuilder.Entity("TenderAI.Core.Entities.SavedTender", b =>
                 {
                     b.Property<Guid>("Id")
@@ -109,6 +141,9 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
+
+                    b.Property<int?>("MinProfitability")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Name")
                         .HasColumnType("text");
@@ -180,23 +215,20 @@ namespace TenderAI.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("Competition")
-                        .HasColumnType("text");
+                    b.Property<int>("Competition")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<string>("Profitability")
+                    b.Property<string>("Description")
                         .HasColumnType("text");
 
-                    b.Property<string>("Reasoning")
-                        .HasColumnType("text");
+                    b.Property<int>("Profitability")
+                        .HasColumnType("integer");
 
                     b.Property<Guid>("TenderId")
                         .HasColumnType("uuid");
-
-                    b.Property<string>("WinChance")
-                        .HasColumnType("text");
 
                     b.HasKey("Id");
 
@@ -275,6 +307,25 @@ namespace TenderAI.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.PersonalTenderScore", b =>
+                {
+                    b.HasOne("TenderAI.Core.Entities.SearchProfile", "Profile")
+                        .WithMany()
+                        .HasForeignKey("ProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TenderAI.Core.Entities.Tender", "Tender")
+                        .WithMany()
+                        .HasForeignKey("TenderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Profile");
+
+                    b.Navigation("Tender");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.SavedTender", b =>
