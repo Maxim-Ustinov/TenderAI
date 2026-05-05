@@ -6,6 +6,8 @@ import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:tender_ai/core/models/parsedSearchParams.dart';
 import 'package:tender_ai/features/tenders/tender_screen.dart';
+import 'package:tender_ai/core/services/saved_service.dart';
+import 'package:tender_ai/features/saved/savedTenders_screen.dart';
 import 'dart:convert';
 
 import 'package:tender_ai/main.dart';
@@ -13,15 +15,18 @@ import 'package:tender_ai/main.dart';
 class TendersScreen extends StatefulWidget {
   const TendersScreen({super.key});
   @override
-  State<TendersScreen> createState() =>
-  _TendersScreenState();
+  State<TendersScreen> createState() => _TendersScreenState();
 }
 
-class _TendersScreenState extends State<TendersScreen>
-{
+class _TendersScreenState extends State<TendersScreen> {
+  int currentPage = 1;
+  int totalCount = 0;
+  bool isLoadingMore = false;
+  final ScrollController _scrollController = ScrollController();
   List<SearchProfile> profiles = [];
   SearchProfile? selectedProfile;
   final TenderService tenderService = TenderService();
+  final SavedService savedService = SavedService();
   final SearchService searchService = SearchService();
   List<Tender> tenders = [];
   final keywordsController = TextEditingController();
@@ -29,80 +34,125 @@ class _TendersScreenState extends State<TendersScreen>
   final priceToController = TextEditingController();
   String? selectedLawType;
   @override
-  void initState() 
-  {
+  void initState() {
     super.initState();
     _loadProfiles();
     selectedProfileIdNotifier.addListener(_onProfileChanged);
+    _scrollController.addListener(_onScroll);
   }
 
   @override
-  void dispose()
-  {
+  void dispose() {
     selectedProfileIdNotifier.removeListener(_onProfileChanged);
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     super.dispose();
   }
 
-  void _onProfileChanged()
-  {
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 200) {
+      _loadMore();
+    }
+  }
+
+  void _onProfileChanged() {
     final id = selectedProfileIdNotifier.value;
     if (id == null || profiles.isEmpty) return;
     final profile = profiles.firstWhere(
       (p) => p.id == id,
       orElse: () => profiles.first,
     );
-    setState((){
+    setState(() {
       selectedProfile = profile;
     });
     _loadTenders();
   }
 
-  Future<void> _loadTenders() async 
-  {
-    final result = await tenderService.getTenders(profileId: selectedProfile?.id);
+  Future<void> _loadTenders() async {
+    if (selectedProfile == null) return;
+    final result = await tenderService.getTenders(
+      profileId: selectedProfile!.id!,
+      page: 1,
+      pageSize: 20,
+    );
     setState(() {
-      tenders = result;
+      tenders = result.items;
+      currentPage = 1;
+      totalCount = result.total;
     });
   }
 
-  Future<void> _loadProfiles() async
-  {
+  Future<void> _saveTender(Tender tender) async {
+    await savedService.save(tender.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Сохранено'),
+        duration: const Duration(seconds: 2),
+        action: SnackBarAction(
+          label: 'Отмена',
+          onPressed: () async {
+            await savedService.delete(tender.id);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _loadMore() async {
+    if (isLoadingMore) return;
+    if (tenders.length >= totalCount) return;
+    if (selectedProfile == null) return;
+
+    setState(() {
+      isLoadingMore = true;
+    });
+
+    final nextPage = currentPage + 1;
+    final result = await tenderService.getTenders(
+      profileId: selectedProfile!.id!,
+      page: nextPage,
+      pageSize: 20,
+    );
+
+    setState(() {
+      tenders.addAll(result.items);
+      currentPage = nextPage;
+      totalCount = result.total;
+      isLoadingMore = false;
+    });
+  }
+
+  Future<void> _loadProfiles() async {
     final result = await searchService.getProfiles();
-    setState(()
-    {
+    setState(() {
       profiles = result;
       final forceId = selectedProfileIdNotifier.value;
-      if(forceId != null) 
-      {
+      if (forceId != null) {
         selectedProfile = profiles.firstWhere(
           (p) => p.id == forceId,
           orElse: () => profiles.first,
         );
-      }
-      else if (profiles.isNotEmpty) 
-      {
+      } else if (profiles.isNotEmpty) {
         selectedProfile = profiles.first;
       }
     });
     _loadTenders();
   }
 
-  void _openFilters()
-  {
-      if (selectedProfile?.parsedParams != null)
-    {
+  void _openFilters() {
+    if (selectedProfile?.parsedParams != null) {
       final params = ParsedSearchParams.fromJson(
         jsonDecode(selectedProfile!.parsedParams!),
       );
       keywordsController.text = params.keywords?.join(', ') ?? '';
       priceFromController.text = params.priceFrom?.toString() ?? '';
       priceToController.text = params.priceTo?.toString() ?? '';
-      selectedLawType = params.lawType?.isNotEmpty == true 
-      ? params.lawType!.first 
-      : null;
-    } 
-    else 
-    {
+      selectedLawType = params.lawType?.isNotEmpty == true
+          ? params.lawType!.first
+          : null;
+    } else {
       keywordsController.clear();
       priceFromController.clear();
       priceToController.clear();
@@ -113,78 +163,88 @@ class _TendersScreenState extends State<TendersScreen>
       isScrollControlled: true,
       builder: (context) => StatefulBuilder(
         builder: (context, setModalState) => Padding(
-        padding: EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: keywordsController, decoration: InputDecoration(hintText: 'Ключевые слова')),
-            SizedBox(height: 8),
-            Text('Цена', style: TextStyle(fontWeight: FontWeight.bold)),
-            Row(
+          padding: EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(child:
-              TextField(controller: priceFromController, 
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(labelText: 'От'),),
+              TextField(
+                controller: keywordsController,
+                decoration: InputDecoration(hintText: 'Ключевые слова'),
               ),
-              SizedBox(width: 8),
-              Expanded(child:
-              TextField(controller: priceToController,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(labelText: 'До'),),
+              SizedBox(height: 8),
+              Text('Цена', style: TextStyle(fontWeight: FontWeight.bold)),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: priceFromController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(labelText: 'От'),
+                    ),
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: priceToController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(labelText: 'До'),
+                    ),
+                  ),
+                ],
               ),
-            ]),
-            Row(
-              children: [
-                ChoiceChip(
-                  label: Text('223-ФЗ'),
-                  selected: selectedLawType == '223-ФЗ',
-                  onSelected: (_) {
-                    setModalState((){
-                      selectedLawType = '223-ФЗ';
-                    });
-                  },
-                ),
-                ChoiceChip(
-                  label: Text('44-ФЗ'),
-                  selected: selectedLawType == '44-ФЗ',
-                  onSelected: (_) {
-                    setModalState((){
-                      selectedLawType = '44-ФЗ';
-                    });
-                  },
-                ),
-            ]),
-          
-          SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text('Отмена'),
+              Row(
+                children: [
+                  ChoiceChip(
+                    label: Text('223-ФЗ'),
+                    selected: selectedLawType == '223-ФЗ',
+                    onSelected: (_) {
+                      setModalState(() {
+                        selectedLawType = '223-ФЗ';
+                      });
+                    },
+                  ),
+                  ChoiceChip(
+                    label: Text('44-ФЗ'),
+                    selected: selectedLawType == '44-ФЗ',
+                    onSelected: (_) {
+                      setModalState(() {
+                        selectedLawType = '44-ФЗ';
+                      });
+                    },
+                  ),
+                ],
               ),
-              ElevatedButton(
-                onPressed: () async {
-                  await _saveFilters();
-                  if (!context.mounted) return;
-                  Navigator.pop(context);
-                },
-                child: Text('Сохранить'),
+
+              SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text('Отмена'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () async {
+                      await _saveFilters();
+                      if (!context.mounted) return;
+                      Navigator.pop(context);
+                    },
+                    child: Text('Сохранить'),
+                  ),
+                ],
               ),
             ],
           ),
-          ],
-        ),
         ),
       ),
     );
   }
-  Future<void> _saveFilters() async
-  {
+
+  Future<void> _saveFilters() async {
     final params = ParsedSearchParams(
-      keywords: keywordsController.text.isEmpty ? [] : 
-      keywordsController.text.split(',').map((s) => s.trim()).toList(),
+      keywords: keywordsController.text.isEmpty
+          ? []
+          : keywordsController.text.split(',').map((s) => s.trim()).toList(),
       regionCodes: [],
       stage: [],
       lawType: selectedLawType != null ? [selectedLawType!] : [],
@@ -199,14 +259,16 @@ class _TendersScreenState extends State<TendersScreen>
       "notificationsEnabled": false,
     };
     print('Sending body: $body');
-    final result = await searchService.updateProfile(selectedProfile!.id!, body);
+    final result = await searchService.updateProfile(
+      selectedProfile!.id!,
+      body,
+    );
     print('Result: $result');
     await _loadTenders();
   }
 
   @override
-  Widget build(BuildContext context)
-  {
+  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: GestureDetector(
@@ -249,24 +311,54 @@ class _TendersScreenState extends State<TendersScreen>
         ),
         actions: [
           IconButton(
-          icon: Icon(Icons.filter_list),
-          onPressed: () {
-            _openFilters();
-          },
+            icon: const Icon(Icons.bookmark_outline),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SavedTendersScreen()),
+            ),
           ),
-          ],
+          IconButton(
+            icon: Icon(Icons.filter_list),
+            onPressed: () {
+              _openFilters();
+            },
+          ),
+        ],
       ),
       body: ListView.builder(
-        itemCount: tenders.length,
+        controller: _scrollController,
+        itemCount: tenders.length + (isLoadingMore ? 1 : 0),
         itemBuilder: (context, index) {
-          return TenderCard(tender: tenders[index],
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => TenderScreen(tender: tenders[index]),
+          if (index >= tenders.length) {
+            return const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          final tender = tenders[index];
+          return Dismissible(
+            key: ValueKey(tender.id),
+            direction: DismissDirection.startToEnd,
+            background: Container(
+              color: Colors.green,
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: const Icon(Icons.bookmark_add, color: Colors.white),
             ),
-          ));
-        }),
+            confirmDismiss: (_) async {
+              await _saveTender(tender);
+              return false;
+            },
+            child: TenderCard(
+              tender: tender,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => TenderScreen(tender: tender)),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }

@@ -21,7 +21,7 @@ public class SearchController : ControllerBase
     public async Task<IActionResult> CreateProfile([FromBody] string rawQuery)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var createProfile = await _searchProfileService.CreateProfile(userId, rawQuery);
+        var createProfile =  _searchProfileService.CreateProfile(userId, rawQuery);
         return Ok(new SearchProfileDTO
         {
             Name = createProfile.Name,

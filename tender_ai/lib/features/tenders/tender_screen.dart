@@ -1,60 +1,100 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/models/tender_score.dart';
+import 'package:tender_ai/core/models/personal_score.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-class TenderScreen extends StatelessWidget
-{
+class TenderScreen extends StatelessWidget {
   final Tender tender;
-  const TenderScreen({super.key, required this.tender});
-  @override 
-  Widget build(BuildContext context)
-  {
+  final PersonalScore? personalScore;
+
+  const TenderScreen({
+    super.key,
+    required this.tender,
+    this.personalScore,
+  });
+
+  String _formatPrice(double? price, String? currency) {
+    if (price == null) return '—';
+    final str = price.toStringAsFixed(0).replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+      (m) => '${m[1]} ',
+    );
+    return '$str ${currency ?? '₽'}';
+  }
+
+  String _formatDate(DateTime? date) {
+    if (date == null) return '—';
+    return '${date.day.toString().padLeft(2, '0')}.'
+        '${date.month.toString().padLeft(2, '0')}.'
+        '${date.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final price = tender.contractPrice;
+    final procedure = tender.tenderProcedure;
+    final customer = tender.customer;
+
     return Scaffold(
       appBar: AppBar(
-        title: Text('Тендер'),
+        title: const Text('Тендер'),
       ),
       body: SingleChildScrollView(
-        padding: EdgeInsets.all(16),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               tender.title ?? 'Без названия',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
-            SizedBox(height: 16),
+            const SizedBox(height: 16),
             Row(
               children: [
-                Expanded(child: _buildStatCard('Бюджет', '${tender.budget} ₽')),
-                SizedBox(width: 8),
-                Expanded(child: _buildStatCard('Размещено', '${tender.publishedAt}')),
+                Expanded(
+                  child: _buildStatCard(
+                    'Бюджет',
+                    _formatPrice(price?.startPrice, price?.currency),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildStatCard(
+                    'Размещено',
+                    _formatDate(tender.publishedAt),
+                  ),
+                ),
               ],
             ),
-            SizedBox(height: 16),
+            const SizedBox(height: 16),
             if (tender.tenderScore != null) _buildAiScore(tender.tenderScore!),
-            SizedBox(height: 16),
-            _buildDetailRow('Заказчик', tender.customerName),
+            if (personalScore != null) ...[
+              const SizedBox(height: 16),
+              _buildPersonalScore(personalScore!),
+            ],
+            const SizedBox(height: 16),
+            _buildDetailRow('Заказчик', customer?.organization),
+            _buildDetailRow('ИНН', customer?.inn),
             _buildDetailRow('Этап', tender.stage),
             _buildDetailRow('Закон', tender.lawType),
             _buildDetailRow('Регион', tender.regionCode),
-            SizedBox(height: 24),
+            _buildDetailRow('Подача заявок до', _formatDate(procedure?.applicationDeadline)),
+            _buildDetailRow('Рассмотрение', _formatDate(procedure?.proposalDate)),
+            const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                icon: Icon(Icons.open_in_new),
-                label: Text('Открыть на сайте'),
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Открыть на сайте'),
                 onPressed: () async {
-                  if (tender.url != null)
-                  {
-                    final result = await launchUrl(Uri.parse(tender.url!), mode: LaunchMode.externalApplication,);
-                    print ('Launch result: $result');
+                  if (tender.url != null) {
+                    await launchUrl(
+                      Uri.parse(tender.url!),
+                      mode: LaunchMode.externalApplication,
+                    );
                   }
-                  else 
-                  {
-                    print ('URL is null!');
-                  }
-                }
+                },
               ),
             ),
           ],
@@ -64,83 +104,107 @@ class TenderScreen extends StatelessWidget
   }
 }
 
-Widget _buildStatCard(String label, String value)
-{
+Widget _buildStatCard(String label, String value) {
   return Card(
     child: Padding(
-      padding: EdgeInsets.all(12),
-      child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label,
-        style: TextStyle(fontSize: 12, color: Colors.grey)),
-        SizedBox(height: 8),
-        Text(value,
-        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-      ],
-    ),
-    ),
-  );
-}
-
-Widget _buildAiScore(TenderScore score)
-{
-  return Card(
-    child: Padding(
-      padding: EdgeInsets.all(12),
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'AI-оценка', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          SizedBox(height: 12),
-          _scoreRow('Выгодность', score.profitability ?? 'Без оценки'),
-          SizedBox(height: 4),
-          _scoreRow('Шанс победы', score.winChance ?? 'Без оценки'),
-          SizedBox(height: 4),
-          _scoreRow('Конкуренция', score.competition ?? 'Без оценки'),
-          SizedBox(height: 10),
-          Text(score.reasoning ?? 'Без оценки',
-          style: TextStyle(fontSize:14, fontWeight: FontWeight.normal)),
+          Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          const SizedBox(height: 8),
+          Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         ],
       ),
     ),
   );
 }
 
-Widget _scoreRow(String label, String value)
-{
-  return Row(
-      children: [
-        Text(label,
-        style: TextStyle(fontSize: 12, color: Colors.grey)),
-        SizedBox(width: 4),
-        Text(value,
-        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-      ],
-    );
-}
-
-Widget _buildDetailRow(String label, String? value)
-{
+Widget _buildAiScore(TenderScore score) {
   return Card(
-    child: Padding(padding: 
-    EdgeInsets.all(12),
-    child: Row(
-      children: [
-        Text(label,
-        style: TextStyle(fontSize: 12, color: Colors.grey)),
-        SizedBox(width: 8),
-        Expanded(child:
-        Text(value ?? 'Отсутствует', 
-        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        ),
-      ],
-    ),
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'AI-оценка',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          _scoreRow('Выгодность', score.profitability),
+          const SizedBox(height: 4),
+          _scoreRow('Конкуренция', score.competition),
+          if (score.description != null && score.description!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              score.description!,
+              style: const TextStyle(fontSize: 14),
+            ),
+          ],
+        ],
+      ),
     ),
   );
 }
 
-// Title | Budget | Deadline | CustomerName | Stage | LawType | RegionCode | URL | TenderType | PublishedAt | UpdatedAt | TenderScore 
+Widget _buildPersonalScore(PersonalScore score) {
+  return Card(
+    color: Colors.blue.shade50,
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Ваша оценка',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          _scoreRow('Шанс победы', score.winChance),
+          if (score.reasoning.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              score.reasoning,
+              style: const TextStyle(fontSize: 14),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+Widget _scoreRow(String label, int? value) {
+  return Row(
+    children: [
+      Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+      const SizedBox(width: 8),
+      Text(
+        value != null ? '$value / 100' : 'Без оценки',
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+    ],
+  );
+}
+
+Widget _buildDetailRow(String label, String? value) {
+  if (value == null || value == '—') return const SizedBox.shrink();
+  return Card(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

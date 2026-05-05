@@ -6,6 +6,7 @@ using TenderAI.Core.Services;
 using TenderAI.Core.Interfaces;
 using TenderAI.Core.DTOs;
 using System.Text.Json;
+using TenderAI.Core.Entities;
 
 namespace TenderAI.API.Controllers
 {
@@ -15,19 +16,24 @@ namespace TenderAI.API.Controllers
     public class GptController : ControllerBase
     {
         private const int FREE_DAILY_LIMIT = 3;
-
+        private readonly TenderService _tenderService;
         private readonly GptService _gptService;
         private readonly ISearchRepository _searchRepository;
         private readonly IUserRepository _userRepository;
+        private readonly IPersonalScoreRepository _personalScoreRepository;
 
         public GptController(
+            TenderService tenderService,
             GptService gptService,
             ISearchRepository searchRepository,
-            IUserRepository userRepository)
+            IUserRepository userRepository,
+            IPersonalScoreRepository personalScoreRepository)
         {
+            _tenderService = tenderService;
             _gptService = gptService;
             _searchRepository = searchRepository;
             _userRepository = userRepository;
+            _personalScoreRepository = personalScoreRepository;
         }
 
         [EnableRateLimiting("chat")]
@@ -60,6 +66,28 @@ namespace TenderAI.API.Controllers
             {
                 profile.ParsedParams = JsonSerializer.Serialize(result.NewFilters);
                 _searchRepository.Update(profile);
+
+                var paged = _tenderService.GetTendersForUser(userId, profileId, page: 1, pageSize: 20);
+                result.Tenders = paged.Items;
+
+                if (isPro && paged.Items.Any())
+                {
+                    var scores = await _gptService.ScorePersonalBatch(profile, dto.History, paged.Items);
+                    if (scores != null && scores.Any())
+                    {
+                        var entities = scores.Select(s => new PersonalTenderScore
+                        {
+                            Id = Guid.NewGuid(),
+                            ProfileId = profileId,
+                            TenderId = s.TenderId,
+                            WinChance = s.WinChance,
+                            Reasoning = s.Reasoning,
+                            CreatedAt = DateTime.UtcNow
+                        });
+                        _personalScoreRepository.ReplaceForProfile(profileId, entities);
+                        result.Scores = scores;
+                    }
+                }
             }
 
             user.DailyChatCount++;
@@ -67,24 +95,7 @@ namespace TenderAI.API.Controllers
 
             return Ok(result);
 
-        }
 
-        [EnableRateLimiting("chat")]
-        [HttpPost("apply/{profileId:guid}")]
-        public async Task<IActionResult> Apply(Guid profileId, [FromBody] ChatHistoryDTO dto)
-        {
-            var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-
-            var profile = _searchRepository.GetByIdForUser(profileId, userId);
-            if (profile == null) return NotFound();
-
-            var extracted = await _gptService.ApplyChatToProfile(profile, dto.History);
-            if (extracted == null) return StatusCode(502, new { error = "GPT недоступен, попробуйте позже" });
-
-            profile.ParsedParams = extracted;
-            _searchRepository.Update(profile);
-
-            return Ok(new { parsedParams = extracted });
         }
     }
 }

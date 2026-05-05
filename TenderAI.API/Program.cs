@@ -5,7 +5,6 @@ using TenderAI.Core.Services;
 using TenderAI.Infrastructure.Repositories;
 using TenderAI.Infrastructure.Jobs;
 using System.Text;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using TenderAI.Infrastructure.ExternalServices;
 using Hangfire.PostgreSql;
@@ -13,12 +12,18 @@ using Hangfire;
 using OpenAI;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
+using System.ClientModel;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
 builder.Services.AddSingleton(sp => 
-    new OpenAIClient(builder.Configuration["OpenAI:ApiKey"]));
+    new OpenAIClient(
+        new ApiKeyCredential(builder.Configuration["OpenAI:ApiKey"]!),
+        new OpenAIClientOptions
+        {
+            Endpoint = new Uri("https://openai.api.proxyapi.ru/v1")
+        }));
 
 builder.Services.AddDbContext<AppDbContext>(options =>
 options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
@@ -26,7 +31,6 @@ builder.Services.AddHangfire(config => config.UsePostgreSqlStorage(builder.Confi
 builder.Services.AddHangfireServer();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<AuthService>();
-builder.Services.AddScoped<Parser>();
 builder.Services.AddScoped<ISearchRepository, SearchRepository>();
 builder.Services.AddScoped<SearchProfileService>();
 builder.Services.AddScoped<GptService>();
@@ -36,10 +40,16 @@ builder.Services.AddScoped<NotificationJob>();
 builder.Services.AddScoped<ScoringJob>();
 builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
-builder.Services.AddScoped<HtmlParser>();
+builder.Services.AddScoped<HtmlParser>(); // Дубликация
 builder.Services.AddScoped<ISavedRepository, SavedRepository>();
 builder.Services.AddScoped<SavedService>();
 builder.Services.AddScoped<IPersonalScoreRepository, PersonalScoreRepository>();
+builder.Services.AddHttpClient<Parser>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.Add("User-Agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+});
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -95,6 +105,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 app.MapControllers();
+
 app.Run();
 
 /*       ВАЖНО 

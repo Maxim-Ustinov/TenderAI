@@ -3,8 +3,8 @@
 /obj/
 
 # Secrets
-/appsettings.Development.json
-/appsettings.json
+appsettings.Development.json
+appsettings.json
 
 # IDE
 .vs/

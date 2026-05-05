@@ -1,52 +1,70 @@
+import 'package:tender_ai/core/models/customer.dart';
+import 'package:tender_ai/core/models/tender_procedure.dart';
+import 'package:tender_ai/core/models/contract_price.dart';
 import 'package:tender_ai/core/models/tender_score.dart';
 
-class Tender
-{
+class Tender {
   String id;
   String? externalId;
   String? title;
   String? tenderType;
-  double? budget;
-  DateTime? deadLine;
-  String? customerName;
   String? regionCode;
   String? url;
   String? lawType;
   String? stage;
-  TenderScore? tenderScore;
   DateTime? publishedAt;
   DateTime? updatedAt;
 
-  Tender(
-  {
+  Customer? customer;
+  TenderProcedure? tenderProcedure;
+  ContractPrice? contractPrice;
+  TenderScore? tenderScore;
+
+  Tender({
     required this.id,
     this.externalId,
     this.title,
     this.tenderType,
-    this.budget,
-    this.deadLine,
-    this.customerName,
     this.regionCode,
     this.url,
     this.lawType,
     this.stage,
-    this.tenderScore,
     this.publishedAt,
     this.updatedAt,
+    this.customer,
+    this.tenderProcedure,
+    this.contractPrice,
+    this.tenderScore,
   });
 
-  factory Tender.fromJson(Map<String, dynamic> json) 
-  {
+  factory Tender.fromJson(Map<String, dynamic> json) {
     return Tender(
       id: json['id'],
+      externalId: json['externalId'],
       title: json['title'],
-      budget: json['budget']?.toDouble(),
-      customerName: json['customerName'],
-      stage: json['stage'],
-      lawType: json['lawType'],
+      tenderType: json['tenderType'],
+      regionCode: json['regionCode'],
       url: json['url'],
-      tenderScore: json['tenderScore'] != null ? TenderScore.fromJson(json['tenderScore']) : null,
-      publishedAt: json['publishedAt'] != null ? DateTime.parse(json['publishedAt']) : null,
+      lawType: json['lawType'],
+      stage: json['stage'],
+      publishedAt: json['publishedAt'] != null
+          ? DateTime.parse(json['publishedAt'])
+          : null,
+      updatedAt: json['updatedAt'] != null
+          ? DateTime.parse(json['updatedAt'])
+          : null,
+      customer: json['customer'] != null
+          ? Customer.fromJson(json['customer'])
+          : null,
+      tenderProcedure: json['tenderProcedure'] != null
+          ? TenderProcedure.fromJson(json['tenderProcedure'])
+          : null,
+      contractPrice: json['contractPrice'] != null
+          ? ContractPrice.fromJson(json['contractPrice'])
+          : null,
+      tenderScore: json['tenderScore'] != null
+          ? TenderScore.fromJson(json['tenderScore'])
+          : null,
     );
   }
 }

@@ -1,23 +1,19 @@
-class TenderScore
-{
-  String? profitability;
-  String? competition;
-  String? winChance;
-  String? reasoning;
+class TenderScore {
+  int? profitability;
+  int? competition;
+  String? description;
 
   TenderScore({
     this.profitability,
     this.competition,
-    this.reasoning,
-    this.winChance,
+    this.description,
   });
 
   factory TenderScore.fromJson(Map<String, dynamic> json) {
-  return TenderScore(
-    profitability: json['profitability'],
-    competition: json['competition'],
-    winChance: json['winChance'],
-    reasoning: json['reasoning'],
-  );
-}
+    return TenderScore(
+      profitability: json['profitability'],
+      competition: json['competition'],
+      description: json['description'],
+    );
+  }
 }

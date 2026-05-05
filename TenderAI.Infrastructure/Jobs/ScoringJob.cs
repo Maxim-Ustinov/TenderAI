@@ -25,7 +25,8 @@ namespace TenderAI.Infrastructure.Jobs
         {
             var newScores = new List<TenderScore>();
             var unscored = await _db.Tenders
-                .Where(t => !_db.TenderScores.Any(s => s.TenderId == t.Id))
+                .Where(t => t.Title != null
+                   && !_db.TenderScores.Any(s => s.TenderId == t.Id))
                 .OrderBy(t => t.PublishedAt)
                 .Take(50)
                 .ToListAsync();

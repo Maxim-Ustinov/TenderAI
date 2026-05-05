@@ -3,7 +3,7 @@
 Мобильное приложение (Flutter) для участников госзакупок РФ. Юзер описывает что ищет → GPT парсит в фильтры → бэк мониторит `zakupki.gov.ru` → push-уведомления + AI-оценка.
 
 **Аудитория:** ИП/малые ООО без тендерного отдела. Не для крупняка (у них Контур).
-**MVP scope:** только 44-ФЗ через `zakupki.gov.ru`. 223-ФЗ и коммерческие площадки — после релиза.
+**MVP scope:** 44-ФЗ + 223-ФЗ через `zakupki.gov.ru`. Коммерческие площадки — после релиза.
 **Pro:** 699 руб/мес.
 
 ---
@@ -136,7 +136,7 @@ SmartTender/
 **Search profiles:** `POST /Create` (GPT-парсинг — заглушка), `GET /GetProfiles`, `PUT /{id}`, `DELETE /{id}` (auto-recreate "Все тендеры").
 **Tenders:** `GET /TendersFeed?profileId=&page=&pageSize=` → `PagedResult<Tender>`. `GET /{id}`.
 **Notifications:** `POST /toggle` (мастер-свитч).
-**GPT:** `POST /chat/{profileId}` (rate-limit 5/мин, Free 3/день), `POST /apply/{profileId}` (TODO: удалить в Этапе 4 — логика встроится в /chat).
+**GPT:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 3/день). ⚠️ **Не протестировано вживую** — нужен рабочий OpenAI.
 **Saved:** `POST /Save/{id}`, `DELETE /{id}`, `GET /GetSaved` (с Include Tender).
 **Hangfire dashboard:** `/hangfire` (TODO: закрыть авторизацией).
 
@@ -145,7 +145,7 @@ SmartTender/
 ## Что НЕ реализовано
 
 **Бэкенд:**
-- Реальный OpenAI (заглушка `ParseQuery`; `ScoreTender` падает 429 insufficient_quota — нужен баланс/прокси)
+- Реальный OpenAI (заглушка `ParseQuery`; `ScoreTender`/`ChatReply`/`ScorePersonalBatch` падают на 429 — нужен баланс/прокси)
 - Реальный RSS парсер (используется `test_rss.xml`)
 - Middleware для ошибок
 - Refresh tokens / logout / revoke (JWT 7 дней — костыль)
@@ -156,7 +156,11 @@ SmartTender/
 - Free/Pro проверки в endpoints (поля есть, логика не везде)
 - ЮKassa, Firebase push
 
-**Фронтенд:** не начат.
+**Фронтенд:**
+- Готово: TendersScreen с пагинацией и фильтрами, TenderScreen, TenderCard, SavedTendersScreen, swipe-to-save через Dismissible, AppBar bookmark-кнопка.
+- Не начат: ChatScreen (главный экран чата с GPT), OnboardingScreen, SettingsScreen, PaywallScreen, SearchProfilesScreen (CRUD профилей).
+- Auth (Login/Register) — частично, статус не финальный, нужно проверить.
+- Финальный дизайн (цвета, шрифты, тёмная тема) — не делали.
 
 ---
 
@@ -190,54 +194,61 @@ SmartTender/
 
    *Принцип:* юзер пишет в чате → GPT решает (a) обновить фильтры профиля, (b) ничего не трогать. Полная замена фильтров (без частичных слияний). Персональный скор для Pro — считается батчем для топ-20 видимых тендеров на каждом чат-ходу, перезаписывается полностью.
 
-   - [x] **Этап 1 — фундамент** (✅ ГОТОВО)
+   ⚠️ Бэк (Этапы 1-4) написан, но **не протестирован вживую** — заблокировано отсутствием рабочего OpenAI. Синтаксически проходит, через Postman провалидируется только после подключения proxyapi/vsegpt.
+
+   - [x] **Этап 1 — фундамент**
      - [x] `TenderScore`: убрать `WinChance`, переименовать `Reasoning` → `Description`, `Profitability/Competition` → `int 0-100`.
      - [x] `PersonalTenderScore` сущность: `(ProfileId, TenderId)` уникальный, каскад.
      - [x] `ParsedSearchParams.MinProfitability (int?)`.
      - [x] `TenderService.ApplyFilters`: фильтр `MinProfitability`, починены `PriceFrom/To`.
      - [x] Миграция `AddPersonalScoreAndProfitabilityToInt` применена.
 
-   - [ ] **Этап 2 — структурный ответ от GPT в чате**
-     - [ ] `BuildChatSystemPrompt`: переписать на JSON-ответ `{reply, action: "answer"|"updateFilters", newFilters?: ParsedSearchParams}`. Промпт описывает критерии: явный запрос тендеров → updateFilters; вопрос/беседа → answer.
-     - [ ] `ChatReply` парсит JSON. Если `updateFilters` → перезаписать `profile.ParsedParams` через `ISearchRepository.Update`. Возвращает `(reply, profileChanged: bool)`.
-     - [ ] `ScoreTender` промпт обновить на числа 0-100 (если ещё не).
-     - [ ] `BuildApplySystemPrompt` — `minProfitability: число 0-100 или null` (актуализировать).
+   - [x] **Этап 2 — структурный ответ от GPT в чате**
+     - [x] `ChatActionResult` DTO: `{Reply, ProfileUpdated, NewFilters, Tenders?, Scores?}`.
+     - [x] `BuildChatSystemPrompt` переписан: GPT возвращает JSON `{reply, action, newFilters?}`. Полная замена фильтров; `action=answer` не трогает профиль.
+     - [x] `ChatReply` парсит JSON через приватный `GptChatResponse`, ResponseFormat=JsonObject.
+     - [x] `ScoreTender` промпт на числа 0-100 со шкалами.
 
-   - [ ] **Этап 3 — персональный скоринг (display-only)**
-     - [ ] `PersonalScoreDTO` (in-memory): `TenderId, WinChance, Reasoning`.
-     - [ ] `IPersonalScoreRepository`: `ReplaceForProfile(profileId, scores)` — одна транзакция: DELETE WHERE ProfileId + INSERT новых. `GetByProfileAndTender`, `GetByProfile`.
-     - [ ] `GptService.ScorePersonalBatch(profile, history, tenders)` — один батч-вызов GPT: на вход критерии + до 20 саммари тендеров → массив скоров. Под семафором.
-     - [ ] Системный промпт для персонального скоринга: учитывает контекст из `history` ("я Вася, бюджет 5 млн").
+   - [x] **Этап 3 — персональный скоринг**
+     - [x] `PersonalScoreDTO` (in-memory): `TenderId, WinChance, Reasoning`.
+     - [x] `IPersonalScoreRepository` + `PersonalScoreRepository`: `ReplaceForProfile` в транзакции (`ExecuteDelete` + `AddRange` + `Commit`), `GetByProfileAndTender`, `GetByProfile`.
+     - [x] `GptService.ScorePersonalBatch`: один батч-вызов GPT, JSON-обёртка `{scores: [...]}`, до 20 саммари тендеров (Title, Price, Customer, Region, Stage, Deadline).
+     - [x] `BuildPersonalScoreSystemPrompt` со шкалой WinChance.
+     - [x] DI регистрация в `Program.cs`.
 
-   - [ ] **Этап 4 — оркестрация в endpoint /chat**
-     - [ ] `POST /api/gpt/chat/{profileId}` теперь делает: ChatReply → если профиль обновлён → загрузить топ-20 через `TenderService` → для Pro батч `ScorePersonalBatch` → `ReplaceForProfile`. Ответ: `{reply, profileUpdated, tenders?, scores?}`.
-     - [ ] **Удалить** `POST /api/gpt/apply/{profileId}` и `ApplyChatToProfile` метод (логика теперь в /chat).
-     - [ ] Free → `scores = null` (только universal `TenderScore` в карточках). Pro → персональный скор.
+   - [x] **Этап 4 — оркестрация в endpoint /chat**
+     - [x] `POST /api/gpt/chat/{profileId}` оркестрирует: ChatReply → save profile → GetTendersForUser top-20 → для Pro `ScorePersonalBatch` + `ReplaceForProfile` → возврат полного `ChatActionResult`.
+     - [x] Удалены `/apply` endpoint, `ApplyChatToProfile`, `BuildApplySystemPrompt`, `ChatHistoryDTO`.
+     - [x] Free vs Pro: `Scores = null` для Free.
 
-   - [ ] **Этап 5 — фронт-интеграция (Flutter)**
-     - [ ] ChatScreen: после ответа от /chat — если `profileUpdated`, обновить ленту в стейте; показать `tenders[]` + персональный скор в карточках.
-     - [ ] TenderCard: блок "Общая оценка" (universal) + блок "Ваша оценка" (personal, только Pro).
+   - [ ] **Этап 5 — фронт-интеграция Flutter** (см. ниже отдельным блоком)
 
-2. **Frontend — фича "Сохранённые"**
-   - [ ] `lib/features/saved/ui/saved_tenders_screen.dart` через `GET /api/storage/GetSaved`.
-   - [ ] **Bookmark-кнопку на карточке НЕ делаем** (динамическая лента её обесценивает). Доступ к сохранёнкам — через swipe / long-press / меню. UX продумать на этапе фронта.
-   - [ ] Bloc хранит локально HashSet сохранённых ID для быстрого UI.
+2. **Frontend — модели и базовые экраны** (✅ в основном готово)
+   - [x] Модели: `Customer`, `TenderProcedure`, `ContractPrice`, `PersonalScore`, `PagedResult<T>`.
+   - [x] `TenderScore`: `Profitability/Competition` → `int?`, `description` вместо `reasoning`, без `winChance`.
+   - [x] `Tender`: вложенные `customer`, `tenderProcedure`, `contractPrice`.
+   - [x] `TenderCard`: цвета по числу (red/orange/green), форматирование цены и даты, опциональный блок "Ваш шанс" для Pro.
+   - [x] `TenderScreen`: детальный просмотр, отдельные блоки "AI-оценка" и "Ваша оценка", inline-форматирование без `intl`.
+   - [x] `TenderService.getTenders`: возвращает `PagedResult<Tender>`, обязательный `profileId`, параметры `page`/`pageSize`.
+   - [x] `TendersScreen`: infinite scroll через `ScrollController`, фильтры через BottomSheet, переключение профилей через клик по AppBar.
+   - [x] `SavedService`: `save`, `delete`, `getSaved` (распаковка `s['tender']`).
+   - [x] `SavedTendersScreen`: список сохранёнок, `Dismissible` справа налево → удалить.
+   - [x] AppBar bookmark-иконка → `SavedTendersScreen`.
+   - [x] `Dismissible` слева направо в ленте → save + Snackbar с Undo.
 
-3. **Полностью доделать дизайн фронта**
-   - [ ] LoginScreen, RegisterScreen
-   - [ ] OnboardingScreen
-   - [ ] TendersScreen (infinite scroll через PagedResult)
-   - [ ] TenderScreen (детальный + AI-оценка universal + personal для Pro + url_launcher на zakupki)
-   - [ ] SearchProfilesScreen (CRUD)
-   - [ ] ChatScreen (история в flutter_secure_storage. Кнопки "Применить к профилю" нет — фильтры обновляются автоматически).
-   - [ ] SavedTendersScreen
-   - [ ] SettingsScreen (глобальный + per-profile toggle)
-   - [ ] PaywallScreen
+3. **Frontend — оставшиеся экраны**
+   - [ ] **ChatScreen** (основной): UI чата, история в `flutter_secure_storage`, отправка `POST /api/gpt/chat/{profileId}` с `{message, history}`. Парсинг `ChatActionResult`: если `profileUpdated` → обновить ленту в global state; показать `tenders[]` + сопоставить со `scores[]` через Map<tenderId, PersonalScore>.
+   - [ ] **LoginScreen / RegisterScreen** — проверить что есть, доделать что нет.
+   - [ ] **OnboardingScreen** — первый запуск, объяснение приложения.
+   - [ ] **SearchProfilesScreen** — CRUD профилей (создать/удалить, выбрать активный).
+   - [ ] **SettingsScreen** — глобальный toggle уведомлений + per-profile toggle.
+   - [ ] **PaywallScreen** — окно оплаты Pro подписки (после YuKassa).
+   - [ ] Полировка дизайна: цвета, шрифты, отступы, светлая/тёмная тема.
 
 4. **Тестирование**
-   - [ ] E2E: register → создать профиль → лента → чат меняет фильтры → сохранить тендер
-   - [ ] Edge cases: 401, 403, 429, 502, отключение интернета, GPT вернул битый JSON
-   - [ ] Push (когда Firebase будет)
+   - [ ] E2E: register → создать профиль → лента → чат меняет фильтры → сохранить тендер.
+   - [ ] Edge cases: 401, 403, 429, 502, отключение интернета, GPT вернул битый JSON.
+   - [ ] Push (когда Firebase будет).
 
 5. **После релиза — масштабирование на другие площадки**
    - [ ] Поле `Tender.Source` + миграция
@@ -247,6 +258,21 @@ SmartTender/
    - [ ] Свой Hangfire job на каждый источник
    - [ ] На фронте: фильтр по площадке + бейдж источника на карточке (виджет уже принимает `showSourceBadge`)
    - [ ] **Юридический аудит** перед коммерческими площадками (B2B-Center и т.д. могут запрещать парсинг в ToS)
+
+6. **После релиза — Глубокий анализ тендеров (Pro-фича)**
+
+   *Принцип:* on-demand анализ конкретного тендера по запросу Pro-юзера. Парсер достаёт документы из вкладки "Документы" (PDF/DOCX), извлекает текст, отдаёт GPT, результат кэшируется в БД на ID тендера. Если другой юзер запрашивает тот же тендер — получает кэш моментально. Вторая проверка: сверяет файлы (size+lastModified или хэш), если документы обновились — пересчёт. Glubokiy анализ показывается как **обогащение** карточки/детального экрана, **не как фильтр**.
+
+   - [ ] Сущности: `TenderAttachment` (метаданные файлов), `DeepAnalysis` (GptSummary, GptRiskAssessment, GptRequirements JSON, LastAnalyzedAt, SourceFingerprint)
+   - [ ] HtmlParser расширение: парсинг вкладки "Документы" (URL отдельный)
+   - [ ] Файлы хранить в S3-совместимом storage (Supabase Storage / Yandex Object Storage), не в Postgres
+   - [ ] PDF/DOCX text extraction (`PdfPig`, `DocumentFormat.OpenXml`). Сканированные PDF → "не поддерживается" на MVP, OCR (Tesseract) — позже
+   - [ ] Hangfire `DeepAnalysisJob`: download → extract → GPT → save
+   - [ ] Endpoint `POST /api/tenders/{id}/deep-analysis` (202 + jobId), `GET /status` или Firebase push
+   - [ ] Дневной лимит даже для Pro (например, 20/день) — апсейл "Pro+" если упрётся
+   - [ ] Кэш-инвалидация: сверка size+lastModified на HEAD-запросах либо по `tender.UpdatedAt > LastAnalyzedAt`
+
+   *Долгосрочно (когда стабильно ≥1000 Pro-подписчиков, окупает $500–2500/мес токены):* две нейронки. Первая автоматом анализирует **все** новые тендеры, заполняет JSON-метаданные (сложность, риски, требования). Вторая (чат-агент) видит эти метаданные и фильтрует ленту по ним. Сейчас экономически нецелесообразно.
 
 ### 🔴 Перед деплоем (блокеры)
 
@@ -281,15 +307,16 @@ SmartTender/
 - [ ] Семафор таймаут: `WaitAsync(TimeSpan.FromSeconds(30))`
 - [ ] `ApplyChatToProfile` — учитывать в дневном лимите (сейчас только rate limit)
 
-### 📱 Flutter (этап 5)
+### 📱 Flutter (мелкие задачи)
 
-- [ ] Flutter проект + зависимости (dio, flutter_bloc, go_router, firebase_messaging, flutter_secure_storage, url_launcher)
-- [ ] Feature-based структура `lib/features/{auth, tenders, search_profiles, chat, saved, settings}/{data, domain, bloc, ui}/`
-- [ ] `lib/core/api/api_client.dart` (dio + JWT interceptors)
-- [ ] Модель `Tender` с полем `source` (опц., готовность к мульти-источнику)
-- [ ] `TenderCard` принимает `showSourceBadge: bool` (на MVP false)
-- [ ] Тексты универсальные ("госзакупки и тендеры", не "zakupki.gov.ru")
-- [ ] `<queries>` в `AndroidManifest.xml` для url_launcher (Android 11+)
+- [x] Flutter проект + зависимости (dio, go_router, flutter_secure_storage, url_launcher).
+- [x] Feature-based структура `lib/features/{auth, tenders, saved, profiles, chat}/`.
+- [x] `lib/core/api/api_client.dart` (dio + JWT interceptors).
+- [ ] `firebase_messaging` подключение (когда дойдёт до push).
+- [ ] Модель `Tender` с полем `source` (опц., готовность к мульти-источнику).
+- [ ] `TenderCard` принимает `showSourceBadge: bool` (на MVP false).
+- [ ] Тексты универсальные ("госзакупки и тендеры", не "zakupki.gov.ru").
+- [ ] `<queries>` в `AndroidManifest.xml` для url_launcher (Android 11+).
 
 ### 💳 Оплата (этап 6)
 

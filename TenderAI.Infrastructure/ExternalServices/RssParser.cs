@@ -11,33 +11,39 @@ namespace TenderAI.Infrastructure.ExternalServices
 {
     public class Parser
     {
+        private readonly HttpClient _httpClient;
         private readonly AppDbContext _db;
         private readonly ILogger<Parser> _logger;
-        public Parser(AppDbContext db, ILogger<Parser> logger)
+        public Parser(HttpClient httpClient, AppDbContext db, ILogger<Parser> logger)
         {
+            _httpClient = httpClient;
             _db = db;
             _logger = logger;
 
         }
-        /*
-                public async Task<string> Parsing()
-                {
-                    var client = new HttpClient();
-                    var response = await client.GetStringAsync("https://zakupki.gov.ru/epz/order/extendedsearch/rss.html");
-                    https://zakupki.gov.ru/epz/order/extendedsearch/rss.html - Ссылка на RSS
-                    return response;
-                }
-        */
-        public Task<string> Parsing()
+        private async Task<string?> Parsing()
         {
-            var response = File.ReadAllTextAsync("test_rss.xml");
+            try 
+            {
+            var response = await _httpClient.GetStringAsync("https://zakupki.gov.ru/epz/order/extendedsearch/rss.html?recordsPerPage=_500");
             return response;
+            }
+            catch(Exception e)
+            {
+                _logger.LogError(e, "Failed to fetch RSS from zakupki");
+                return null;
+            }
         }
 
         public async Task<List<Tender>> UnParse()
         {
             List<Tender> tenders = new List<Tender>();
             var xmlString = await Parsing();
+            if (string.IsNullOrEmpty(xmlString))
+            {
+                _logger.LogWarning("RSS feed returned empty, skipping cycle");
+                return new List<Tender>();
+            }
             XDocument elements = XDocument.Parse(xmlString);
             var items = elements.Descendants("item");
             foreach (var item in items)
@@ -55,8 +61,9 @@ namespace TenderAI.Infrastructure.ExternalServices
                     if (!matchExternalId.Success) continue;
                     var tender = new Tender
                     {
+                        LawType = link.Contains("/223/") ? "223-ФЗ" : "44-ФЗ",
                         PublishedAt = DateTime.Parse(pubDate, CultureInfo.InvariantCulture).ToUniversalTime(),
-                        Url = "https://zakupki.gov.ru" + link,
+                        Url = link,
                         ExternalId = matchExternalId.Groups[1].Value,
                         Id = Guid.NewGuid(),
                     };

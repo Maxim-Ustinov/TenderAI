@@ -6,21 +6,19 @@ namespace TenderAI.Core.Services
 {
     public class SearchProfileService
     {
-        private readonly GptService _gptService;
         private readonly ISearchRepository _searchRepository;
         public SearchProfileService(ISearchRepository searchRepository, GptService gptService)
         {
             _searchRepository = searchRepository;
-            _gptService = gptService;
         }
-        public async Task<SearchProfile> CreateProfile(Guid userId, string rawQuery)
+        public  SearchProfile CreateProfile(Guid userId, string rawQuery)
         {
             var createProfile = new SearchProfile
             {
                 Name = rawQuery,
                 Id = Guid.NewGuid(),
                 RawQuery = rawQuery,
-                ParsedParams = await _gptService.ParseQuery(rawQuery),
+                ParsedParams = "{\"keywords\":[],\"regionCodes\":[],\"stage\":[],\"lawType\":[],\"minProfitability\":null,\"priceFrom\":null,\"priceTo\":null}",
                 IsActive = true,
                 UserId = userId,
                 CreatedAt = DateTime.UtcNow
@@ -65,6 +63,3 @@ namespace TenderAI.Core.Services
         }
     }
 }
-
-
-// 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 - OpenAI API KEY

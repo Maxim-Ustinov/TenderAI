@@ -10,7 +10,7 @@ namespace TenderAI.Core.Services
     {
         private static readonly SemaphoreSlim _semaphore = new(20);
         private readonly OpenAIClient _client;
-        private const string CHAT_MODEL = "gpt-4o-mini";
+        private const string CHAT_MODEL = "openai/gpt-4o-mini";
         private class GptChatResponse
         {
             public string Reply { get; set; } = string.Empty;
@@ -27,44 +27,6 @@ namespace TenderAI.Core.Services
         {
             _client = client;
         }
-        public async Task<string?> ParseQuery(string rawQuery)
-        {
-            var chat = _client.GetChatClient(CHAT_MODEL);
-            var messages = new List<ChatMessage>
-            {
-                new SystemChatMessage("""    
-                Ты помощник для поиска госзакупок в России по 44-ФЗ и 223-ФЗ.
-    Пользователь описывает что хочет найти на естественном языке.
-    Извлеки параметры поиска.
-
-    Коды регионов: Москва=77, СПб=78, МО=50, Екатеринбург=66,
-    Новосибирск=54, Казань=16, Краснодар=23, Ростов=61
-
-    Основные коды ОКПД2:
-    62.01 — разработка ПО
-    62.02 — IT консалтинг
-    81.21 — уборка зданий
-    43 — строительные работы
-    71 — архитектура и инжиниринг
-    85 — образование
-    86 — здравоохранение
-    55 — услуги по проживанию
-    56 — общественное питание
-
-    Верни ТОЛЬКО валидный JSON без лишнего текста:
-    {
-      "keywords": ["ключевое слово"],
-      "regionCodes": ["77"],
-      "priceFrom": null,
-      "priceTo": null,
-      "okpdCodes": ["62.01"]
-    }
-    """),
-    new UserChatMessage(rawQuery)
-            };
-            // var response = await chat.CompleteChatAsync(messages);
-            return """{"keywords": ["тест"], "regionCodes": [], "priceFrom": null, "priceTo": null, "okpdCodes": []}""";
-        }
         public async Task<TenderScore?> ScoreTender(Tender score)
         {
             var options = new ChatCompletionOptions
@@ -73,8 +35,14 @@ namespace TenderAI.Core.Services
             };
             var userMessage = $"""
             Название: {score.Title}
-            Регион: {score.RegionCode}
+            Закон: {score.LawType}
+            Этап: {score.Stage}
+            Цена: {score.ContractPrice?.StartPrice}
+            Заказчик: {score.Customer?.Organization}
+            Регион (код): {score.RegionCode}
+            Способ закупки: {score.TenderType}
             """;
+
             var chat = _client.GetChatClient(CHAT_MODEL);
             var messages = new List<ChatMessage>
             {
@@ -187,7 +155,7 @@ namespace TenderAI.Core.Services
             if (!tenders.Any()) return new List<PersonalScoreDTO>();
 
             var messages = new List<ChatMessage>();
-            messages.Add(new SystemChatMessage(BuildPersonalScoreSystemPrompt()));
+            messages.Add(new SystemChatMessage(BuildPersonalScoreSystemPrompt(profile)));
 
             foreach (var item in history.TakeLast(20))
             {
@@ -231,46 +199,6 @@ namespace TenderAI.Core.Services
             catch (Exception e)
             {
                 Console.WriteLine($"ScorePersonalBatch failed: {e.Message}");
-                return null;
-            }
-            finally
-            {
-                _semaphore.Release();
-            }
-        }
-
-
-
-        public async Task<string?> ApplyChatToProfile(SearchProfile profile, List<ChatMessageDTO> history)
-        {
-            var messages = new List<ChatMessage>();
-            messages.Add(new SystemChatMessage(BuildApplySystemPrompt()));
-
-            foreach (var item in history.TakeLast(20))
-            {
-                if (item.Role == "user")
-                    messages.Add(new UserChatMessage(item.Content));
-                else if (item.Role == "assistant")
-                    messages.Add(new AssistantChatMessage(item.Content));
-            }
-
-            messages.Add(new UserChatMessage(
-                "На основе этого диалога верни JSON с параметрами поиска."));
-
-            var options = new ChatCompletionOptions
-            {
-                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat()
-            };
-            await _semaphore.WaitAsync();
-            try
-            {
-                var chat = _client.GetChatClient(CHAT_MODEL);
-                var response = await chat.CompleteChatAsync(messages, options);
-                return response.Value.Content[0].Text;
-            }
-            catch (Exception e)
-            {
-                Console.WriteLine($"ApplyChatToProfile failed: {e.Message}");
                 return null;
             }
             finally
@@ -337,10 +265,13 @@ namespace TenderAI.Core.Services
     """;
         }
 
-        private static string BuildPersonalScoreSystemPrompt()
+        private static string BuildPersonalScoreSystemPrompt(SearchProfile profile)
         {
-            return """
+            return $$"""
     Ты оцениваешь персональный шанс пользователя выиграть госзакупки на платформе TenderAI.
+    Текущие фильтры профиля "{{profile.Name ?? "без имени"}}":
+    {{profile.ParsedParams ?? "пусто"}}
+    Эти фильтры — концентрированное описание того, что интересно юзеру (специализация, регион, бюджет).
 
     Для каждого тендера выдай WinChance — число 0-100:
     0-30 — практически нет шансов (бюджет/регион/специфика не подходят пользователю)
@@ -361,35 +292,6 @@ namespace TenderAI.Core.Services
 
     Включи ВСЕ переданные тендеры, ничего не пропускай.
     tenderId копируй из входных данных дословно.
-    """;
-        }
-
-
-        private static string BuildApplySystemPrompt()
-        {
-            return """
-    На основе диалога с пользователем извлеки параметры поиска госзакупок.
-
-    Коды регионов: Москва=77, СПб=78, МО=50, Екатеринбург=66,
-    Новосибирск=54, Казань=16, Краснодар=23, Ростов=61
-
-    minProfitability — если пользователь явно просит "выгодные" / "топ" / "только лучшие" —
-    поставь 70. Если "огонь / золото / суперские" — 80. Если просто "получше" — 50.
-    Если ничего такого не сказал — null.
-  
-
-    Верни ТОЛЬКО валидный JSON в формате:
-    {
-      "keywords": [],
-      "regionCodes": [],
-      "stage": [],
-      "lawType": [],
-      "minProfitability": <число от 0 до 100, или null если не упомянуто,
-      "priceFrom": null,
-      "priceTo": null
-    }
-
-    Если параметр не упомянут в диалоге — оставь пустым/null.
     """;
         }
     }
