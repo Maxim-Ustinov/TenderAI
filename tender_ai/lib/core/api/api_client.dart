@@ -9,7 +9,7 @@ class ApiClient
   final Dio dio = Dio();
 
   ApiClient() {
-  dio.options.baseUrl = "http://10.106.180.123:5033";
+  dio.options.baseUrl = "tenderai-production-67aa.up.railway.app";
   dio.options.connectTimeout = const Duration(seconds: 30);
   dio.options.receiveTimeout = const Duration(seconds: 60);
   dio.options.sendTimeout = const Duration(seconds: 30);
