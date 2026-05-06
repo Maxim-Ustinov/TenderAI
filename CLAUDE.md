@@ -10,7 +10,13 @@
 
 ## Ключевые архитектурные решения
 
-**Двухступенчатый парсинг.** `RssParser` достаёт только URL+ExternalId+PublishedAt новых тендеров и enqueue'ит `HtmlParseJob`. `HtmlParser` (HtmlAgilityPack) парсит HTML страницы тендера, заполняет всё остальное. RSS даёт мало инфы — основное живёт в HTML.
+**Гибридный двухступенчатый парсинг.** `RssParser` сразу извлекает из RSS-description базовые поля (Title, Stage, TenderType, Customer.Organization, ContractPrice.StartPrice, Currency) — этого достаточно для отображения тендера в ленте и AI-скоринга. `HtmlParser` (HtmlAgilityPack) запускается фоновым `HtmlParseJob` и **догоняет детальные поля** (Email, Phone, PostalAddress, Location, ResponsiblePerson, TenderProcedure-даты, Region/RegionCode) когда zakupki публикует детальную HTML-страницу. Ключевые особенности:
+- HTML-страница свежего тендера может быть **недоступна часами** после публикации в RSS — это нормально. Job ретраит каждые 5 минут.
+- Через 2 дня по PublishedAt — сдаёмся (`PublishedAt > now - 2d` в query).
+- В `HtmlParser.EnrichFrom*` каждое поле через `??=` — RSS-данные **не перезаписываются** null'ами.
+- В `HtmlParser` early return при `sections.Count == 0` — если страница пустая ("Информация не найдена"), ничего не трогаем.
+- 223-ФЗ и 44-ФЗ имеют **разные шаблоны** страниц → две ветки: `EnrichFrom44` (`section__info`/`blockInfo__section`), `EnrichFrom223` (`common-text__title`/`common-text__value`/`registry-entry__*`/`price-block__*`). Роутинг по `tender.LawType`, который проставляется в `RssParser` по подстроке `/223/` в URL.
+- 44-ФЗ ea615 (`/epz/order/notice/ea615/...`) парсится частично — другая вёрстка. Точечно дописать после MVP.
 
 **Owned Entities.** `Customer`, `TenderProcedure`, `ContractPrice` хранятся в той же таблице `Tenders` через `OwnsOne`. Один SELECT тянет всё, нет JOIN'ов. EF считает owned entity == null, если все его поля null → запрос `Where(t => t.Customer == null)` работает как "не парсили HTML".
 
@@ -32,9 +38,10 @@
 
 ## Стек
 
-**Бэкенд:** ASP.NET Core (.NET 10), PostgreSQL + EF Core (с OwnsOne), Hangfire, OpenAI SDK (`gpt-4o-mini`), HtmlAgilityPack.
+**Бэкенд:** ASP.NET Core (.NET 10), PostgreSQL + EF Core (с OwnsOne), Hangfire, OpenAI SDK через **proxyapi.ru** (модель `openai/gpt-4o-mini`, base URL `https://openai.api.proxyapi.ru/v1`), HtmlAgilityPack.
 **Фронтенд:** Flutter, flutter_bloc, dio, go_router, flutter_secure_storage, firebase_messaging, url_launcher.
-**Деплой (НЕ сделано):** Railway, Supabase, Firebase, Google Play + RuStore, ЮKassa, прокси OpenAI (proxyapi.ru/vsegpt.ru) для России.
+**Секреты:** `dotnet user-secrets` для локалки (`Jwt:Key`, `OpenAI:ApiKey`, `ConnectionStrings:DefaultConnection`). На проде — env-переменные.
+**Деплой (НЕ сделано):** Railway, Supabase, Firebase, Google Play + RuStore, ЮKassa.
 
 ---
 
@@ -46,10 +53,12 @@ SmartTender/
     Program.cs                            ← DI, JWT, Hangfire, RateLimiter, OpenAIClient singleton
     Controllers/
       AuthController.cs                   ← /api/auth/register, /login
-      SearchController.cs                 ← /api/search/Create, GetProfiles, PUT/DELETE {id:guid}
+      SearchController.cs                 ← /api/search/Create (создаёт профиль с пустыми фильтрами,
+                                            настройка через чат), GetProfiles, PUT/DELETE {id:guid}
       TenderController.cs                 ← /api/tenders/TendersFeed (PagedResult), /{id}
       NotificationController.cs           ← /api/notifications/toggle (мастер-свитч на User)
-      GptController.cs                    ← /api/gpt/chat/{profileId}, /apply/{profileId}
+      GptController.cs                    ← /api/gpt/chat/{profileId} — оркестрация:
+                                            ChatReply → save profile → top-20 тендеров → ScorePersonalBatch для Pro
       SavedController.cs                  ← /api/storage/Save/{id:guid}, DELETE {id:guid}, GetSaved
 
   TenderAI.Core/
@@ -86,13 +95,16 @@ SmartTender/
       IPersonalScoreRepository (TODO)     ← ReplaceForProfile(profileId, scores), GetByProfileAndTender, GetByProfile
     Services/
       AuthService                         ← Register (создаёт default "Все тендеры" профиль), Login. JWT 7 дней (костыль)
-      SearchProfileService                ← CRUD + auto-recreate default при удалении последнего
+      SearchProfileService                ← CRUD + auto-recreate default при удалении последнего.
+                                            CreateProfile создаёт с пустыми фильтрами, настройка через чат.
       TenderService                       ← GetTendersForUser → PagedResult. ApplyFilters static
                                             (Keywords, LawType, Stage, RegionCodes, MinProfitability >=, PriceFrom/To).
-      GptService                          ← ParseQuery (ЗАГЛУШКА), ScoreTender (числа 0-100), ChatReply, ApplyChatToProfile.
-                                            BuildChatSystemPrompt, BuildApplySystemPrompt. SemaphoreSlim(20).
-                                            Инжектит OpenAIClient (singleton).
-                                            (TODO Этап 2: ChatReply → структурный JSON; ApplyChatToProfile → удалить)
+      GptService                          ← ScoreTender (числа 0-100, JsonObject ResponseFormat),
+                                            ChatReply (структурный JSON {reply, action, newFilters}),
+                                            ScorePersonalBatch (батч-оценка топ-20 для Pro). SemaphoreSlim(20).
+                                            BuildChatSystemPrompt, BuildPersonalScoreSystemPrompt(profile).
+                                            Инжектит OpenAIClient (singleton, base URL proxyapi.ru).
+                                            CHAT_MODEL = "openai/gpt-4o-mini" (формат proxyapi).
       SavedService                        ← Add (с Exists check), Delete, GetByUserId
 
   TenderAI.Infrastructure/
@@ -107,16 +119,31 @@ SmartTender/
                                               AddPersonalScoreAndProfitabilityToInt, ...
     Repositories/                          ← реализации интерфейсов
     ExternalServices/
-      RssParser.cs                        ← class Parser. Только Url + ExternalId + PublishedAt.
-                                            Дедуп через HashSet (один SQL). Enqueue HtmlParseJob если есть новые.
-                                            (TODO: переключить test_rss.xml → HttpClient)
-      HtmlParser.cs                       ← EnrichTender(Tender, html). ExtractSections → Dictionary<string,string>.
-                                            Хелперы ParseDecimal, ParseDate. Использует RegionMap.GetCode().
+      RssParser.cs                        ← class Parser. Реальный HTTP к
+                                            https://zakupki.gov.ru/epz/order/extendedsearch/rss.html?recordsPerPage=_500.
+                                            Извлекает из <description> через regex: Title, Stage, TenderType,
+                                            Customer.Organization, ContractPrice.StartPrice, Currency.
+                                            LawType определяет по `/223/` в URL. Дедуп через HashSet (один SQL).
+                                            Хелперы Extract(label), ParsePrice (с HtmlEntity.DeEntitize).
+                                            Зарегистрирован через AddHttpClient<Parser> с UA и timeout 30s.
+      HtmlParser.cs                       ← EnrichTender(Tender, html) — публичный роутер по tender.LawType.
+                                            EnrichFrom44 / EnrichFrom223 — приватные ветки с разными селекторами.
+                                            Все присваивания через ??= (не перезатирают RSS-данные).
+                                            Early return при пустом sections.
+                                            ExtractSections44 (`section__info`/`blockInfo__section`),
+                                            ExtractSections223 (`common-text__title/value`).
+                                            Хелперы ParseDecimal (с HtmlEntity.DeEntitize для `&#8381;`), ParseDate.
+                                            Использует RegionMap.GetCode().
     Jobs/
-      HtmlParseJob                        ← Take(30) where Customer==null, HTTP GET, EnrichTender, 500мс delay,
-                                            [DisableConcurrentExecution]. Зарегистрирован через AddHttpClient<>.
-      ScoringJob                          ← Take(50) where !TenderScores.Any(), OpenAI ScoreTender (числа 0-100),
-                                            batch SaveChanges, [DisableConcurrentExecution]. UNIVERSAL only —
+      HtmlParseJob                        ← Query: Customer.Email == null AND Customer.Organization != null
+                                            AND PublishedAt > now-2d. Take(30), HTTP GET, EnrichTender,
+                                            500мс delay между запросами, [DisableConcurrentExecution].
+                                            Зарегистрирован через AddHttpClient<>.
+      ScoringJob                          ← Query: Title != null AND !TenderScores.Any.
+                                            (Title != null — гарантия что RSS уже отработал, иначе
+                                            GPT получит пустой Title и поставит 0/0 "недостаточно данных").
+                                            Take(50), OpenAI ScoreTender (числа 0-100), batch SaveChanges,
+                                            [DisableConcurrentExecution]. UNIVERSAL only —
                                             персональный скоринг считается per-chat-turn, не job'ом.
       NotificationJob                     ← Активные профили + alerts в HashSet, ApplyFilters per-profile,
                                             batch newAlerts → SaveChanges
@@ -130,14 +157,16 @@ SmartTender/
 
 ---
 
-## Что работает (Postman-протестировано)
+## Что работает (Postman-протестировано на живых данных)
 
 **Auth:** `POST /register` (создаёт default profile, возвращает JWT 7 дней), `POST /login`.
-**Search profiles:** `POST /Create` (GPT-парсинг — заглушка), `GET /GetProfiles`, `PUT /{id}`, `DELETE /{id}` (auto-recreate "Все тендеры").
+**Search profiles:** `POST /Create` (создаёт с пустыми фильтрами — настраивается через чат), `GET /GetProfiles`, `PUT /{id}`, `DELETE /{id}` (auto-recreate "Все тендеры").
 **Tenders:** `GET /TendersFeed?profileId=&page=&pageSize=` → `PagedResult<Tender>`. `GET /{id}`.
 **Notifications:** `POST /toggle` (мастер-свитч).
-**GPT:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 3/день). ⚠️ **Не протестировано вживую** — нужен рабочий OpenAI.
+**GPT chat:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 3/день). **Протестировано вживую через proxyapi.ru** — GPT корректно различает `action=answer` (просто отвечает, спрашивает уточнения) и `action=updateFilters` (обновляет ParsedParams). На примере "Покажи тендеры на ремонт зданий в Москве до 5 миллионов" → `keywords=["ремонт зданий"], regionCodes=["77"], priceTo=5000000`.
 **Saved:** `POST /Save/{id}`, `DELETE /{id}`, `GET /GetSaved` (с Include Tender).
+**RSS pipeline:** `RssParser` тащит реальные данные с zakupki.gov.ru (раз в 3 минуты), сразу заполняет основные поля. `HtmlParseJob` догоняет детали (Email, телефон, адрес, даты) когда детальная страница тендера становится доступна.
+**Универсальный AI-скоринг:** `ScoringJob` оценивает тендеры через `gpt-4o-mini`. Стоимость ~0.027 коп / тендер. Оценки разнообразные (Profitability 30-80, Competition 10-80), описания осмысленные.
 **Hangfire dashboard:** `/hangfire` (TODO: закрыть авторизацией).
 
 ---
@@ -145,20 +174,19 @@ SmartTender/
 ## Что НЕ реализовано
 
 **Бэкенд:**
-- Реальный OpenAI (заглушка `ParseQuery`; `ScoreTender`/`ChatReply`/`ScorePersonalBatch` падают на 429 — нужен баланс/прокси)
-- Реальный RSS парсер (используется `test_rss.xml`)
-- Middleware для ошибок
+- Middleware для ошибок (единый формат 500)
 - Refresh tokens / logout / revoke (JWT 7 дней — костыль)
 - reCAPTCHA на /register
 - Rate limit на /login (политика `"auth"` зарегистрирована, но не привязана)
 - ForwardedHeaders middleware (для реального IP за прокси)
 - Endpoint `POST /api/search/{id}/toggle-notifications` (per-profile)
 - Free/Pro проверки в endpoints (поля есть, логика не везде)
+- 44-ФЗ ea615 шаблон (`/epz/order/notice/ea615/...`) парсится частично — нужна отдельная ветка в HtmlParser
 - ЮKassa, Firebase push
 
 **Фронтенд:**
 - Готово: TendersScreen с пагинацией и фильтрами, TenderScreen, TenderCard, SavedTendersScreen, swipe-to-save через Dismissible, AppBar bookmark-кнопка.
-- Не начат: ChatScreen (главный экран чата с GPT), OnboardingScreen, SettingsScreen, PaywallScreen, SearchProfilesScreen (CRUD профилей).
+- Не начат: **ChatScreen (главный экран чата с GPT — следующая большая задача)**, OnboardingScreen, SettingsScreen, PaywallScreen, SearchProfilesScreen (CRUD профилей).
 - Auth (Login/Register) — частично, статус не финальный, нужно проверить.
 - Финальный дизайн (цвета, шрифты, тёмная тема) — не делали.
 
@@ -167,9 +195,12 @@ SmartTender/
 ## Технические заметки
 
 - .NET 10, PostgreSQL `tenderai`, JWT BCrypt 7 дней
-- DI: `OpenAIClient` — Singleton; `HtmlParseJob` через `AddHttpClient<>`; всё остальное — Scoped
+- DI: `OpenAIClient` — Singleton (с base URL proxyapi.ru через `OpenAIClientOptions.Endpoint`); `HtmlParseJob` и `Parser` через `AddHttpClient<>`; всё остальное — Scoped
+- JWT key — минимум 32 символа (256 бит) для HS256, иначе `IDX10720`. Хранится в `dotnet user-secrets`, ключ `Jwt:Key`. Сгенерировать: `openssl rand -base64 48`.
 - Команды миграций: `dotnet ef migrations add NAME --project TenderAI.Infrastructure --startup-project TenderAI.API`
 - **HtmlParser таймзоны:** игнорирует `(МСК+N)`. Время хранится с пометкой UTC, но фактически смещено. Для сортировки норм. На MVP допустимо.
+- **HtmlAgilityPack `InnerText` НЕ декодирует numeric entities** (`&#8381;` → ₽). Используем `HtmlEntity.DeEntitize(...)` в `ParseDecimal`. Без этого `&#8381;` оставлял "8381" в строке цены и портил парсинг.
+- **Race condition между HtmlParseJob и ScoringJob:** в `ScoringJob` обязательное условие `Title != null` — иначе GPT получит пустую строку и поставит 0/0.
 
 ---
 
@@ -194,7 +225,7 @@ SmartTender/
 
    *Принцип:* юзер пишет в чате → GPT решает (a) обновить фильтры профиля, (b) ничего не трогать. Полная замена фильтров (без частичных слияний). Персональный скор для Pro — считается батчем для топ-20 видимых тендеров на каждом чат-ходу, перезаписывается полностью.
 
-   ⚠️ Бэк (Этапы 1-4) написан, но **не протестирован вживую** — заблокировано отсутствием рабочего OpenAI. Синтаксически проходит, через Postman провалидируется только после подключения proxyapi/vsegpt.
+   ✅ Бэк (Этапы 1-4) **протестирован вживую через proxyapi.ru** — `POST /api/gpt/chat/{profileId}` корректно различает `answer` и `updateFilters`, GPT возвращает структурный JSON, оркестрация в endpoint работает.
 
    - [x] **Этап 1 — фундамент**
      - [x] `TenderScore`: убрать `WinChance`, переименовать `Reasoning` → `Description`, `Profitability/Competition` → `int 0-100`.
@@ -278,8 +309,10 @@ SmartTender/
 
 **Безопасность:**
 - [ ] Закрыть Hangfire dashboard авторизацией (`/hangfire` сейчас открыт)
-- [ ] `OpenAI:ApiKey` из `appsettings.json` → env переменные (Railway)
-- [ ] `appsettings.json` в `.gitignore`
+- [x] `OpenAI:ApiKey` из `appsettings.json` → user-secrets для локалки (для прода — env-переменные Railway)
+- [x] `Jwt:Key` в user-secrets (минимум 32 символа для HS256)
+- [x] `ConnectionStrings:DefaultConnection` в user-secrets
+- [ ] `appsettings.json` без секретов (сейчас "SET_IN_USER_SECRETS" placeholder'ы — на прод нужны env-переменные с двойным подчёркиванием: `Jwt__Key`, `OpenAI__ApiKey`, `ConnectionStrings__DefaultConnection`)
 - [ ] reCAPTCHA v3 на `/register`
 - [ ] Привязать политику `"auth"` к `/login` через `[EnableRateLimiting("auth")]`
 - [ ] ForwardedHeaders middleware для реального IP за прокси
@@ -287,25 +320,26 @@ SmartTender/
 - [ ] Refresh tokens + logout + revoke
 
 **Функциональность:**
-- [ ] `RssParser`: `test_rss.xml` → HttpClient
-- [ ] OpenAI: пополнить или прокси (proxyapi.ru/vsegpt.ru), убрать заглушку `ParseQuery`
+- [x] `RssParser`: `test_rss.xml` → HttpClient (с `?recordsPerPage=_500`)
+- [x] OpenAI: подключён через proxyapi.ru, модель `openai/gpt-4o-mini`
+- [x] Удалена заглушка `ParseQuery` — фильтры настраиваются через чат
 - [ ] Middleware ошибок (единый формат 500)
 - [ ] Endpoint `POST /api/search/{id}/toggle-notifications`
 - [ ] `IsUserPro(user)` хелпер + проверки в endpoints
+- [ ] 44-ФЗ ea615 шаблон страницы (`EnrichFrom44_ea615` или универсализация селекторов)
 
 ### 🟡 Технический долг
 
 - [ ] Email: `[RegularExpression]` (3 домена) → `[EmailAddress]`
 - [ ] Name/Password regex ослабить (сейчас запрещены пробелы и кириллица)
 - [ ] `AlertRepository.Add` — убрать SaveChanges из одиночного Add
-- [ ] Хелпер "создать default профиль" (дублируется в Register и DeleteProfile)
+- [ ] Хелпер "создать default профиль" (дублируется в Register, DeleteProfile, CreateProfile — один и тот же JSON-литерал пустых фильтров)
 - [ ] Удалить неиспользуемые методы (`ITenderRepository.GetAll()`)
 - [ ] Null-check ordering в `SearchProfileService.UpdateProfile`
 - [ ] Hangfire `UsePostgreSqlStorage(string)` → новый overload
 - [ ] HtmlParser таймзоны: учитывать `(МСК+N)` в `ParseDate`
-- [ ] `GptService.ParseQuery` — раскомментировать реальный вызов + семафор
 - [ ] Семафор таймаут: `WaitAsync(TimeSpan.FromSeconds(30))`
-- [ ] `ApplyChatToProfile` — учитывать в дневном лимите (сейчас только rate limit)
+- [ ] "Иной способ" 223-ФЗ тендеры приходят с ценой 0.00 — следует хранить null чтобы не путать с реальной нулевой ценой (ParsePrice возвращает 0 если RSS дал "0", лучше возвращать null если значение явно отсутствует)
 
 ### 📱 Flutter (мелкие задачи)
 

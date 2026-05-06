@@ -29,7 +29,10 @@ namespace TenderAI.Infrastructure.Jobs
         public async Task Run()
         {
             var tenders = await _db.Tenders
-                .Where(t => t.Customer == null && t.Url != null)
+                .Where(t => t.Customer.Email == null 
+                     && t.Customer.Organization != null
+                     && t.PublishedAt > DateTime.UtcNow.AddDays(-2)
+                     && t.Url != null)
                 .Take(30)
                 .ToListAsync();
 
@@ -45,12 +48,7 @@ namespace TenderAI.Infrastructure.Jobs
                 try
                 {
                     var html = await _httpClient.GetStringAsync(tender.Url);
-                    File.WriteAllText($"/tmp/debug_{tender.ExternalId}.html", html);
                     _htmlParser.EnrichTender(tender, html);
-                    _logger.LogInformation(
-                    "Parsed {Url}: htmlLen={Len}, Title=[{Title}], Customer=[{Customer}], Stage=[{Stage}]",
-                    tender.Url, html.Length,
-                    tender.Title, tender.Customer?.Organization, tender.Stage);
                     parsed++;
                 }
                 catch (Exception e)

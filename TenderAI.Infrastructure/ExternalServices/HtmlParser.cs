@@ -10,15 +10,13 @@ namespace TenderAI.Infrastructure.ExternalServices
     {
         private void EnrichFrom44(Tender tender, HtmlDocument doc)
         {
-
             var sections = ExtractSections44(doc);
-
-
+            if (sections.Count == 0) return;
             tender.Customer ??= new Customer();
             tender.TenderProcedure ??= new TenderProcedure();
             tender.ContractPrice ??= new ContractPrice();
 
-            tender.Customer.Organization = sections.GetValueOrDefault("Организация, осуществляющая размещение");
+            tender.Customer.Organization ??= sections.GetValueOrDefault("Организация, осуществляющая размещение");
             tender.Customer.PostalAddress = sections.GetValueOrDefault("Почтовый адрес");
             tender.Customer.Location = sections.GetValueOrDefault("Место нахождения");
             tender.Customer.ResponsiblePerson = sections.GetValueOrDefault("Ответственное должностное лицо");
@@ -28,16 +26,16 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.Customer.AdditionalInformation = sections.GetValueOrDefault("Дополнительная информация");
             tender.RegionCode = RegionMap.GetCode(tender.Customer.Region);
 
-            tender.ContractPrice.StartPrice = ParseDecimal(
+            tender.ContractPrice.StartPrice ??= ParseDecimal(
     sections.GetValueOrDefault("Начальная (максимальная) цена контракта")
     ?? sections.GetValueOrDefault("Максимальное значение цены контракта"));
-            tender.ContractPrice.Currency = sections.GetValueOrDefault("Валюта")
+            tender.ContractPrice.Currency ??= sections.GetValueOrDefault("Валюта")
                 ?? "РОССИЙСКИЙ РУБЛЬ";
             tender.ContractPrice.IKZ = sections.GetValueOrDefault("Идентификационный код закупки (ИКЗ)");
 
-            tender.TenderType = sections.GetValueOrDefault("Способ определения поставщика (подрядчика, исполнителя)");
-            tender.Stage = sections.GetValueOrDefault("Этап закупки");
-            tender.Title = sections.GetValueOrDefault("Наименование объекта закупки")
+            tender.TenderType ??= sections.GetValueOrDefault("Способ определения поставщика (подрядчика, исполнителя)");
+            tender.Stage ??= sections.GetValueOrDefault("Этап закупки");
+            tender.Title ??= sections.GetValueOrDefault("Наименование объекта закупки")
                 ?? sections.GetValueOrDefault("Объект закупки")
                 ?? tender.TenderType;
 
@@ -59,7 +57,7 @@ namespace TenderAI.Infrastructure.ExternalServices
         private void EnrichFrom223(Tender tender, HtmlDocument doc)
         {
             var sections = ExtractSections223(doc);
-
+            if (sections.Count == 0) return;
             tender.Customer ??= new Customer();
             tender.TenderProcedure ??= new TenderProcedure();
             tender.ContractPrice ??= new ContractPrice();

@@ -23,12 +23,12 @@ namespace TenderAI.Infrastructure.ExternalServices
         }
         private async Task<string?> Parsing()
         {
-            try 
+            try
             {
-            var response = await _httpClient.GetStringAsync("https://zakupki.gov.ru/epz/order/extendedsearch/rss.html?recordsPerPage=_500");
-            return response;
+                var response = await _httpClient.GetStringAsync("https://zakupki.gov.ru/epz/order/extendedsearch/rss.html?recordsPerPage=_500");
+                return response;
             }
-            catch(Exception e)
+            catch (Exception e)
             {
                 _logger.LogError(e, "Failed to fetch RSS from zakupki");
                 return null;
@@ -59,14 +59,39 @@ namespace TenderAI.Infrastructure.ExternalServices
                     if (link == null) continue;
                     var matchExternalId = Regex.Match(title, @"№(\d+)");
                     if (!matchExternalId.Success) continue;
+                    var desc = item.Element("description")?.Value ?? "";
+                    desc = System.Net.WebUtility.HtmlDecode(desc);
+
+                    var titleField = Extract(desc, "Наименование объекта закупки");
+                    var customerField = Extract(desc, "Наименование Заказчика");
+                    var priceField = Extract(desc, "Начальная цена контракта");
+                    var currencyField = Extract(desc, "Валюта");
+                    var stageField = Extract(desc, "Этап размещения");
+
+                    var typeMatch = Regex.Match(desc, @"Найденный результат:</strong><br/?>\s*<strong>([^<]+)</strong>");
+                    var tenderTypeField = typeMatch.Success ? typeMatch.Groups[1].Value.Trim() : null;
+
                     var tender = new Tender
                     {
+                        Id = Guid.NewGuid(),
+                        ExternalId = matchExternalId.Groups[1].Value,
+                        Url = link,
                         LawType = link.Contains("/223/") ? "223-ФЗ" : "44-ФЗ",
                         PublishedAt = DateTime.Parse(pubDate, CultureInfo.InvariantCulture).ToUniversalTime(),
-                        Url = link,
-                        ExternalId = matchExternalId.Groups[1].Value,
-                        Id = Guid.NewGuid(),
+                        Title = titleField,
+                        Stage = stageField,
+                        TenderType = tenderTypeField,
+                        Customer = !string.IsNullOrEmpty(customerField) ? new Customer
+                        {
+                            Organization = customerField
+                        } : null,
+                        ContractPrice = priceField != null ? new ContractPrice
+                        {
+                            StartPrice = ParsePrice(priceField),
+                            Currency = string.IsNullOrEmpty(currencyField) ? "РОССИЙСКИЙ РУБЛЬ" : currencyField
+                        } : null
                     };
+
                     tenders.Add(tender);
                 }
                 catch (Exception e)
@@ -84,12 +109,25 @@ namespace TenderAI.Infrastructure.ExternalServices
             _logger.LogInformation("Parsed {Count} new tenders", newTenders.Count);
             _db.Tenders.AddRange(newTenders);
             await _db.SaveChangesAsync();
-            if (newTenders.Any())
-            {
-                BackgroundJob.Enqueue<HtmlParseJob>(job => job.Run());
-            }
             return newTenders;
         }
+
+        private static string? Extract(string text, string label)
+        {
+            var pattern = $@"{Regex.Escape(label)}:\s*</strong>([^<]+)<";
+            var m = Regex.Match(text, pattern);
+            return m.Success ? m.Groups[1].Value.Trim() : null;
+        }
+
+        private static decimal? ParsePrice(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            raw = System.Net.WebUtility.HtmlDecode(raw);
+            var cleaned = Regex.Replace(raw, @"[^\d,.]", "").Replace(",", ".");
+            return decimal.TryParse(cleaned, NumberStyles.Any, CultureInfo.InvariantCulture, out var v) ? v : null;
+        }
+
+
     }
 }
 
