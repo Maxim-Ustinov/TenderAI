@@ -39,11 +39,13 @@ class _TendersScreenState extends State<TendersScreen> {
     _loadProfiles();
     selectedProfileIdNotifier.addListener(_onProfileChanged);
     _scrollController.addListener(_onScroll);
+    feedReloadNotifier.addListener(_loadTenders);  
   }
 
   @override
   void dispose() {
     selectedProfileIdNotifier.removeListener(_onProfileChanged);
+    feedReloadNotifier.removeListener(_loadTenders);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
@@ -70,18 +72,30 @@ class _TendersScreenState extends State<TendersScreen> {
   }
 
   Future<void> _loadTenders() async {
-    if (selectedProfile == null) return;
+  print('[_loadTenders] selectedProfile=${selectedProfile?.id} ${selectedProfile?.name}');
+  if (selectedProfile == null) {
+    print('[_loadTenders] no profile, abort');
+    return;
+  }
+  try {
     final result = await tenderService.getTenders(
       profileId: selectedProfile!.id!,
       page: 1,
       pageSize: 20,
     );
+    print('[_loadTenders] received items=${result.items.length} total=${result.total}');
     setState(() {
       tenders = result.items;
       currentPage = 1;
       totalCount = result.total;
     });
+    print('[_loadTenders] state updated, tenders.length=${tenders.length}');
+  } catch (e, st) {
+    print('[_loadTenders] ERROR: $e');
+    print(st);
   }
+}
+
 
   Future<void> _saveTender(Tender tender) async {
     await savedService.save(tender.id);
@@ -334,8 +348,11 @@ class _TendersScreenState extends State<TendersScreen> {
           ),
         ],
       ),
-      body: ListView.builder(
+      body: RefreshIndicator(
+        onRefresh: () => _loadTenders(),
+        child: ListView.builder(
         controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
         itemCount: tenders.length + (isLoadingMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index >= tenders.length) {
@@ -367,6 +384,7 @@ class _TendersScreenState extends State<TendersScreen> {
             ),
           );
         },
+      ),
       ),
     );
   }

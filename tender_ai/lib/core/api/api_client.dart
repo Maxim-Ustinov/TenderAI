@@ -9,10 +9,13 @@ class ApiClient
   final Dio dio = Dio();
 
   ApiClient() {
-  dio.options.baseUrl = "https://tuesday-snitch-dipper.ngrok-free.dev";
+  dio.options.baseUrl = "http://10.106.180.123:5033";
+  dio.options.connectTimeout = const Duration(seconds: 30);
+  dio.options.receiveTimeout = const Duration(seconds: 60);
+  dio.options.sendTimeout = const Duration(seconds: 30);
+
   dio.interceptors.add(InterceptorsWrapper(
     onRequest: (options, handler) async {
-      options.headers['ngrok-skip-browser-warning'] = 'true';
       final token = await tokenStorage.getToken();
       if (token != null) {
         options.headers['Authorization'] = 'Bearer $token';

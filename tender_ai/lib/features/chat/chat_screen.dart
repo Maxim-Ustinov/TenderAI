@@ -126,6 +126,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollToBottom();
 
     if (result.profileUpdated) {
+      feedReloadNotifier.value++;
       final n = result.tenders?.length ?? 0;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
