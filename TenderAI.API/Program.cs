@@ -25,9 +25,12 @@ builder.Services.AddSingleton(sp =>
             Endpoint = new Uri("https://openai.api.proxyapi.ru/v1")
         }));
 
+var connectionString = Environment.GetEnvironmentVariable("DATABASE_URL") 
+    ?? $"Host={Environment.GetEnvironmentVariable("PGHOST")};Port={Environment.GetEnvironmentVariable("PGPORT")};Database={Environment.GetEnvironmentVariable("PGDATABASE")};Username={Environment.GetEnvironmentVariable("PGUSER")};Password={Environment.GetEnvironmentVariable("PGPASSWORD")};SSL Mode=Require;Trust Server Certificate=true";
+
 builder.Services.AddDbContext<AppDbContext>(options =>
-options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
-builder.Services.AddHangfire(config => config.UsePostgreSqlStorage(builder.Configuration.GetConnectionString("DefaultConnection")));
+    options.UseNpgsql(connectionString));
+builder.Services.AddHangfire(config => config.UsePostgreSqlStorage(connectionString));
 builder.Services.AddHangfireServer();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<AuthService>();
