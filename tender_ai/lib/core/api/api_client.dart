@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
+import 'package:tender_ai/main.dart';
+import 'package:go_router/go_router.dart';
 
 class ApiClient
 {
@@ -7,19 +9,30 @@ class ApiClient
   final Dio dio = Dio();
 
   ApiClient() {
-    dio.options.baseUrl = "https://tuesday-snitch-dipper.ngrok-free.dev";
-    dio.interceptors.add(InterceptorsWrapper(
-      onRequest:(options, handler) async {
-        options.headers['ngrok-skip-browser-warning'] = 'true';
-        final token = await tokenStorage.getToken();
-        if (token != null)
-        {
-          options.headers['Authorization'] = 'Bearer $token';
+  dio.options.baseUrl = "https://tuesday-snitch-dipper.ngrok-free.dev";
+  dio.interceptors.add(InterceptorsWrapper(
+    onRequest: (options, handler) async {
+      options.headers['ngrok-skip-browser-warning'] = 'true';
+      final token = await tokenStorage.getToken();
+      if (token != null) {
+        options.headers['Authorization'] = 'Bearer $token';
+      }
+      handler.next(options);
+    },
+    onError: (e, handler) async {
+      if (e.response?.statusCode == 401) {
+        await tokenStorage.deleteToken();
+        // Редирект на login. Используем globalNavigatorKey
+        final ctx = navigatorKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          ctx.go('/login');
         }
-        handler.next(options);
-      },
-    ));
-  }
+      }
+      handler.next(e);
+    },
+  ));
+}
+
 
   Future<Response> post(String path, dynamic data) async {
     return await dio.post(path, data: data);

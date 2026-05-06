@@ -92,7 +92,12 @@ builder.Services.AddAuthentication("Bearer")
     };
 });
 
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.ReferenceHandler =
+            System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
+    });
 var app = builder.Build();
 app.MapHangfireDashboard();
 RecurringJob.AddOrUpdate<Parser>("rss-parser", parser => parser.UnParse(), "*/3 * * * *");

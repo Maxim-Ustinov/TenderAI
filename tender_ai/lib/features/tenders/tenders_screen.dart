@@ -125,6 +125,7 @@ class _TendersScreenState extends State<TendersScreen> {
   }
 
   Future<void> _loadProfiles() async {
+    try {
     final result = await searchService.getProfiles();
     setState(() {
       profiles = result;
@@ -139,6 +140,14 @@ class _TendersScreenState extends State<TendersScreen> {
       }
     });
     _loadTenders();
+    }
+    catch (e)
+    {
+      if(!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+         SnackBar(content: Text('Не удалось загрузить профили: $e')),
+      );
+    }
   }
 
   void _openFilters() {

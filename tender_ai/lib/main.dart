@@ -7,6 +7,7 @@ import 'package:tender_ai/features/home/home_screen.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
 
 final router = GoRouter(
+  navigatorKey: navigatorKey,
   routes: [
     GoRoute(
       path: '/',
@@ -29,7 +30,7 @@ final router = GoRouter(
 final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
 final ValueNotifier<int> tabIndexNotifier = ValueNotifier(0);
 final ValueNotifier<String?> selectedProfileIdNotifier = ValueNotifier(null);
-
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 void main() async
  {
   WidgetsFlutterBinding.ensureInitialized();

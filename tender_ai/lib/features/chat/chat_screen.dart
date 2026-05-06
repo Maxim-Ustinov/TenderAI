@@ -1,0 +1,224 @@
+import 'package:flutter/material.dart';
+import 'package:tender_ai/core/models/chat_message.dart';
+import 'package:tender_ai/core/models/search_profile.dart';
+import 'package:tender_ai/core/services/chat_service.dart';
+import 'package:tender_ai/core/services/profile_service.dart';
+import 'package:tender_ai/core/storage/chat_storage.dart';
+import 'package:tender_ai/features/chat/chat_bubble.dart';
+import 'package:tender_ai/main.dart';
+
+class ChatScreen extends StatefulWidget {
+  const ChatScreen({super.key});
+
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen> {
+  final _chatService = ChatService();
+  final _chatStorage = ChatStorage();
+  final _searchService = SearchService();
+
+  final _textController = TextEditingController();
+  final _scrollController = ScrollController();
+
+  List<SearchProfile> _profiles = [];
+  SearchProfile? _activeProfile;
+  List<ChatMessage> _history = [];
+  bool _isSending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    selectedProfileIdNotifier.addListener(_onProfileChanged);
+    _loadProfilesAndHistory();
+  }
+
+  @override
+  void dispose() {
+    selectedProfileIdNotifier.removeListener(_onProfileChanged);
+    _textController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadProfilesAndHistory() async {
+    final profiles = await _searchService.getProfiles();
+    if (!mounted) return;
+    final id = selectedProfileIdNotifier.value;
+    final active = id != null
+        ? profiles.firstWhere((p) => p.id == id, orElse: () => profiles.first)
+        : (profiles.isNotEmpty ? profiles.first : null);
+    setState(() {
+      _profiles = profiles;
+      _activeProfile = active;
+    });
+    if (active != null) {
+      final history = await _chatStorage.load(active.id!);
+      if (!mounted) return;
+      setState(() => _history = history);
+      _scrollToBottom();
+    }
+  }
+
+  void _onProfileChanged() async {
+    final id = selectedProfileIdNotifier.value;
+    if (id == null || _profiles.isEmpty) return;
+    final profile = _profiles.firstWhere(
+      (p) => p.id == id,
+      orElse: () => _profiles.first,
+    );
+    final history = await _chatStorage.load(profile.id!);
+    if (!mounted) return;
+    setState(() {
+      _activeProfile = profile;
+      _history = history;
+    });
+    _scrollToBottom();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _sendMessage() async {
+    final text = _textController.text.trim();
+    if (text.isEmpty || _activeProfile == null || _isSending) return;
+
+    final userMsg = ChatMessage(role: 'user', content: text);
+    setState(() {
+      _history = [..._history, userMsg];
+      _isSending = true;
+      _textController.clear();
+    });
+    _scrollToBottom();
+
+    final result = await _chatService.sendMessage(
+      profileId: _activeProfile!.id!,
+      message: text,
+      history: _history.sublist(0, _history.length - 1), // без только что добавленного
+    );
+
+    if (!mounted) return;
+
+    if (result == null) {
+      setState(() => _isSending = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось получить ответ. Попробуй ещё раз.')),
+      );
+      return;
+    }
+
+    final assistantMsg = ChatMessage(role: 'assistant', content: result.reply);
+    setState(() {
+      _history = [..._history, assistantMsg];
+      _isSending = false;
+    });
+    await _chatStorage.save(_activeProfile!.id!, _history);
+    _scrollToBottom();
+
+    if (result.profileUpdated) {
+      final n = result.tenders?.length ?? 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Фильтры обновлены, найдено $n тендеров'),
+          action: SnackBarAction(
+            label: 'Открыть',
+            onPressed: () => tabIndexNotifier.value = 0, // переключить на TendersScreen
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _clearHistory() async {
+    if (_activeProfile == null) return;
+    await _chatStorage.clear(_activeProfile!.id!);
+    setState(() => _history = []);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_activeProfile?.name ?? 'Чат'),
+        actions: [
+          if (_history.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: 'Очистить историю',
+              onPressed: _clearHistory,
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: _history.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'Опиши что ищешь — например, "Поставка продуктов в Москве до 2 миллионов"',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.grey),
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    itemCount: _history.length,
+                    itemBuilder: (context, i) => ChatBubble(message: _history[i]),
+                  ),
+          ),
+          if (_isSending)
+            const Padding(
+              padding: EdgeInsets.all(8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: EdgeInsets.only(left: 16),
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _textController,
+                      maxLength: 250,
+                      decoration: const InputDecoration(
+                        hintText: 'Сообщение...',
+                        border: OutlineInputBorder(),
+                        counterText: '',
+                      ),
+                      onSubmitted: (_) => _sendMessage(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    icon: const Icon(Icons.send),
+                    onPressed: _isSending ? null : _sendMessage,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

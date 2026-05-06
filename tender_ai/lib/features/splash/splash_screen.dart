@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:go_router/go_router.dart';
+import 'package:tender_ai/core/api/api_client.dart';
 
 class SplashScreen extends StatefulWidget 
 {
@@ -20,16 +21,30 @@ class _SplashScreenState extends State<SplashScreen>
     _checkToken();
   }
     Future<void> _checkToken() async {
-    await Future.delayed(Duration(seconds:2));
-    final token = await TokenStorage().getToken();
-    if(token == null)
-    {
-      context.go('/login');
-    } else 
-    {
-      context.go('/home');
-    }
+  await Future.delayed(const Duration(seconds: 2));
+  final tokenStorage = TokenStorage();
+  final token = await tokenStorage.getToken();
+
+  if (token == null) {
+    if (!mounted) return;
+    context.go('/login');
+    return;
   }
+
+  // Проверяем валидность токена реальным запросом
+  try {
+    await ApiClient().get('/api/search/GetProfiles');
+    if (!mounted) return;
+    context.go('/home');
+  } catch (_) {
+    // 401 / любая ошибка — токен невалиден, чистим и на логин
+    await tokenStorage.deleteToken();
+    if (!mounted) return;
+    context.go('/login');
+  }
+}
+
+  
   @override 
   Widget build(BuildContext context) {
     return Scaffold(
