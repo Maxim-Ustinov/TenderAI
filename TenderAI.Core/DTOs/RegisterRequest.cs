@@ -19,5 +19,10 @@ public class RegisterRequest
         @"^[a-zA-Z0-9!@#$%^&*]+$",
         ErrorMessage = "Только латиница, цифры и спецсимволы")]
     public string Password { get; set; }
+
+
+    [Required(ErrorMessage = "Код обязателен")]
+    [RegularExpression(@"^\d{6}$", ErrorMessage = "Код должен состоять из 6 цифр")]
+    public string Code { get; set; }
 }
 }

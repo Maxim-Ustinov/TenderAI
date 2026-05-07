@@ -7,17 +7,17 @@ namespace TenderAI.Core.Services
     public class SearchProfileService
     {
         private readonly ISearchRepository _searchRepository;
-        public SearchProfileService(ISearchRepository searchRepository, GptService gptService)
+        public SearchProfileService(ISearchRepository searchRepository)
         {
             _searchRepository = searchRepository;
         }
-        public  SearchProfile CreateProfile(Guid userId, string rawQuery)
+        public  SearchProfile CreateProfile(Guid userId, string name)
         {
             var createProfile = new SearchProfile
             {
-                Name = rawQuery,
+                Name = name,
                 Id = Guid.NewGuid(),
-                RawQuery = rawQuery,
+                RawQuery = name,
                 ParsedParams = "{\"keywords\":[],\"regionCodes\":[],\"stage\":[],\"lawType\":[],\"minProfitability\":null,\"priceFrom\":null,\"priceTo\":null}",
                 IsActive = true,
                 UserId = userId,

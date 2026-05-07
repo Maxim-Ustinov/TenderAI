@@ -8,6 +8,8 @@ import 'package:tender_ai/core/models/parsedSearchParams.dart';
 import 'package:tender_ai/features/tenders/tender_screen.dart';
 import 'package:tender_ai/core/services/saved_service.dart';
 import 'package:tender_ai/features/saved/savedTenders_screen.dart';
+import 'package:tender_ai/features/chat/chat_screen.dart';
+import 'package:tender_ai/core/theme/app_palette.dart';
 import 'dart:convert';
 
 import 'package:tender_ai/main.dart';
@@ -22,6 +24,10 @@ class _TendersScreenState extends State<TendersScreen> {
   int currentPage = 1;
   int totalCount = 0;
   bool isLoadingMore = false;
+  bool isInitialLoading = true;
+  DateTime? lastUpdated;
+  int _loadSeq = 0;
+
   final ScrollController _scrollController = ScrollController();
   List<SearchProfile> profiles = [];
   SearchProfile? selectedProfile;
@@ -33,22 +39,32 @@ class _TendersScreenState extends State<TendersScreen> {
   final priceFromController = TextEditingController();
   final priceToController = TextEditingController();
   String? selectedLawType;
+
   @override
   void initState() {
     super.initState();
     _loadProfiles();
     selectedProfileIdNotifier.addListener(_onProfileChanged);
     _scrollController.addListener(_onScroll);
-    feedReloadNotifier.addListener(_loadTenders);  
+    feedReloadNotifier.addListener(_loadTenders);
+    personalScoresNotifier.addListener(_onScoresChanged);
   }
 
   @override
   void dispose() {
     selectedProfileIdNotifier.removeListener(_onProfileChanged);
     feedReloadNotifier.removeListener(_loadTenders);
+    personalScoresNotifier.removeListener(_onScoresChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    keywordsController.dispose();
+    priceFromController.dispose();
+    priceToController.dispose();
     super.dispose();
+  }
+
+  void _onScoresChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onScroll() {
@@ -65,50 +81,64 @@ class _TendersScreenState extends State<TendersScreen> {
       (p) => p.id == id,
       orElse: () => profiles.first,
     );
-    setState(() {
-      selectedProfile = profile;
-    });
+    // scores привязаны к профилю — сбрасываем при переключении
+    personalScoresNotifier.value = {};
+    setState(() => selectedProfile = profile);
     _loadTenders();
   }
 
   Future<void> _loadTenders() async {
-  print('[_loadTenders] selectedProfile=${selectedProfile?.id} ${selectedProfile?.name}');
-  if (selectedProfile == null) {
-    print('[_loadTenders] no profile, abort');
-    return;
+    if (selectedProfile == null) return;
+    final seq = ++_loadSeq;
+    try {
+      final result = await tenderService.getTenders(
+        profileId: selectedProfile!.id!,
+        page: 1,
+        pageSize: 20,
+      );
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        tenders = result.items;
+        currentPage = 1;
+        totalCount = result.total;
+        isInitialLoading = false;
+        lastUpdated = DateTime.now();
+      });
+    } catch (_) {
+      if (mounted && seq == _loadSeq) setState(() => isInitialLoading = false);
+    }
   }
-  try {
-    final result = await tenderService.getTenders(
-      profileId: selectedProfile!.id!,
-      page: 1,
-      pageSize: 20,
-    );
-    print('[_loadTenders] received items=${result.items.length} total=${result.total}');
-    setState(() {
-      tenders = result.items;
-      currentPage = 1;
-      totalCount = result.total;
-    });
-    print('[_loadTenders] state updated, tenders.length=${tenders.length}');
-  } catch (e, st) {
-    print('[_loadTenders] ERROR: $e');
-    print(st);
-  }
-}
-
 
   Future<void> _saveTender(Tender tender) async {
-    await savedService.save(tender.id);
+    final ok = await savedService.save(tender.id);
     if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить тендер')),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Text('Сохранено'),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: context.pal.surface2,
+        margin: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        content: Row(
+          children: [
+            Icon(Icons.bookmark_added_rounded, color: context.pal.gold, size: 20),
+            const SizedBox(width: 10),
+            Text(
+              'Сохранено в избранное',
+              style: TextStyle(color: context.pal.ink, fontFamily: 'Manrope'),
+            ),
+          ],
+        ),
         duration: const Duration(seconds: 2),
         action: SnackBarAction(
           label: 'Отмена',
-          onPressed: () async {
-            await savedService.delete(tender.id);
-          },
+          textColor: context.pal.accent2,
+          onPressed: () async => savedService.delete(tender.id),
         ),
       ),
     );
@@ -119,9 +149,7 @@ class _TendersScreenState extends State<TendersScreen> {
     if (tenders.length >= totalCount) return;
     if (selectedProfile == null) return;
 
-    setState(() {
-      isLoadingMore = true;
-    });
+    setState(() => isLoadingMore = true);
 
     final nextPage = currentPage + 1;
     final result = await tenderService.getTenders(
@@ -129,7 +157,7 @@ class _TendersScreenState extends State<TendersScreen> {
       page: nextPage,
       pageSize: 20,
     );
-
+    if (!mounted) return;
     setState(() {
       tenders.addAll(result.items);
       currentPage = nextPage;
@@ -140,119 +168,303 @@ class _TendersScreenState extends State<TendersScreen> {
 
   Future<void> _loadProfiles() async {
     try {
-    final result = await searchService.getProfiles();
-    setState(() {
-      profiles = result;
-      final forceId = selectedProfileIdNotifier.value;
-      if (forceId != null) {
-        selectedProfile = profiles.firstWhere(
-          (p) => p.id == forceId,
-          orElse: () => profiles.first,
-        );
-      } else if (profiles.isNotEmpty) {
-        selectedProfile = profiles.first;
-      }
-    });
-    _loadTenders();
-    }
-    catch (e)
-    {
-      if(!mounted) return;
+      final result = await searchService.getProfiles();
+      if (!mounted) return;
+      setState(() {
+        profiles = result;
+        if (profiles.isEmpty) {
+          selectedProfile = null;
+        } else {
+          final forceId = selectedProfileIdNotifier.value;
+          if (forceId != null) {
+            selectedProfile = profiles.firstWhere(
+              (p) => p.id == forceId,
+              orElse: () => profiles.first,
+            );
+          } else {
+            selectedProfile = profiles.first;
+          }
+        }
+      });
+      _loadTenders();
+    } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-         SnackBar(content: Text('Не удалось загрузить профили: $e')),
+        SnackBar(content: Text('Не удалось загрузить профили: $e')),
       );
     }
   }
 
+  // ─── Active filter chips parsed from selected profile ──────────────────
+  List<_ActiveFilter> _activeFilters() {
+    final p = selectedProfile;
+    if (p?.parsedParams == null) return [];
+    try {
+      final params = ParsedSearchParams.fromJson(jsonDecode(p!.parsedParams!));
+      final out = <_ActiveFilter>[];
+      if (params.keywords != null) {
+        for (final k in params.keywords!) {
+          out.add(_ActiveFilter('kw', k));
+        }
+      }
+      if (params.priceFrom != null) {
+        out.add(_ActiveFilter('pf', 'от ${_compactPrice(params.priceFrom!)}'));
+      }
+      if (params.priceTo != null) {
+        out.add(_ActiveFilter('pt', 'до ${_compactPrice(params.priceTo!)}'));
+      }
+      if (params.lawType != null) {
+        for (final l in params.lawType!) {
+          out.add(_ActiveFilter('law', l));
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  String _compactPrice(double v) {
+    if (v >= 1e6) return '${(v / 1e6).toStringAsFixed(v % 1e6 == 0 ? 0 : 1)}М ₽';
+    if (v >= 1e3) return '${(v / 1e3).toStringAsFixed(0)}К ₽';
+    return '${v.toStringAsFixed(0)} ₽';
+  }
+
+  String _ago(DateTime? t) {
+    if (t == null) return 'обновлено только что';
+    final m = DateTime.now().difference(t).inMinutes;
+    if (m < 1) return 'обновлено только что';
+    if (m < 60) return 'обновлено $m мин назад';
+    return 'обновлено ${(m / 60).floor()} ч назад';
+  }
+
+  // ─── Profile picker bottom sheet ───────────────────────────────────────
+  void _openProfilePicker() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF222222),
+      barrierColor: Colors.black.withValues(alpha: 0.6),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: const Color(0xFF444444),
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Выберите профиль',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: context.pal.ink,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: profiles.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 4),
+                itemBuilder: (_, i) {
+                  final p = profiles[i];
+                  final selected = p.id == selectedProfile?.id;
+                  return _ProfileItem(
+                    name: p.name ?? 'Без названия',
+                    selected: selected,
+                    onTap: () {
+                      setState(() => selectedProfile = p);
+                      Navigator.pop(ctx);
+                      _loadTenders();
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ─── Filters bottom sheet ──────────────────────────────────────────────
   void _openFilters() {
     if (selectedProfile?.parsedParams != null) {
-      final params = ParsedSearchParams.fromJson(
-        jsonDecode(selectedProfile!.parsedParams!),
-      );
-      keywordsController.text = params.keywords?.join(', ') ?? '';
-      priceFromController.text = params.priceFrom?.toString() ?? '';
-      priceToController.text = params.priceTo?.toString() ?? '';
-      selectedLawType = params.lawType?.isNotEmpty == true
-          ? params.lawType!.first
-          : null;
+      try {
+        final params = ParsedSearchParams.fromJson(
+          jsonDecode(selectedProfile!.parsedParams!),
+        );
+        keywordsController.text = params.keywords?.join(', ') ?? '';
+        priceFromController.text = params.priceFrom?.toString() ?? '';
+        priceToController.text = params.priceTo?.toString() ?? '';
+        selectedLawType =
+            params.lawType?.isNotEmpty == true ? params.lawType!.first : null;
+      } catch (_) {
+        keywordsController.clear();
+        priceFromController.clear();
+        priceToController.clear();
+        selectedLawType = null;
+      }
     } else {
       keywordsController.clear();
       priceFromController.clear();
       priceToController.clear();
       selectedLawType = null;
     }
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => Padding(
-          padding: EdgeInsets.all(16),
-          child: Column(
+      backgroundColor: const Color(0xFF222222),
+      barrierColor: Colors.black.withValues(alpha: 0.6),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          left: 18,
+          right: 18,
+          top: 12,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: StatefulBuilder(
+          builder: (ctx, setModalState) => Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF444444),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Фильтры',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: context.pal.ink,
+                ),
+              ),
+              const SizedBox(height: 16),
+              const _FieldLabel('Ключевые слова'),
+              _DarkField(
                 controller: keywordsController,
-                decoration: InputDecoration(hintText: 'Ключевые слова'),
+                hint: 'сервер, хранение, оборудование',
               ),
-              SizedBox(height: 8),
-              Text('Цена', style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 14),
+              const _FieldLabel('Цена контракта, ₽'),
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
+                    child: _DarkField(
                       controller: priceFromController,
+                      hint: 'От',
                       keyboardType: TextInputType.number,
-                      decoration: InputDecoration(labelText: 'От'),
                     ),
                   ),
-                  SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: TextField(
+                    child: _DarkField(
                       controller: priceToController,
+                      hint: 'До',
                       keyboardType: TextInputType.number,
-                      decoration: InputDecoration(labelText: 'До'),
                     ),
                   ),
                 ],
               ),
+              const SizedBox(height: 14),
+              const _FieldLabel('Закон'),
               Row(
                 children: [
-                  ChoiceChip(
-                    label: Text('223-ФЗ'),
-                    selected: selectedLawType == '223-ФЗ',
-                    onSelected: (_) {
-                      setModalState(() {
-                        selectedLawType = '223-ФЗ';
-                      });
-                    },
-                  ),
-                  ChoiceChip(
-                    label: Text('44-ФЗ'),
+                  _LawChip(
+                    label: '44-ФЗ',
                     selected: selectedLawType == '44-ФЗ',
-                    onSelected: (_) {
-                      setModalState(() {
-                        selectedLawType = '44-ФЗ';
-                      });
-                    },
+                    onTap: () => setModalState(
+                      () => selectedLawType =
+                          selectedLawType == '44-ФЗ' ? null : '44-ФЗ',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _LawChip(
+                    label: '223-ФЗ',
+                    selected: selectedLawType == '223-ФЗ',
+                    onTap: () => setModalState(
+                      () => selectedLawType =
+                          selectedLawType == '223-ФЗ' ? null : '223-ФЗ',
+                    ),
                   ),
                 ],
               ),
-
-              SizedBox(height: 16),
+              const SizedBox(height: 22),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text('Отмена'),
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        backgroundColor: context.pal.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(color: context.pal.border),
+                        ),
+                      ),
+                      child: Text(
+                        'Отмена',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          color: context.pal.ink,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                   ),
-                  ElevatedButton(
-                    onPressed: () async {
-                      await _saveFilters();
-                      if (!context.mounted) return;
-                      Navigator.pop(context);
-                    },
-                    child: Text('Сохранить'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        await _saveFilters();
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        backgroundColor: context.pal.accent,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text(
+                        'Применить',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -264,6 +476,7 @@ class _TendersScreenState extends State<TendersScreen> {
   }
 
   Future<void> _saveFilters() async {
+    if (selectedProfile == null) return;
     final params = ParsedSearchParams(
       keywords: keywordsController.text.isEmpty
           ? []
@@ -275,116 +488,776 @@ class _TendersScreenState extends State<TendersScreen> {
       priceFrom: double.tryParse(priceFromController.text),
       priceTo: double.tryParse(priceToController.text),
     );
-
     final body = {
-      "name": selectedProfile!.name,
-      "parsedParams": jsonEncode(params.toJson()),
-      "notificationsEnabled": false,
+      'name': selectedProfile!.name,
+      'parsedParams': jsonEncode(params.toJson()),
+      'notificationsEnabled': selectedProfile!.notificationsEnabled,
     };
-    print('Sending body: $body');
     final result = await searchService.updateProfile(
       selectedProfile!.id!,
       body,
     );
-    print('Result: $result');
+    if (!mounted) return;
+    // Refresh local profile reference so chips re-render
+    final idx = profiles.indexWhere((p) => p.id == selectedProfile!.id);
+    if (idx != -1) {
+      profiles[idx] = result is SearchProfile ? result : profiles[idx];
+      selectedProfile = profiles.firstWhere(
+        (p) => p.id == selectedProfile!.id,
+        orElse: () => selectedProfile!,
+      );
+      // Force the parsedParams to the freshly serialized one too
+      profiles[idx].parsedParams = jsonEncode(params.toJson());
+      selectedProfile = profiles[idx];
+    }
+    setState(() {});
     await _loadTenders();
   }
 
+  void _removeFilter(_ActiveFilter f) {
+    if (selectedProfile?.parsedParams == null) return;
+    try {
+      final params = ParsedSearchParams.fromJson(
+        jsonDecode(selectedProfile!.parsedParams!),
+      );
+      switch (f.type) {
+        case 'kw':
+          params.keywords?.remove(f.value);
+          break;
+        case 'pf':
+          params.priceFrom = null;
+          break;
+        case 'pt':
+          params.priceTo = null;
+          break;
+        case 'law':
+          params.lawType?.remove(f.value);
+          break;
+      }
+      selectedProfile!.parsedParams = jsonEncode(params.toJson());
+      keywordsController.text = params.keywords?.join(', ') ?? '';
+      priceFromController.text = params.priceFrom?.toString() ?? '';
+      priceToController.text = params.priceTo?.toString() ?? '';
+      selectedLawType =
+          params.lawType?.isNotEmpty == true ? params.lawType!.first : null;
+      _saveFilters();
+    } catch (_) {}
+  }
+
+  // ─── BUILD ─────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
+    final filters = _activeFilters();
+    final hasFilters = filters.isNotEmpty;
+
     return Scaffold(
-      appBar: AppBar(
-        title: GestureDetector(
-          onTap: () {
-            showModalBottomSheet(
-              context: context,
-              builder: (context) => Padding(
-                padding: EdgeInsets.all(16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: profiles.length,
-                      itemBuilder: (context, index) {
-                        return ListTile(
-                          title: Text(profiles[index].name ?? 'Все тендеры'),
-                          onTap: () {
-                            setState(() {
-                              selectedProfile = profiles[index];
-                            });
-                            Navigator.pop(context);
-                            _loadTenders();
-                          },
-                        );
-                      },
-                    ),
-                  ],
-                ),
+      backgroundColor: context.pal.bg,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            // ── Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Тендеры',
+                              style: TextStyle(
+                                fontFamily: 'Manrope',
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.4,
+                                color: context.pal.ink,
+                                height: 1,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: tenders.isEmpty ? context.pal.inkMute : context.pal.green,
+                                    shape: BoxShape.circle,
+                                    boxShadow: tenders.isEmpty
+                                        ? null
+                                        : [
+                                            BoxShadow(
+                                              color: context.pal.green.withValues(
+                                                alpha: 0.6,
+                                              ),
+                                              blurRadius: 6,
+                                            ),
+                                          ],
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    tenders.isEmpty && !isInitialLoading
+                                        ? '0 тендеров'
+                                        : '${totalCount > 0 ? totalCount : tenders.length} новых · ${_ago(lastUpdated)}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Manrope',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      color: context.pal.inkDim,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _ProfileChip(
+                        name: selectedProfile?.name ?? 'Все',
+                        onTap: profiles.isEmpty ? null : _openProfilePicker,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  // Action row
+                  Row(
+                    children: [
+                      _ActionBtn(
+                        icon: Icons.auto_awesome,
+                        gold: true,
+                        tooltip: 'Умная фильтрация',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ChatScreen(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _ActionBtn(
+                        icon: Icons.bookmark_outline_rounded,
+                        tooltip: 'Сохранённые',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const SavedTendersScreen(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _ActionBtn(
+                        icon: Icons.tune_rounded,
+                        tooltip: 'Фильтры',
+                        showDot: hasFilters,
+                        onTap: _openFilters,
+                      ),
+                      if (hasFilters) const SizedBox(width: 10),
+                      if (hasFilters)
+                        Expanded(
+                          child: SizedBox(
+                            height: 32,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: filters.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 6),
+                              itemBuilder: (_, i) => _FilterChip(
+                                label: filters[i].value,
+                                onClose: () => _removeFilter(filters[i]),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
               ),
-            );
-          },
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+            ),
+            const SizedBox(height: 12),
+            // ── Body
+            Expanded(
+              child: RefreshIndicator(
+                color: context.pal.accent,
+                backgroundColor: context.pal.surface,
+                onRefresh: _loadTenders,
+                child: isInitialLoading
+                    ? Center(
+                        child: CircularProgressIndicator(color: context.pal.accent),
+                      )
+                    : tenders.isEmpty
+                        ? _EmptyState(
+                            onAi: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const ChatScreen(),
+                              ),
+                            ),
+                          )
+                        : ListView.separated(
+                            controller: _scrollController,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(
+                              14,
+                              0,
+                              14,
+                              16,
+                            ),
+                            itemCount: tenders.length + (isLoadingMore ? 1 : 0),
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              if (index >= tenders.length) {
+                                return const _LoaderRow();
+                              }
+                              final tender = tenders[index];
+                              return Dismissible(
+                                key: ValueKey(tender.id),
+                                direction: DismissDirection.startToEnd,
+                                background: Container(
+                                  margin: const EdgeInsets.symmetric(
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: context.pal.gold.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: context.pal.gold.withValues(alpha: 0.32),
+                                    ),
+                                  ),
+                                  alignment: Alignment.centerLeft,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 22,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.bookmark_added_rounded,
+                                        color: context.pal.gold,
+                                        size: 22,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'В избранное',
+                                        style: TextStyle(
+                                          fontFamily: 'Manrope',
+                                          color: context.pal.gold,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                confirmDismiss: (_) async {
+                                  await _saveTender(tender);
+                                  return false;
+                                },
+                                child: TenderCard(
+                                  tender: tender,
+                                  personalScore:
+                                      personalScoresNotifier.value[tender.id],
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => TenderScreen(
+                                        tender: tender,
+                                        personalScore: personalScoresNotifier
+                                            .value[tender.id],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Sub-widgets
+// ───────────────────────────────────────────────────────────────────────────
+
+class _ActiveFilter {
+  final String type;
+  final String value;
+  _ActiveFilter(this.type, this.value);
+}
+
+class _ProfileChip extends StatelessWidget {
+  const _ProfileChip({required this.name, required this.onTap});
+  final String name;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: context.pal.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: context.pal.border),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 170),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 7, 10, 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    color: context.pal.accent.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Icon(
+                    Icons.gps_fixed_rounded,
+                    size: 11,
+                    color: context.pal.accent2,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    name,
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: context.pal.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 16,
+                  color: context.pal.inkMute,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ActionBtn extends StatelessWidget {
+  const _ActionBtn({
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+    this.gold = false,
+    this.showDot = false,
+  });
+  final IconData icon;
+  final String? tooltip;
+  final bool gold;
+  final bool showDot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final btn = Material(
+      color: gold ? context.pal.gold.withValues(alpha: 0.10) : context.pal.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: gold ? context.pal.gold.withValues(alpha: 0.25) : context.pal.border,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              Text('${selectedProfile?.name}'),
-              Icon(Icons.arrow_drop_down),
+              Icon(icon, size: 18, color: gold ? context.pal.gold : context.pal.ink),
+              if (showDot)
+                Positioned(
+                  top: 7,
+                  right: 7,
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: context.pal.gold,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: context.pal.bg, width: 2),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.bookmark_outline),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const SavedTendersScreen()),
+      ),
+    );
+    return tooltip != null ? Tooltip(message: tooltip!, child: btn) : btn;
+  }
+}
+
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({required this.label, required this.onClose});
+  final String label;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 0, 6, 0),
+      decoration: BoxDecoration(
+        color: context.pal.accent.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: context.pal.accent.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: context.pal.accent2,
             ),
           ),
-          IconButton(
-            icon: Icon(Icons.filter_list),
-            onPressed: () {
-              _openFilters();
-            },
+          const SizedBox(width: 4),
+          InkWell(
+            borderRadius: BorderRadius.circular(7),
+            onTap: onClose,
+            child: Container(
+              width: 14,
+              height: 14,
+              margin: const EdgeInsets.symmetric(vertical: 9),
+              decoration: BoxDecoration(
+                color: context.pal.accent2.withValues(alpha: 0.18),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.close, size: 9, color: context.pal.accent2),
+            ),
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () => _loadTenders(),
-        child: ListView.builder(
-        controller: _scrollController,
-        physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: tenders.length + (isLoadingMore ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (index >= tenders.length) {
-            return const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
-          final tender = tenders[index];
-          return Dismissible(
-            key: ValueKey(tender.id),
-            direction: DismissDirection.startToEnd,
-            background: Container(
-              color: Colors.green,
-              alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: const Icon(Icons.bookmark_add, color: Colors.white),
+    );
+  }
+}
+
+class _LoaderRow extends StatelessWidget {
+  const _LoaderRow();
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.accent),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'Загружаем ещё…',
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: context.pal.inkDim,
             ),
-            confirmDismiss: (_) async {
-              await _saveTender(tender);
-              return false;
-            },
-            child: TenderCard(
-              tender: tender,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => TenderScreen(tender: tender)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.onAi});
+  final VoidCallback onAi;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 60),
+      children: [
+        Center(
+          child: Container(
+            width: 120,
+            height: 120,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                colors: [
+                  context.pal.accent.withValues(alpha: 0.14),
+                  context.pal.accent.withValues(alpha: 0.0),
+                ],
               ),
             ),
-          );
-        },
+            child: Icon(Icons.search_off_rounded, size: 56, color: context.pal.accent2),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Center(
+          child: Text(
+            'Тендеров пока нет',
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: context.pal.ink,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: Text(
+            'Настройте фильтры профиля или попробуйте умную фильтрацию через ИИ — опишите, что вы ищете обычным языком.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: context.pal.inkDim,
+              height: 1.5,
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        Center(
+          child: ElevatedButton.icon(
+            onPressed: onAi,
+            icon: const Icon(Icons.auto_awesome, size: 16),
+            label: const Text('Умная фильтрация'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: context.pal.accent,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              textStyle: const TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ProfileItem extends StatelessWidget {
+  const _ProfileItem({
+    required this.name,
+    required this.selected,
+    required this.onTap,
+  });
+  final String name;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected ? context.pal.accent.withValues(alpha: 0.10) : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? context.pal.accent.withValues(alpha: 0.25) : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: selected ? context.pal.accent.withValues(alpha: 0.16) : context.pal.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: selected
+                      ? context.pal.accent.withValues(alpha: 0.30)
+                      : context.pal.border,
+                ),
+              ),
+              child: Icon(
+                Icons.gps_fixed_rounded,
+                size: 16,
+                color: selected ? context.pal.accent2 : context.pal.inkDim,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                name,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: context.pal.ink,
+                ),
+              ),
+            ),
+            if (selected)
+              Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: context.pal.accent,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.check, size: 13, color: Colors.white),
+              ),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6, left: 2),
+      child: Text(
+        text.toUpperCase(),
+        style: TextStyle(
+          fontFamily: 'Manrope',
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 1.0,
+          color: context.pal.inkDim,
+        ),
+      ),
+    );
+  }
+}
+
+class _DarkField extends StatelessWidget {
+  const _DarkField({
+    required this.controller,
+    required this.hint,
+    this.keyboardType,
+  });
+  final TextEditingController controller;
+  final String hint;
+  final TextInputType? keyboardType;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      keyboardType: keyboardType,
+      style: TextStyle(
+        fontFamily: 'Manrope',
+        fontSize: 14,
+        color: context.pal.ink,
+        fontWeight: FontWeight.w500,
+      ),
+      cursorColor: context.pal.accent,
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: TextStyle(
+          fontFamily: 'Manrope',
+          fontSize: 14,
+          color: context.pal.inkMute,
+          fontWeight: FontWeight.w500,
+        ),
+        filled: true,
+        fillColor: context.pal.surface,
+        contentPadding: const EdgeInsets.symmetric(
+          vertical: 14,
+          horizontal: 14,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: context.pal.border, width: 1.5),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: context.pal.border, width: 1.5),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: context.pal.accent, width: 1.5),
+        ),
+      ),
+    );
+  }
+}
+
+class _LawChip extends StatelessWidget {
+  const _LawChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected
+              ? context.pal.accent2.withValues(alpha: 0.14)
+              : context.pal.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected
+                ? context.pal.accent2.withValues(alpha: 0.35)
+                : context.pal.border,
+            width: 1.5,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: selected ? context.pal.accent2 : context.pal.ink,
+          ),
+        ),
       ),
     );
   }

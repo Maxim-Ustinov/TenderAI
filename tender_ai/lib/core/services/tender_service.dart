@@ -1,7 +1,6 @@
 import 'package:tender_ai/core/api/api_client.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/models/paged_result.dart';
-import 'package:tender_ai/core/models/paged_result.dart';
 
 
 class TenderService {

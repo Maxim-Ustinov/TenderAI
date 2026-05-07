@@ -16,6 +16,9 @@ using System.ClientModel;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var port = Environment.GetEnvironmentVariable("PORT") ?? "5033";
+builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+
 builder.Services.AddOpenApi();
 builder.Services.AddSingleton(sp => 
     new OpenAIClient(
@@ -25,8 +28,36 @@ builder.Services.AddSingleton(sp =>
             Endpoint = new Uri("https://openai.api.proxyapi.ru/v1")
         }));
 
-var connectionString = Environment.GetEnvironmentVariable("DATABASE_URL") 
-    ?? $"Host={Environment.GetEnvironmentVariable("PGHOST")};Port={Environment.GetEnvironmentVariable("PGPORT")};Database={Environment.GetEnvironmentVariable("PGDATABASE")};Username={Environment.GetEnvironmentVariable("PGUSER")};Password={Environment.GetEnvironmentVariable("PGPASSWORD")};SSL Mode=Require;Trust Server Certificate=true";
+string connectionString;
+
+var dbUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
+if (!string.IsNullOrEmpty(dbUrl) && dbUrl.StartsWith("postgres"))
+{
+    // Railway DATABASE_URL: postgres://user:pass@host:port/db → распарсить
+    var uri = new Uri(dbUrl);
+    var userInfo = uri.UserInfo.Split(':');
+    connectionString = $"Host={uri.Host};Port={uri.Port};" +
+                       $"Database={uri.AbsolutePath.TrimStart('/')};" +
+                       $"Username={userInfo[0]};Password={userInfo[1]};" +
+                       $"SSL Mode=Require;Trust Server Certificate=true";
+}
+else if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PGHOST")))
+{
+    // Railway отдельные PG_* переменные
+    connectionString = $"Host={Environment.GetEnvironmentVariable("PGHOST")};" +
+                       $"Port={Environment.GetEnvironmentVariable("PGPORT")};" +
+                       $"Database={Environment.GetEnvironmentVariable("PGDATABASE")};" +
+                       $"Username={Environment.GetEnvironmentVariable("PGUSER")};" +
+                       $"Password={Environment.GetEnvironmentVariable("PGPASSWORD")};" +
+                       $"SSL Mode=Require;Trust Server Certificate=true";
+}
+else
+{
+    // Локалка: из user-secrets / appsettings
+    connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+        ?? throw new InvalidOperationException("Connection string not configured");
+}
+
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(connectionString));
@@ -47,6 +78,14 @@ builder.Services.AddScoped<HtmlParser>(); // Дубликация
 builder.Services.AddScoped<ISavedRepository, SavedRepository>();
 builder.Services.AddScoped<SavedService>();
 builder.Services.AddScoped<IPersonalScoreRepository, PersonalScoreRepository>();
+builder.Services.AddScoped<IEmailVerificationCodeRepository, EmailVerificationCodeRepository>();
+builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
+builder.Services.AddScoped<EmailVerificationService>();
+builder.Services.AddScoped<EmailCodeCleanupJob>();
+builder.Services.AddHttpClient<ICaptchaValidator, CloudflareTurnstileValidator>(c =>
+{
+    c.Timeout = TimeSpan.FromSeconds(10);
+});
 builder.Services.AddHttpClient<Parser>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
@@ -112,6 +151,7 @@ RecurringJob.AddOrUpdate<Parser>("rss-parser", parser => parser.UnParse(), "*/3 
 RecurringJob.AddOrUpdate<NotificationJob>("notifications", alerts => alerts.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<ScoringJob>("scoring", score => score.Run(), "*/10 * * * *");
 RecurringJob.AddOrUpdate<HtmlParseJob>("html-parse", j => j.Run(), "*/5 * * * *");
+RecurringJob.AddOrUpdate<EmailCodeCleanupJob>("email-code-cleanup", j => j.Run(), "*/10 * * * *");
 
 
 app.UseAuthentication();

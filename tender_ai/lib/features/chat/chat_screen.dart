@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/models/chat_message.dart';
+import 'package:tender_ai/core/models/chat_result.dart';
 import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/services/chat_service.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
@@ -26,6 +27,7 @@ class _ChatScreenState extends State<ChatScreen> {
   SearchProfile? _activeProfile;
   List<ChatMessage> _history = [];
   bool _isSending = false;
+  int _historyLoadSeq = 0;
 
   @override
   void initState() {
@@ -46,9 +48,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final profiles = await _searchService.getProfiles();
     if (!mounted) return;
     final id = selectedProfileIdNotifier.value;
-    final active = id != null
-        ? profiles.firstWhere((p) => p.id == id, orElse: () => profiles.first)
-        : (profiles.isNotEmpty ? profiles.first : null);
+    final SearchProfile? active = profiles.isEmpty
+        ? null
+        : (id != null
+            ? profiles.firstWhere((p) => p.id == id, orElse: () => profiles.first)
+            : profiles.first);
     setState(() {
       _profiles = profiles;
       _activeProfile = active;
@@ -68,8 +72,9 @@ class _ChatScreenState extends State<ChatScreen> {
       (p) => p.id == id,
       orElse: () => _profiles.first,
     );
+    final seq = ++_historyLoadSeq;
     final history = await _chatStorage.load(profile.id!);
-    if (!mounted) return;
+    if (!mounted || seq != _historyLoadSeq) return;
     setState(() {
       _activeProfile = profile;
       _history = history;
@@ -101,43 +106,73 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     _scrollToBottom();
 
+    // история без только что добавленного, обрезанная до последних 20
+    final priorHistory = _history.sublist(0, _history.length - 1);
+    final trimmedHistory = priorHistory.length > 20
+        ? priorHistory.sublist(priorHistory.length - 20)
+        : priorHistory;
+
     final result = await _chatService.sendMessage(
       profileId: _activeProfile!.id!,
       message: text,
-      history: _history.sublist(0, _history.length - 1), // без только что добавленного
+      history: trimmedHistory,
     );
 
     if (!mounted) return;
 
-    if (result == null) {
+    if (!result.isSuccess) {
       setState(() => _isSending = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не удалось получить ответ. Попробуй ещё раз.')),
-      );
+      _showErrorSnack(result);
       return;
     }
 
-    final assistantMsg = ChatMessage(role: 'assistant', content: result.reply);
+    final action = result.data!;
+    final assistantMsg = ChatMessage(role: 'assistant', content: action.reply);
     setState(() {
       _history = [..._history, assistantMsg];
       _isSending = false;
     });
     await _chatStorage.save(_activeProfile!.id!, _history);
+    if (!mounted) return;
     _scrollToBottom();
 
-    if (result.profileUpdated) {
+    if (action.scores != null && action.scores!.isNotEmpty) {
+      personalScoresNotifier.value = {
+        for (final s in action.scores!) s.tenderId: s,
+      };
+    }
+
+    if (action.profileUpdated) {
       feedReloadNotifier.value++;
-      final n = result.tenders?.length ?? 0;
+      final n = action.tenders?.length ?? 0;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Фильтры обновлены, найдено $n тендеров'),
           action: SnackBarAction(
             label: 'Открыть',
-            onPressed: () => tabIndexNotifier.value = 0, // переключить на TendersScreen
+            onPressed: () => Navigator.pop(context),
           ),
         ),
       );
     }
+  }
+
+  void _showErrorSnack(ChatResult result) {
+    final text = result.message ?? 'Что-то пошло не так';
+    SnackBarAction? action;
+    if (result.errorKind == ChatErrorKind.dailyLimit) {
+      action = SnackBarAction(
+        label: 'Pro',
+        onPressed: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Pro-подписка скоро будет доступна')),
+          );
+        },
+      );
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text), action: action),
+    );
   }
 
   Future<void> _clearHistory() async {

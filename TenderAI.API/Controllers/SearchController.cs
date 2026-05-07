@@ -18,10 +18,11 @@ public class SearchController : ControllerBase
         _searchProfileService = searchProfileService;
     }
     [HttpPost("Create")]
-    public async Task<IActionResult> CreateProfile([FromBody] string rawQuery)
+    public IActionResult CreateProfile([FromBody] CreateSearchProfileDTO dto)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var createProfile =  _searchProfileService.CreateProfile(userId, rawQuery);
+        var name = string.IsNullOrWhiteSpace(dto.Name) ? "Новый профиль" : dto.Name.Trim();
+        var createProfile = _searchProfileService.CreateProfile(userId, name);
         return Ok(new SearchProfileDTO
         {
             Name = createProfile.Name,
@@ -30,9 +31,9 @@ public class SearchController : ControllerBase
             CreatedAt = createProfile.CreatedAt,
             IsActive = createProfile.IsActive,
             ParsedParams = createProfile.ParsedParams,
-            RawQuery = rawQuery
-        }
-        );
+            RawQuery = createProfile.RawQuery,
+            NotificationsEnabled = createProfile.NotificationsEnabled
+        });
     }
     [HttpGet("GetProfiles")]
     public IActionResult FindProfiles()
@@ -47,7 +48,8 @@ public class SearchController : ControllerBase
             RawQuery = p.RawQuery,
             ParsedParams = p.ParsedParams,
             IsActive = p.IsActive,
-            CreatedAt = p.CreatedAt
+            CreatedAt = p.CreatedAt,
+            NotificationsEnabled = p.NotificationsEnabled
         }).ToList();
         return Ok(result);
     }

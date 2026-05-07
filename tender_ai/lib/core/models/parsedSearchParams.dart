@@ -4,7 +4,7 @@ class ParsedSearchParams
     List<String>? regionCodes = [];
     List<String>? stage = [];
     List<String>? lawType = [];
-    String? minProfitability; // "high", "medium", "low"
+    int? minProfitability;
     double? priceFrom;
     double? priceTo;
 

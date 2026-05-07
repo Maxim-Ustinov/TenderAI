@@ -7,6 +7,7 @@ class SearchProfile
   String? parsedParams;
   DateTime? createdAt;
   bool isActive;
+  bool notificationsEnabled;
 
   SearchProfile({
     this.name,
@@ -16,6 +17,7 @@ class SearchProfile
     this.parsedParams,
     this.createdAt,
     required this.isActive,
+    this.notificationsEnabled = false,
   });
 
   factory SearchProfile.fromJson(Map<String, dynamic> json) {
@@ -25,8 +27,9 @@ class SearchProfile
     userId: json['userId'],
     rawQuery: json['rawQuery'],
     parsedParams: json['parsedParams'],
-    createdAt: json['createdAt'] != null ? DateTime.parse(json['createdAt']) : null,
-    isActive: json['isActive'],
+    createdAt: json['createdAt'] != null ? DateTime.tryParse(json['createdAt']) : null,
+    isActive: json['isActive'] ?? true,
+    notificationsEnabled: json['notificationsEnabled'] ?? false,
   );
 }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/models/personal_score.dart';
+import 'package:tender_ai/core/theme/app_palette.dart';
 
 class TenderCard extends StatelessWidget {
   final Tender tender;
@@ -14,123 +15,422 @@ class TenderCard extends StatelessWidget {
     this.onTap,
   });
 
-  Color _profitabilityColor(int? value) {
-    if (value == null) return Colors.grey;
-    if (value >= 60) return Colors.green;
-    if (value >= 30) return Colors.orange;
-    return Colors.red;
+  ({Color fg, Color bg, Color border}) _scoreColors(AppPalette p, int? value) {
+    if (value == null) {
+      return (fg: p.inkDim, bg: p.surface2, border: p.border);
+    }
+    if (value >= 60) {
+      return (
+        fg: p.green,
+        bg: p.green.withValues(alpha: 0.14),
+        border: p.green.withValues(alpha: 0.25),
+      );
+    }
+    if (value >= 30) {
+      return (
+        fg: p.orange,
+        bg: p.orange.withValues(alpha: 0.14),
+        border: p.orange.withValues(alpha: 0.25),
+      );
+    }
+    return (
+      fg: p.red,
+      bg: p.red.withValues(alpha: 0.14),
+      border: p.red.withValues(alpha: 0.25),
+    );
   }
 
-  String _formatPrice(double? price, String? currency) {
+  ({Color fg, Color bg, Color border}) _deadlineColors(AppPalette p, DateTime? d) {
+    if (d == null) {
+      return (fg: p.inkDim, bg: p.surface2, border: p.border);
+    }
+    final days = d.difference(DateTime.now()).inDays;
+    if (days <= 3) {
+      return (
+        fg: p.red,
+        bg: p.red.withValues(alpha: 0.14),
+        border: p.red.withValues(alpha: 0.20),
+      );
+    }
+    if (days <= 10) {
+      return (
+        fg: p.orange,
+        bg: p.orange.withValues(alpha: 0.14),
+        border: p.orange.withValues(alpha: 0.20),
+      );
+    }
+    return (fg: p.inkDim, bg: p.surface2, border: p.border);
+  }
+
+  String _formatPrice(double? price) {
     if (price == null) return '—';
     final str = price.toStringAsFixed(0);
-    final withSeparators = str.replaceAllMapped(
+    return str.replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
       (m) => '${m[1]} ',
     );
-    return '$withSeparators ${currency ?? '₽'}';
   }
 
   String _formatDate(DateTime? date) {
     if (date == null) return '—';
     return '${date.day.toString().padLeft(2, '0')}.'
-        '${date.month.toString().padLeft(2, '0')}.'
-        '${date.year}';
+        '${date.month.toString().padLeft(2, '0')}';
+  }
+
+  String _deadlineLabel(DateTime? d) {
+    if (d == null) return '—';
+    final days = d.difference(DateTime.now()).inDays;
+    final base = 'До ${_formatDate(d)}';
+    if (days <= 0) return '$base · сегодня';
+    if (days <= 10) return '$base · $days дн';
+    return base;
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = context.pal;
     final score = tender.tenderScore;
     final price = tender.contractPrice;
     final deadline = tender.tenderProcedure?.applicationDeadline;
     final customer = tender.customer?.organization;
 
-    return Card(
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final scoreColors = _scoreColors(p, score?.profitability);
+    final deadlineColors = _deadlineColors(p, deadline);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.border, width: 1),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Stack(
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _profitabilityColor(score?.profitability),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      score?.profitability?.toString() ?? '—',
-                      style: const TextStyle(fontSize: 12, color: Colors.white),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      tender.title ?? 'Без названия',
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _formatPrice(price?.startPrice, price?.currency),
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${tender.regionCode ?? '—'} • ${tender.lawType ?? '—'} • ${tender.stage ?? '—'}',
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              if (customer != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  customer,
-                  style: const TextStyle(fontSize: 12),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-              if (deadline != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  'До ${_formatDate(deadline)}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ],
-              if (personalScore != null) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(8),
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                child: Container(
+                  width: 4,
                   decoration: BoxDecoration(
-                    color: Colors.blue.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Ваш шанс: ${personalScore!.winChance}%',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        personalScore!.reasoning,
-                        style: const TextStyle(fontSize: 11, color: Colors.black54),
-                      ),
-                    ],
+                    color: scoreColors.fg,
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(18),
+                      bottomLeft: Radius.circular(18),
+                    ),
                   ),
                 ),
-              ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 46,
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: scoreColors.bg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: scoreColors.border),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                score?.profitability?.toString() ?? '—',
+                                style: TextStyle(
+                                  fontFamily: 'Manrope',
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: scoreColors.fg,
+                                  height: 1,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'БАЛЛ',
+                                style: TextStyle(
+                                  fontFamily: 'Manrope',
+                                  fontSize: 8,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.5,
+                                  color: scoreColors.fg.withValues(alpha: 0.85),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                tender.title ?? 'Без названия',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'Manrope',
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.ink,
+                                  height: 1.35,
+                                ),
+                              ),
+                              if (customer != null) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.account_balance_outlined,
+                                      size: 11,
+                                      color: p.inkDim,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        customer,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'Manrope',
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w500,
+                                          color: p.inkDim,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: RichText(
+                            text: TextSpan(
+                              style: const TextStyle(fontFamily: 'Manrope'),
+                              children: [
+                                TextSpan(
+                                  text: _formatPrice(price?.startPrice),
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.4,
+                                    color: p.ink,
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: ' ${price?.currency ?? '₽'}',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.inkDim,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (deadline != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: deadlineColors.bg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: deadlineColors.border),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.schedule_rounded,
+                                  size: 11,
+                                  color: deadlineColors.fg,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  _deadlineLabel(deadline),
+                                  style: TextStyle(
+                                    fontFamily: 'Manrope',
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: deadlineColors.fg,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (tender.regionCode != null)
+                          _Tag(text: tender.regionCode!),
+                        if (tender.lawType != null)
+                          _Tag(text: tender.lawType!, accent: true),
+                        if (tender.stage != null) _Tag(text: tender.stage!),
+                      ],
+                    ),
+                    if (personalScore != null) ...[
+                      const SizedBox(height: 12),
+                      _AiBlock(score: personalScore!),
+                    ],
+                  ],
+                ),
+              ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag({required this.text, this.accent = false});
+  final String text;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final fg = accent ? p.accent2 : p.inkDim;
+    final bg = accent ? p.accent2.withValues(alpha: 0.10) : p.surface2;
+    final border = accent ? p.accent2.withValues(alpha: 0.20) : p.border;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: border),
+      ),
+      child: Text(
+        text.toUpperCase(),
+        style: TextStyle(
+          fontFamily: 'Manrope',
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.3,
+          color: fg,
+        ),
+      ),
+    );
+  }
+}
+
+class _AiBlock extends StatelessWidget {
+  const _AiBlock({required this.score});
+  final PersonalScore score;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final pct = (score.winChance.clamp(0, 100)) / 100.0;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            p.accent.withValues(alpha: 0.10),
+            p.accent.withValues(alpha: 0.04),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.accent.withValues(alpha: 0.22)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome, size: 12, color: p.accent2),
+              const SizedBox(width: 6),
+              Text(
+                'AI-ПРОГНОЗ',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.8,
+                  color: p.accent2,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${score.winChance}%',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: Stack(
+              children: [
+                Container(
+                  height: 4,
+                  color: Colors.white.withValues(alpha: 0.06),
+                ),
+                FractionallySizedBox(
+                  widthFactor: pct,
+                  child: Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [p.accent, p.accent2],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: p.accent.withValues(alpha: 0.5),
+                          blurRadius: 8,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            score.reasoning,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: p.inkDim,
+              height: 1.45,
+            ),
+          ),
+        ],
       ),
     );
   }

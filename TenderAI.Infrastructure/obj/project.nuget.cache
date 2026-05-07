@@ -1,12 +1,14 @@
 {
   "version": 2,
-  "dgSpecHash": "a1TJRlfNCVA=",
+  "dgSpecHash": "ylDU61IX2x4=",
   "success": true,
   "projectFilePath": "/home/Maxim_Ustinov/SmartTender/TenderAI.Infrastructure/TenderAI.Infrastructure.csproj",
   "expectedPackageFiles": [
     "/home/Maxim_Ustinov/.nuget/packages/bcrypt.net-next/4.1.0/bcrypt.net-next.4.1.0.nupkg.sha512",
+    "/home/Maxim_Ustinov/.nuget/packages/bouncycastle.cryptography/2.6.2/bouncycastle.cryptography.2.6.2.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/hangfire.core/1.8.23/hangfire.core.1.8.23.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/htmlagilitypack/1.12.4/htmlagilitypack.1.12.4.nupkg.sha512",
+    "/home/Maxim_Ustinov/.nuget/packages/mailkit/4.16.0/mailkit.4.16.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.entityframeworkcore/10.0.4/microsoft.entityframeworkcore.10.0.4.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.entityframeworkcore.abstractions/10.0.4/microsoft.entityframeworkcore.abstractions.10.0.4.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.entityframeworkcore.analyzers/10.0.4/microsoft.entityframeworkcore.analyzers.10.0.4.nupkg.sha512",
@@ -27,6 +29,7 @@
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.identitymodel.jsonwebtokens/8.16.0/microsoft.identitymodel.jsonwebtokens.8.16.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.identitymodel.logging/8.16.0/microsoft.identitymodel.logging.8.16.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.identitymodel.tokens/8.16.0/microsoft.identitymodel.tokens.8.16.0.nupkg.sha512",
+    "/home/Maxim_Ustinov/.nuget/packages/mimekit/4.16.0/mimekit.4.16.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/newtonsoft.json/11.0.1/newtonsoft.json.11.0.1.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/npgsql/10.0.2/npgsql.10.0.2.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/npgsql.entityframeworkcore.postgresql/10.0.1/npgsql.entityframeworkcore.postgresql.10.0.1.nupkg.sha512",
@@ -34,6 +37,7 @@
     "/home/Maxim_Ustinov/.nuget/packages/system.clientmodel/1.9.0/system.clientmodel.1.9.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/system.identitymodel.tokens.jwt/8.16.0/system.identitymodel.tokens.jwt.8.16.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/system.memory.data/10.0.1/system.memory.data.10.0.1.nupkg.sha512",
+    "/home/Maxim_Ustinov/.nuget/packages/system.security.cryptography.pkcs/10.0.0/system.security.cryptography.pkcs.10.0.0.nupkg.sha512",
     "/home/Maxim_Ustinov/.nuget/packages/microsoft.aspnetcore.app.ref/10.0.0/microsoft.aspnetcore.app.ref.10.0.0.nupkg.sha512"
   ],
   "logs": [

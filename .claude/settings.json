@@ -1,7 +1,18 @@
 {
   "permissions": {
     "allow": [
-      "Bash(grep -v \"^[[:space:]]*$\")"
+      "Bash(grep -v \"^[[:space:]]*$\")",
+      "Bash(dotnet build *)",
+      "Bash(flutter pub *)",
+      "Bash(flutter analyze *)",
+      "Bash(curl -v --max-time 10 -A \"Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36\" \"https://zakupki.gov.ru/epz/order/extendedsearch/rss.html?recordsPerPage=_5\")",
+      "Bash(ip -4 a)",
+      "Bash(ip route *)",
+      "Bash(curl -s -o /dev/null -w \"Code: %{http_code}, Time: %{time_total}s\\\\n\" --max-time 5 \"https://google.com\")",
+      "Bash(curl -s -o /dev/null -w \"Code: %{http_code}, Time: %{time_total}s\\\\n\" --max-time 5 \"https://yandex.ru\")",
+      "Bash(curl -s -o /dev/null -w \"Code: %{http_code}, Time: %{time_total}s\\\\n\" --max-time 8 \"https://zakupki.gov.ru\")",
+      "Bash(dotnet add *)",
+      "Bash(dotnet ef *)"
     ]
   }
 }

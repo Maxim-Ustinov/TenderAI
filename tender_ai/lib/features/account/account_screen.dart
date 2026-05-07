@@ -1,103 +1,901 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:tender_ai/core/services/notification_service.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
+import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/features/saved/savedTenders_screen.dart';
 import 'package:go_router/go_router.dart';
 import 'package:tender_ai/main.dart';
 
-class AccountScreen extends StatefulWidget
-{
+class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
 
   @override
-  State<AccountScreen> createState()=>
-  _AccountScreenState();
+  State<AccountScreen> createState() => _AccountScreenState();
 }
 
-  class _AccountScreenState extends State<AccountScreen>
-{
+class _AccountScreenState extends State<AccountScreen> {
   String? userName;
   String? userEmail;
+  bool _notificationsEnabled = true;
+  bool _notificationsSaving = false;
   final TokenStorage tokenStorage = TokenStorage();
+  final NotificationService notificationService = NotificationService();
+
   @override
-  void initState()
-  {
+  void initState() {
     super.initState();
     _loadUserData();
   }
 
-  Future<void> _loadUserData() async
-  {
+  Future<void> _loadUserData() async {
     final name = await tokenStorage.getName();
     final email = await tokenStorage.getEmail();
-    setState((){
+    final notif = await tokenStorage.getNotificationsEnabled();
+    if (!mounted) return;
+    setState(() {
       userName = name;
       userEmail = email;
+      _notificationsEnabled = notif;
     });
   }
 
-  @override
-  Widget build(BuildContext context)
-  {
-    return Scaffold(
-      body:Column(
-        children: [
-          SizedBox(height: 60),
-            Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                CircleAvatar(
-                  radius: 40,
-                  child: Text(
-                    (userName != null && userName!.isNotEmpty) ? userName![0].toUpperCase() : '?',
-                    style: TextStyle(fontSize: 32)),
-                ),
-                SizedBox(height: 16),
-                Text(userName ?? ''),
-                Text(userEmail ?? ''),
-              ],
-            ),
-          Divider(),
-          ListTile(title: Text('Pro подписка'), trailing: Icon(Icons.arrow_forward_ios)),
-          ListTile(title: Text('Сохранённые тендеры'),trailing: Icon(Icons.arrow_forward_ios)),
-          ValueListenableBuilder<ThemeMode>(
-            valueListenable: themeNotifier,
-            builder: (context, themeMode, child) {
-              return ListTile(
-                title: Text(themeMode == ThemeMode.dark ? 'Светлая тема' : 'Тёмная тема'),
-                trailing: Switch(
-                  value: themeNotifier.value == ThemeMode.dark,
-            onChanged: (v) 
-            {
-              themeNotifier.value = v? ThemeMode.dark : ThemeMode.light;
-              TokenStorage().saveTheme(v ? 'dark' : 'light');
-            },
-                ),
-              );
-            }
-          ),
-          ListTile(title: Text('Выйти'), textColor: Colors.red,
-          onTap: ()
-          {
-            showDialog(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text('Выход из аккаунта'),
-              content: Text('Вы уверены, что хотите выйти из аккаунта?'),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(context), child: Text('Отмена')),
-                TextButton(onPressed: () async 
-                {
-                  await tokenStorage.deleteToken();
-                  if (!mounted) return;
-                  context.go('/login');
-                }, 
-                  child: Text('Выйти'),),
-              ],
-            ),
-            );
-          }
-          ),
-          ],
-      ),
+  Future<void> _toggleNotifications(bool value) async {
+    if (_notificationsSaving) return;
+    setState(() {
+      _notificationsEnabled = value;
+      _notificationsSaving = true;
+    });
+    final ok = await notificationService.toggle(value);
+    if (!mounted) return;
+    if (ok) {
+      await tokenStorage.saveNotificationsEnabled(value);
+      if (!mounted) return;
+      setState(() => _notificationsSaving = false);
+    } else {
+      setState(() {
+        _notificationsEnabled = !value;
+        _notificationsSaving = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось изменить уведомления')),
       );
+    }
+  }
+
+  Future<void> _logout() async {
+    await tokenStorage.deleteToken();
+    const storage = FlutterSecureStorage();
+    final all = await storage.readAll();
+    for (final key in all.keys) {
+      if (key.startsWith('chat_history_')) {
+        await storage.delete(key: key);
+      }
+    }
+    selectedProfileIdNotifier.value = null;
+    tabIndexNotifier.value = 0;
+    personalScoresNotifier.value = {};
+  }
+
+  void _confirmLogout() {
+    final p = context.pal;
+    showDialog(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.65),
+      builder: (ctx) => Dialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.border),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: p.red.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: p.red.withValues(alpha: 0.30)),
+                ),
+                child: Icon(Icons.logout_rounded, color: p.red, size: 26),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Выход из аккаунта',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Вы уверены, что хотите выйти из аккаунта?',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: p.inkDim,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        backgroundColor: p.surface2,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(color: p.border),
+                        ),
+                      ),
+                      child: Text(
+                        'Отмена',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          color: p.ink,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        await _logout();
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        if (!mounted) return;
+                        context.go('/login');
+                      },
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        backgroundColor: p.red,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text(
+                        'Выйти',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _setTheme(ThemeMode mode) {
+    themeNotifier.value = mode;
+    final str = mode == ThemeMode.dark
+        ? 'dark'
+        : mode == ThemeMode.light
+            ? 'light'
+            : 'system';
+    TokenStorage().saveTheme(str);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final initial = (userName != null && userName!.isNotEmpty)
+        ? userName![0].toUpperCase()
+        : '?';
+
+    return Scaffold(
+      backgroundColor: p.bg,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0, -1.1),
+                    radius: 1.0,
+                    colors: [
+                      p.accent.withValues(alpha: 0.18),
+                      p.bg.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 30),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 8, 0, 18),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Аккаунт',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                          color: p.ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                _ProfileCard(
+                  initial: initial,
+                  name: userName ?? '—',
+                  email: userEmail ?? '—',
+                ),
+                const SizedBox(height: 14),
+
+                _ProBanner(
+                  onTap: () {},
+                ),
+
+                const _SectionLabel('Главное'),
+                _ListGroup(
+                  rows: [
+                    _RowSpec(
+                      icon: Icons.bookmark_rounded,
+                      tone: _Tone.gold,
+                      title: 'Сохранённые тендеры',
+                      subtitle: 'Все важные закупки под рукой',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SavedTendersScreen(),
+                        ),
+                      ),
+                    ),
+                    _RowSpec(
+                      icon: Icons.gps_fixed_rounded,
+                      tone: _Tone.accent,
+                      title: 'Поисковые профили',
+                      subtitle: 'Настройка фильтров',
+                      onTap: () {
+                        tabIndexNotifier.value = 1;
+                      },
+                    ),
+                    _RowSpec(
+                      icon: Icons.notifications_outlined,
+                      tone: _Tone.green,
+                      title: 'Уведомления',
+                      subtitle: 'Push о лучших тендерах',
+                      trailing: Switch(
+                        value: _notificationsEnabled,
+                        onChanged:
+                            _notificationsSaving ? null : _toggleNotifications,
+                        activeThumbColor: Colors.white,
+                        activeTrackColor: p.accent,
+                        inactiveThumbColor: p.inkMute,
+                        inactiveTrackColor: p.surface2,
+                        trackOutlineColor: WidgetStateProperty.resolveWith(
+                          (states) => states.contains(WidgetState.selected)
+                              ? p.accent
+                              : p.border,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const _SectionLabel('Настройки'),
+                _ListGroup.custom(
+                  child: ValueListenableBuilder<ThemeMode>(
+                    valueListenable: themeNotifier,
+                    builder: (context, mode, _) {
+                      return Column(
+                        children: [
+                          _ThemeRow(mode: mode, onChange: _setTheme),
+                          const _Divider(),
+                          _Row(
+                            spec: _RowSpec(
+                              icon: Icons.language_rounded,
+                              title: 'Язык',
+                              subtitle: 'Русский',
+                              onTap: () {},
+                            ),
+                          ),
+                          const _Divider(),
+                          _Row(
+                            spec: _RowSpec(
+                              icon: Icons.shield_outlined,
+                              title: 'Конфиденциальность',
+                              onTap: () {},
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+
+                const _SectionLabel('Поддержка'),
+                _ListGroup(
+                  rows: [
+                    _RowSpec(
+                      icon: Icons.help_outline_rounded,
+                      title: 'Помощь и FAQ',
+                      onTap: () {},
+                    ),
+                    _RowSpec(
+                      icon: Icons.chat_bubble_outline_rounded,
+                      title: 'Связаться с нами',
+                      onTap: () {},
+                    ),
+                    _RowSpec(
+                      icon: Icons.description_outlined,
+                      title: 'Условия и политика',
+                      onTap: () {},
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                _LogoutTile(onTap: _confirmLogout),
+
+                const SizedBox(height: 22),
+
+                Center(
+                  child: Column(
+                    children: [
+                      Text(
+                        'SmartTender · Умный поиск закупок',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: p.inkMute,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Версия 1.0.0',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: p.inkMute.withValues(alpha: 0.6),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfileCard extends StatelessWidget {
+  const _ProfileCard({
+    required this.initial,
+    required this.name,
+    required this.email,
+  });
+  final String initial;
+  final String name;
+  final String email;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [p.accent.withValues(alpha: 0.13), p.surface],
+          stops: const [0.0, 0.6],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [p.accent, p.accent2],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.accent.withValues(alpha: 0.32),
+                      blurRadius: 22,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  initial,
+                  style: const TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 26,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: p.ink,
+                        letterSpacing: -0.2,
+                        height: 1.1,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      email,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: p.inkDim,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProBanner extends StatelessWidget {
+  const _ProBanner({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                p.gold.withValues(alpha: 0.18),
+                p.gold.withValues(alpha: 0.04),
+              ],
+            ),
+            border: Border.all(color: p.gold.withValues(alpha: 0.30)),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: p.gold.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: p.gold.withValues(alpha: 0.35)),
+                ),
+                child: Icon(Icons.workspace_premium_rounded,
+                    color: p.gold, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pro подписка',
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: p.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Безлимитный поиск, ИИ‑оценка, push',
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: p.inkDim,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.arrow_forward_ios_rounded, color: p.gold, size: 14),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 22, 0, 8),
+      child: Text(
+        text.toUpperCase(),
+        style: TextStyle(
+          fontFamily: 'Manrope',
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 1.0,
+          color: p.inkMute,
+        ),
+      ),
+    );
+  }
+}
+
+class _ListGroup extends StatelessWidget {
+  const _ListGroup({required this.rows}) : child = null;
+  const _ListGroup.custom({required this.child}) : rows = const [];
+
+  final List<_RowSpec> rows;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget content;
+    if (child != null) {
+      content = child!;
+    } else {
+      content = Column(
+        children: [
+          for (int i = 0; i < rows.length; i++) ...[
+            _Row(spec: rows[i]),
+            if (i != rows.length - 1) const _Divider(),
+          ],
+        ],
+      );
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: p.borderSoft),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: content,
+    );
+  }
+}
+
+class _Divider extends StatelessWidget {
+  const _Divider();
+  @override
+  Widget build(BuildContext context) => Container(
+        height: 1,
+        color: context.pal.borderSoft,
+        margin: const EdgeInsets.only(left: 64),
+      );
+}
+
+enum _Tone { neutral, accent, gold, green }
+
+class _RowSpec {
+  final IconData icon;
+  final _Tone tone;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  const _RowSpec({
+    required this.icon,
+    this.tone = _Tone.neutral,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+  });
+}
+
+class _Row extends StatelessWidget {
+  const _Row({required this.spec});
+  final _RowSpec spec;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final (icoBg, icoFg) = switch (spec.tone) {
+      _Tone.accent => (p.accent.withValues(alpha: 0.14), p.accent2),
+      _Tone.gold => (p.gold.withValues(alpha: 0.14), p.gold),
+      _Tone.green => (p.green.withValues(alpha: 0.14), p.green),
+      _Tone.neutral => (p.inkMute.withValues(alpha: 0.10), p.inkDim),
+    };
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: spec.onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: icoBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(spec.icon, color: icoFg, size: 18),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      spec.title,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: p.ink,
+                      ),
+                    ),
+                    if (spec.subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        spec.subtitle!,
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: p.inkMute,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              spec.trailing ??
+                  Icon(Icons.arrow_forward_ios_rounded,
+                      size: 14, color: p.inkMute),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemeRow extends StatelessWidget {
+  const _ThemeRow({required this.mode, required this.onChange});
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> onChange;
+
+  String _label(ThemeMode m) => switch (m) {
+        ThemeMode.light => 'Светлая',
+        ThemeMode.dark => 'Тёмная',
+        ThemeMode.system => 'Системная',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: p.accent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(Icons.palette_outlined, color: p.accent2, size: 18),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Тема',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: p.ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _label(mode),
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: p.inkMute,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _ThemeToggle(mode: mode, onChange: onChange),
+        ],
+      ),
+    );
+  }
+}
+
+class _ThemeToggle extends StatelessWidget {
+  const _ThemeToggle({required this.mode, required this.onChange});
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    Widget seg(ThemeMode m, IconData icon) {
+      final selected = mode == m;
+      return GestureDetector(
+        onTap: () => onChange(m),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? p.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: p.accent.withValues(alpha: 0.45),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Icon(
+            icon,
+            size: 14,
+            color: selected ? Colors.white : p.inkDim,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface2,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(3),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          seg(ThemeMode.light, Icons.light_mode_rounded),
+          const SizedBox(width: 2),
+          seg(ThemeMode.dark, Icons.dark_mode_rounded),
+          const SizedBox(width: 2),
+          seg(ThemeMode.system, Icons.smartphone_rounded),
+        ],
+      ),
+    );
+  }
+}
+
+class _LogoutTile extends StatelessWidget {
+  const _LogoutTile({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Material(
+      color: p.surface,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: p.borderSoft),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: p.red.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.logout_rounded, color: p.red, size: 18),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  'Выйти из аккаунта',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: p.red,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

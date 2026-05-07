@@ -10,8 +10,13 @@ class ChatStorage {
   Future<List<ChatMessage>> load(String profileId) async {
     final raw = await _storage.read(key: _key(profileId));
     if (raw == null) return [];
-    final list = jsonDecode(raw) as List;
-    return list.map((j) => ChatMessage.fromJson(j)).toList();
+    try {
+      final list = jsonDecode(raw) as List;
+      return list.map((j) => ChatMessage.fromJson(j)).toList();
+    } catch (_) {
+      await _storage.delete(key: _key(profileId));
+      return [];
+    }
   }
 
   Future<void> save(String profileId, List<ChatMessage> history) async {

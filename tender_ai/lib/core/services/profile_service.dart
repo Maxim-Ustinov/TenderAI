@@ -12,14 +12,13 @@ class SearchService
       return list.map((json) => SearchProfile.fromJson(json)).toList();
     }
 
-    Future<bool> createProfile(String rawQuery) async
+    Future<bool> createProfile(String name) async
     {
       try
       {
-
       await apiClient.post('/api/search/Create',
       {
-        "rawQuery": rawQuery,
+        "name": name,
       });
       return true;
       }

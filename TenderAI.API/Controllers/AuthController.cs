@@ -2,20 +2,76 @@ using Microsoft.AspNetCore.Mvc;
 using TenderAI.Core.Services;
 using Microsoft.AspNetCore.RateLimiting;
 using TenderAI.Core.DTOs;
+using TenderAI.Core.Interfaces;
 
 [ApiController]
 [Route("api/auth")]
 public class AuthController : ControllerBase
 {
     private readonly AuthService _authService;
-    public AuthController(AuthService authService)
+    private readonly EmailVerificationService _emailVerification;
+    private readonly ICaptchaValidator _captcha;
+
+    public AuthController(
+        AuthService authService,
+        EmailVerificationService emailVerification,
+        ICaptchaValidator captcha)
     {
         _authService = authService;
+        _emailVerification = emailVerification;
+        _captcha = captcha;
     }
-    [HttpPost("register")]
-    public IActionResult Register([FromBody] RegisterRequest request)
+
+    [EnableRateLimiting("auth")]
+    [HttpPost("send-code")]
+    public async Task<IActionResult> SendCode([FromBody] SendCodeRequest request)
     {
-        var result = _authService.Register(request.Email, request.Name, request.Password);
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var captchaOk = await _captcha.Validate(request.CaptchaToken ?? "", ip);
+        if (!captchaOk)
+            return StatusCode(403, new { error = "captcha_failed", message = "Не удалось пройти проверку. Попробуйте ещё раз" });
+
+        var result = await _emailVerification.SendCode(request.Email);
+        if (!result.Success)
+        {
+            if (result.Error == "too_soon")
+                return StatusCode(429, new
+                {
+                    error = "too_soon",
+                    retryAfterSeconds = result.RetryAfterSeconds,
+                    message = $"Запросить новый код можно через {result.RetryAfterSeconds} сек"
+                });
+            return StatusCode(502, new { error = "send_failed", message = "Не удалось отправить письмо. Попробуйте позже" });
+        }
+        return NoContent();
+    }
+
+    [HttpPost("register")]
+    public async Task<IActionResult> Register([FromBody] RegisterRequest request)
+    {
+        AuthResult result;
+        try
+        {
+            result = await _authService.Register(request.Email, request.Name, request.Password, request.Code);
+        }
+        catch (InvalidCodeException ex)
+        {
+            return BadRequest(new
+            {
+                error = ex.Reason,
+                attemptsLeft = ex.AttemptsLeft,
+                message = ex.Reason switch
+                {
+                    "expired_or_missing" => "Код истёк. Запросите новый",
+                    "wrong_code" => $"Неверный код. Осталось попыток: {ex.AttemptsLeft ?? 0}",
+                    _ => "Неверный код"
+                }
+            });
+        }
+        catch (Exception ex) when (ex.Message == "Email already exists")
+        {
+            return Conflict(new { message = "Email уже занят" });
+        }
         return Ok(new
     {
             Token = result.Token,

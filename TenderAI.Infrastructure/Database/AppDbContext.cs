@@ -18,10 +18,16 @@ namespace TenderAI.Infrastructure.Database
         public DbSet<Payment> Payments { get; set; }
         public DbSet<SavedTender> SavedTenders { get; set; }
         public DbSet<PersonalTenderScore> PersonalTenderScores { get; set; }
+        public DbSet<EmailVerificationCode> EmailVerificationCodes { get; set; }
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
+            modelBuilder.Entity<EmailVerificationCode>()
+                .HasIndex(e => e.Email);
+            modelBuilder.Entity<EmailVerificationCode>()
+                .HasIndex(e => e.ExpiresAt);
+
             modelBuilder.Entity<Tender>()
                .HasIndex(t => t.ExternalId)
                .IsUnique();

@@ -38,7 +38,7 @@ class TokenStorage {
     return await _storage.read(key: 'user_email');
   }
 
-  Future<void> saveTheme(String theme) async 
+  Future<void> saveTheme(String theme) async
   {
     await _storage.write(key: 'theme', value: theme);
   }
@@ -46,5 +46,18 @@ class TokenStorage {
   Future<String?> getTheme() async
   {
     return await _storage.read(key: 'theme');
+  }
+
+  Future<void> saveNotificationsEnabled(bool enabled) async {
+    await _storage.write(
+      key: 'notifications_enabled',
+      value: enabled.toString(),
+    );
+  }
+
+  Future<bool> getNotificationsEnabled() async {
+    final v = await _storage.read(key: 'notifications_enabled');
+    if (v == null) return true;
+    return v == 'true';
   }
 }

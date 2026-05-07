@@ -41,7 +41,7 @@
 **Бэкенд:** ASP.NET Core (.NET 10), PostgreSQL + EF Core (с OwnsOne), Hangfire, OpenAI SDK через **proxyapi.ru** (модель `openai/gpt-4o-mini`, base URL `https://openai.api.proxyapi.ru/v1`), HtmlAgilityPack.
 **Фронтенд:** Flutter, flutter_bloc, dio, go_router, flutter_secure_storage, firebase_messaging, url_launcher.
 **Секреты:** `dotnet user-secrets` для локалки (`Jwt:Key`, `OpenAI:ApiKey`, `ConnectionStrings:DefaultConnection`). На проде — env-переменные.
-**Деплой (НЕ сделано):** Railway, Supabase, Firebase, Google Play + RuStore, ЮKassa.
+**Деплой (НЕ сделано):** Российский VPS (Selectel / Yandex Cloud / TimeWeb / Beget) для бэка + Postgres, Firebase для push, Google Play + RuStore, ЮKassa. **Не Railway** — см. ниже про zakupki.gov.ru.
 
 ---
 
@@ -159,7 +159,7 @@ SmartTender/
 
 ## Что работает (Postman-протестировано на живых данных)
 
-**Auth:** `POST /register` (создаёт default profile, возвращает JWT 7 дней), `POST /login`.
+**Auth:** `POST /send-code` (двухэтапная регистрация: email-код через Yandex SMTP `SmartTenderAI@yandex.com`, BCrypt-хэш кода в БД, TTL 5 мин, 5 попыток, cooldown 60 сек, Cloudflare Turnstile на эндпоинте), `POST /register` (требует `code`, создаёт default profile, возвращает JWT 7 дней), `POST /login`. Hangfire job `email-code-cleanup` каждые 10 мин чистит просроченные.
 **Search profiles:** `POST /Create` (создаёт с пустыми фильтрами — настраивается через чат), `GET /GetProfiles`, `PUT /{id}`, `DELETE /{id}` (auto-recreate "Все тендеры").
 **Tenders:** `GET /TendersFeed?profileId=&page=&pageSize=` → `PagedResult<Tender>`. `GET /{id}`.
 **Notifications:** `POST /toggle` (мастер-свитч).
@@ -309,12 +309,12 @@ SmartTender/
 
 **Безопасность:**
 - [ ] Закрыть Hangfire dashboard авторизацией (`/hangfire` сейчас открыт)
-- [x] `OpenAI:ApiKey` из `appsettings.json` → user-secrets для локалки (для прода — env-переменные Railway)
+- [x] `OpenAI:ApiKey` из `appsettings.json` → user-secrets для локалки (для прода — env-переменные на VPS)
 - [x] `Jwt:Key` в user-secrets (минимум 32 символа для HS256)
 - [x] `ConnectionStrings:DefaultConnection` в user-secrets
 - [ ] `appsettings.json` без секретов (сейчас "SET_IN_USER_SECRETS" placeholder'ы — на прод нужны env-переменные с двойным подчёркиванием: `Jwt__Key`, `OpenAI__ApiKey`, `ConnectionStrings__DefaultConnection`)
-- [ ] reCAPTCHA v3 на `/register`
-- [ ] Привязать политику `"auth"` к `/login` через `[EnableRateLimiting("auth")]`
+- [x] Капча на `/auth/send-code` — Cloudflare Turnstile (invisible). На `/login` пока нет
+- [ ] Привязать политику `"auth"` к `/login` через `[EnableRateLimiting("auth")]` (на `/send-code` уже привязана)
 - [ ] ForwardedHeaders middleware для реального IP за прокси
 - [ ] Newtonsoft.Json 11.0.1 → ≥13.0.1 (CVE)
 - [ ] Refresh tokens + logout + revoke
@@ -357,11 +357,115 @@ SmartTender/
 - [ ] YuKassa `PaymentController` + webhook
 - [ ] Обновление `User.IsPro`/`ProExpiresAt` после оплаты
 - [ ] Cron job на проверку истечения подписки
-- [ ] Google OAuth (опц.)
 
-### 🚀 Деплой (этап 7)
+### 🌐 Бренд + социальный auth (этап 6.5 — отложено)
 
-- [ ] Supabase (Postgres) + Firebase (push) + Railway (бэк)
-- [ ] Google Play + RuStore (APK)
-- [ ] Все env в Railway (OpenAI, JWT, DB, Firebase)
-- [ ] Прокси для OpenAI если из России
+*Требует верификацию через Госуслуги для Yandex OAuth-приложения и покупки домена. Делается одним блоком, потому что всё взаимосвязано.*
+
+**1. Покупка домена**
+- [ ] Купить `.ru` через reg.ru / nic.ru (~199 ₽/год) или `.com` через Cloudflare Registrar (~$10/год)
+- [ ] Привязать NS-серверы к Cloudflare (если домен не у CF) — нужно для Cloudflare Tunnel named и в целом удобного управления DNS
+- [ ] Имя на выбор: smarttender.ru / tenderai.ru / что-то ещё
+
+**2. Корпоративная почта через Yandex 360 для бизнеса**
+- [ ] Подключить домен к Yandex 360 (бесплатный тариф до 3 человек)
+- [ ] Создать ящик `noreply@<домен>` для системных писем (письма с кодом верификации)
+- [ ] DKIM/SPF/DMARC настраиваются автоматически Yandex 360
+- [ ] Заменить SMTP-креды в user-secrets:
+  - `Smtp:Username` → `noreply@<домен>`
+  - `Smtp:Password` → новый пароль приложения (Yandex 360 → Безопасность)
+  - `Smtp:From` → `noreply@<домен>`
+  - `Smtp:Host` остаётся `smtp.yandex.ru`
+- [ ] Перевыпустить Cloudflare Turnstile site (добавить production-домен в hostnames)
+
+**3. Yandex OAuth (вход через Яндекс)**
+
+*Принцип:* кнопка «Войти через Яндекс» на Login и Register. Generic OAuth2 Authorization Code flow поверх `flutter_inappwebview` (тот же пакет что для Turnstile). Нативного Flutter SDK у Яндекса нет — реализуем сами.
+
+- [ ] **Регистрация приложения** на [oauth.yandex.ru](https://oauth.yandex.ru):
+  - Платформа: Android-приложение
+  - Redirect URI: `smarttender://oauth/yandex` (custom scheme)
+  - Доступы: `login:email`, `login:info` (имя)
+  - **Верификация через Госуслуги** — Яндекс требует подтвердить владельца домена/орг через ЕСИА, иначе scopes ограничены
+  - Получить `Client ID` (фронт) и `Client Secret` (user-secrets бэка)
+
+- [ ] **Бэкенд:**
+  - Сущность `User`: добавить поля `ExternalProvider` (`'yandex'` / `'google'` / null), `ExternalId` (string?). Миграция.
+  - Endpoint `POST /api/auth/yandex` принимает `{ code, codeVerifier? }`:
+    1. Меняет code на access_token через `https://oauth.yandex.ru/token`
+    2. Запрашивает userinfo через `https://login.yandex.ru/info?format=json`
+    3. Находит юзера по email или (`ExternalProvider='yandex'`, `ExternalId=<yandex_uid>`) — или создаёт нового без пароля
+    4. Возвращает JWT
+  - Конфиг `Yandex:ClientId` / `Yandex:ClientSecret` в user-secrets
+
+- [ ] **Фронтенд:**
+  - Кнопка «Войти через Яндекс» на Login и Register с Я-логотипом (стилистика брендбука Яндекса)
+  - При нажатии: `flutter_inappwebview` открывает `https://oauth.yandex.ru/authorize?response_type=code&client_id=...&redirect_uri=smarttender://oauth/yandex`
+  - Перехват редиректа на `smarttender://oauth/yandex?code=...` через `shouldOverrideUrlLoading`
+  - Закрыть WebView, отправить code на бэк, получить JWT, сохранить
+  - Custom scheme в `AndroidManifest.xml`:
+    ```xml
+    <intent-filter>
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.DEFAULT" />
+      <category android:name="android.intent.category.BROWSABLE" />
+      <data android:scheme="smarttender" android:host="oauth" />
+    </intent-filter>
+    ```
+
+**4. Apple Sign In — отложено до выхода в App Store**
+
+Нужен Apple Developer Program ($99/год, оплата с российских карт сейчас невозможна). Сейчас не делаем — только когда:
+- (а) Бэк на VPS работает
+- (б) Android-версия в Google Play / RuStore набрала первых юзеров
+- (в) Решён вопрос с Apple Developer Program (через посредника / зарубежное юр.лицо)
+
+Когда дойдёт — встраивание Sign In with Apple займёт 2-3 часа, использует те же поля `ExternalProvider='apple'`/`ExternalId` что и Yandex OAuth.
+
+**5. Google OAuth — не делаем на MVP**
+
+Требует Google Play Services на устройстве, что у части российской аудитории (Huawei, прошивки без GMS) недоступно. Yandex покрывает то же самое и не имеет этой проблемы. Можно вернуться, если будет реальный спрос.
+
+### 🚀 Деплой (этап 7) — Russian VPS
+
+**Почему не Railway/Vercel/AWS:** zakupki.gov.ru блокирует исходящий трафик из иностранных дата-центров (геоблок). RSS-парсер с Railway US-West вечно таймаутит на `https://zakupki.gov.ru/...`. Единственный путь — хостить бэк физически в РФ.
+
+**Тестовый деплой на Railway** (осень 2025) подтвердил эту проблему: миграции применились, бэк запустился, БД работала, но `Parser.Parsing()` падал с `TaskCanceledException` (timeout 30s) на каждом cron-тике. Проект на Railway оставлен для опытных целей, **production-инфраструктура должна быть в РФ**.
+
+**Где смотреть:**
+- **Selectel** — гибкий VPS, Postgres-as-a-Service. ~500-1000 руб/мес для MVP.
+- **Yandex Cloud** — Compute Cloud + Managed PostgreSQL, заметно дороже но scalable.
+- **TimeWeb Cloud / Beget** — простые и дешёвые VPS, ~300-500 руб/мес для старта.
+
+**Чек-лист деплоя:**
+- [ ] Завести VPS (Ubuntu 22.04+) + Managed PostgreSQL (или Postgres в контейнере на том же VPS)
+- [ ] Установить .NET runtime 10.0 (или развернуть через Docker)
+- [ ] systemd-юнит для автостарта `dotnet TenderAI.API.dll`
+- [ ] Nginx как reverse proxy с SSL (Let's Encrypt через certbot)
+- [ ] env-переменные через `/etc/systemd/system/tenderai.service` Environment= или `.env` файл с правами 600
+  - `Jwt__Key`, `Jwt__Issuer`, `OpenAI__ApiKey`, `ConnectionStrings__DefaultConnection`
+- [ ] Открыть порт 443/80 в файрволе, закрыть остальные
+- [ ] Применить миграции: `dotnet TenderAI.API.dll` запустит `db.Database.Migrate()` сам (если оставить вызов в Program.cs)
+- [ ] Закрыть `/hangfire` авторизацией перед запуском
+- [ ] Хранить логи (journalctl или file rotation)
+
+**⚠️ Split tunneling для девелопмента:**
+
+Когда работаешь локально + Outline VPN, нужно роутить локальные подсети напрямую (не через VPN), иначе телефон не достучится до dev-бэка по WiFi:
+```bash
+sudo ip route add 10.106.180.0/24 dev wlp46s0 table 233
+```
+(подставить свою подсеть и интерфейс)
+
+То же самое если через split-tunnel ходишь на специфические IP — для каждого добавить роут.
+
+**OpenAI прокси (proxyapi.ru):** работает в обе стороны — и из РФ-VPS, и из Railway/AWS. Так что эта часть инфраструктуры от региона деплоя не зависит.
+
+**Firebase / Google Play:** Доступ к Google-сервисам с РФ-VPS возможен через прокси/VPN на уровне приложения. Альтернатива push — собственный сервер push'ей через WebSocket (но это лишняя работа на старте, лучше Firebase + прокси).
+
+### 📦 Дистрибуция APK
+
+- [ ] Google Play Console (одноразовый взнос $25, 7 дней review)
+- [ ] RuStore (бесплатно, важно для российского рынка после потенциального ухода Google Play)
+- [ ] Подпись APK: production keystore, бэкапить в безопасное место
+- [ ] Versioning (semver в `pubspec.yaml`, build numbers в Android Studio gradle)

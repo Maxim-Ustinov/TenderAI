@@ -11,4 +11,5 @@ appsettings.json
 .vscode/
 *.user
 
-# Hangfire
+#Claude
+CLAUDE.md

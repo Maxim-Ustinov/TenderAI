@@ -14,17 +14,32 @@ namespace TenderAI.Core.Services
         private readonly IUserRepository _userRepository;
         private readonly IConfiguration _configuration;
         private readonly ISearchRepository _searchRepository;
-        public AuthService(IUserRepository userRepository, IConfiguration configuration, ISearchRepository searchRepository)
+        private readonly EmailVerificationService _emailVerification;
+
+        public AuthService(
+            IUserRepository userRepository,
+            IConfiguration configuration,
+            ISearchRepository searchRepository,
+            EmailVerificationService emailVerification)
         {
             _userRepository = userRepository;
             _configuration = configuration;
             _searchRepository = searchRepository;
+            _emailVerification = emailVerification;
         }
-        public AuthResult Register(string email, string name, string password)
+
+        public async Task<AuthResult> Register(string email, string name, string password, string code)
         {
+            email = email.Trim().ToLowerInvariant();
+
             var existing = _userRepository.GetByEmail(email);
             if (existing != null)
-            throw new Exception("Email already exists");
+                throw new Exception("Email already exists");
+
+            var verifyResult = await _emailVerification.VerifyCode(email, code);
+            if (!verifyResult.Success)
+                throw new InvalidCodeException(verifyResult.Error ?? "wrong_code", verifyResult.AttemptsLeft);
+
             var user = new User
             {
                 Id = Guid.NewGuid(),

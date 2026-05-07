@@ -4,12 +4,22 @@ import 'package:tender_ai/core/models/tender.dart';
 class SavedService {
   final ApiClient apiClient = ApiClient();
 
-  Future<void> save(String tenderId) async {
-    await apiClient.post('/api/storage/Save/$tenderId', null);
+  Future<bool> save(String tenderId) async {
+    try {
+      await apiClient.post('/api/storage/Save/$tenderId', null);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  Future<void> delete(String tenderId) async {
-    await apiClient.delete('/api/storage/$tenderId');
+  Future<bool> delete(String tenderId) async {
+    try {
+      await apiClient.delete('/api/storage/$tenderId');
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<List<Tender>> getSaved() async {

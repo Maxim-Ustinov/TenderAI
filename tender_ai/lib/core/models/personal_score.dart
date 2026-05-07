@@ -11,8 +11,8 @@ class PersonalScore {
 
   factory PersonalScore.fromJson(Map<String, dynamic> json) {
     return PersonalScore(
-      tenderId: json['tenderId'],
-      winChance: json['winChance'],
+      tenderId: json['tenderId']?.toString() ?? '',
+      winChance: (json['winChance'] as num?)?.toInt() ?? 0,
       reasoning: json['reasoning'] ?? '',
     );
   }
