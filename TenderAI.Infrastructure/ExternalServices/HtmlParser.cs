@@ -1,5 +1,6 @@
 using HtmlAgilityPack;
 using TenderAI.Core.Entities;
+using TenderAI.Core.DTOs;
 using System.Text.RegularExpressions;
 using System.Globalization;
 using TenderAI.Core.Constants;
@@ -180,6 +181,126 @@ namespace TenderAI.Infrastructure.ExternalServices
             return result;
         }
 
+
+        // ---------------- Извлечение ссылок на документы ----------------
+
+        public List<DocumentLink> ExtractDocumentLinks(string html, string? lawType, string baseUrl = "https://zakupki.gov.ru")
+        {
+            var doc = new HtmlDocument();
+            doc.LoadHtml(html);
+            return lawType == "223-ФЗ"
+                ? ExtractDocumentLinks223(doc, baseUrl)
+                : ExtractDocumentLinks44(doc, baseUrl);
+        }
+
+        private static List<DocumentLink> ExtractDocumentLinks44(HtmlDocument doc, string baseUrl)
+        {
+            var result = new List<DocumentLink>();
+            // Один XPath с union → ноды в порядке документа, отслеживаем текущую секцию
+            var nodes = doc.DocumentNode.SelectNodes(
+                "//h2[contains(@class,'blockInfo__title')] | " +
+                "//div[contains(@class,'attachment')]//span[@class='section__value']/a[contains(@href,'filestore/public/1.0/download/priz/file.html')]");
+            if (nodes == null) return result;
+
+            string? currentSection = null;
+            foreach (var node in nodes)
+            {
+                if (node.Name == "h2")
+                {
+                    currentSection = HtmlEntity.DeEntitize(node.InnerText).Trim();
+                    continue;
+                }
+
+                var href = node.GetAttributeValue("href", "");
+                if (string.IsNullOrWhiteSpace(href)) continue;
+
+                // title содержит имя файла с расширением
+                var fileName = HtmlEntity.DeEntitize(node.GetAttributeValue("title", "")).Trim();
+                // innerText — описание (тип документа)
+                var description = HtmlEntity.DeEntitize(node.InnerText).Trim();
+
+                if (string.IsNullOrEmpty(fileName))
+                    fileName = description;
+
+                result.Add(new DocumentLink
+                {
+                    Url = AbsoluteUrl(href, baseUrl),
+                    FileName = fileName,
+                    Description = string.IsNullOrEmpty(description) || description == fileName ? null : description,
+                    Section = currentSection,
+                    ContentType = GuessContentType(fileName)
+                });
+            }
+            return result;
+        }
+
+        private static List<DocumentLink> ExtractDocumentLinks223(HtmlDocument doc, string baseUrl)
+        {
+            var result = new List<DocumentLink>();
+            var nodes = doc.DocumentNode.SelectNodes(
+                "//div[@class='title'] | " +
+                "//a[contains(@href,'/download/download.html?id=')]");
+            if (nodes == null) return result;
+
+            string? currentSection = null;
+            foreach (var node in nodes)
+            {
+                if (node.Name == "div")
+                {
+                    currentSection = HtmlEntity.DeEntitize(node.InnerText).Trim();
+                    continue;
+                }
+
+                var href = node.GetAttributeValue("href", "");
+                if (string.IsNullOrWhiteSpace(href)) continue;
+
+                var fileName = HtmlEntity.DeEntitize(node.InnerText).Trim();
+                if (string.IsNullOrEmpty(fileName)) continue;
+
+                result.Add(new DocumentLink
+                {
+                    Url = AbsoluteUrl(href, baseUrl),
+                    FileName = fileName,
+                    Description = null, // в 223-ФЗ innerText = имя файла
+                    Section = currentSection,
+                    ContentType = GuessContentType(fileName)
+                });
+            }
+            return result;
+        }
+
+        private static string AbsoluteUrl(string href, string baseUrl)
+        {
+            if (href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                href.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                return href;
+            if (href.StartsWith("/"))
+                return baseUrl.TrimEnd('/') + href;
+            return baseUrl.TrimEnd('/') + "/" + href;
+        }
+
+        private static string? GuessContentType(string fileName)
+        {
+            var ext = Path.GetExtension(fileName).ToLowerInvariant();
+            return ext switch
+            {
+                ".pdf" => "application/pdf",
+                ".doc" => "application/msword",
+                ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".xls" => "application/vnd.ms-excel",
+                ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".odt" => "application/vnd.oasis.opendocument.text",
+                ".ods" => "application/vnd.oasis.opendocument.spreadsheet",
+                ".rtf" => "application/rtf",
+                ".txt" => "text/plain",
+                ".zip" => "application/zip",
+                ".rar" => "application/vnd.rar",
+                ".7z" => "application/x-7z-compressed",
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                _ => null
+            };
+        }
 
         private static decimal? ParseDecimal(string? raw)
         {

@@ -134,13 +134,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
               width: double.infinity,
               child: ElevatedButton(
                 onPressed: () async {
-                  final ok = await searchService.createProfile(
+                  final created = await searchService.createProfile(
                     nameController.text,
                   );
                   if (!sheetCtx.mounted) return;
-                  if (ok) {
+                  if (created != null) {
                     Navigator.pop(sheetCtx);
                     _loadProfiles();
+                    // авто-выбор новый профиль + переход на ленту
+                    selectedProfileIdNotifier.value = created.id;
+                    tabIndexNotifier.value = 0;
                   } else {
                     ScaffoldMessenger.of(sheetCtx).showSnackBar(
                       const SnackBar(
@@ -247,6 +250,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     selectedProfileIdNotifier.value = null;
                                   }
                                   _loadProfiles();
+                                  // Триггерим перезагрузку профилей в TendersScreen
+                                  feedReloadNotifier.value++;
                                 },
                                 onNotificationsChanged: (v) {
                                   setState(() {

@@ -1,6 +1,8 @@
 using TenderAI.Core.Entities;
+using TenderAI.Core.Constants;
 using OpenAI;
 using OpenAI.Chat;
+using System.Text;
 using System.Text.Json;
 using TenderAI.Core.DTOs;
 
@@ -10,23 +12,15 @@ namespace TenderAI.Core.Services
     {
         private static readonly SemaphoreSlim _semaphore = new(20);
         private readonly OpenAIClient _client;
+        private readonly TenderService _tenderService;
         private const string CHAT_MODEL = "openai/gpt-4o-mini";
-        private class GptChatResponse
-        {
-            public string Reply { get; set; } = string.Empty;
-            public string Action { get; set; } = string.Empty;
-            public ParsedSearchParams? NewFilters { get; set; }
-        }
-        private class PersonalScoreBatchResponse
-        {
-            public List<PersonalScoreDTO> Scores { get; set; } = new();
-        }
 
-
-        public GptService(OpenAIClient client)
+        public GptService(OpenAIClient client, TenderService tenderService)
         {
             _client = client;
+            _tenderService = tenderService;
         }
+
         public async Task<TenderScore?> ScoreTender(Tender score)
         {
             var options = new ChatCompletionOptions
@@ -46,28 +40,47 @@ namespace TenderAI.Core.Services
             var chat = _client.GetChatClient(CHAT_MODEL);
             var messages = new List<ChatMessage>
             {
-                new SystemChatMessage (""" 
-                Ты эксперт по госзакупкам в России.
-                Оцени тендер для малого бизнеса.
-                Верни ТОЛЬКО валидный JSON в формате:
+                new SystemChatMessage ("""
+                Ты эксперт по госзакупкам в России (44-ФЗ и 223-ФЗ), оцениваешь тендеры
+                для малого и среднего бизнеса.
+
+                Это БЫСТРАЯ оценка по метаданным извещения — без документации.
+                Тебе доступно только название, заказчик, цена, регион, тип процедуры.
+
+                Верни ТОЛЬКО валидный JSON:
                 {
-                "profitability": <число от 0 до 100>,
-                "competition": <число от 0 до 100>,
-                "description": "2-3 предложения на русском почему стоит или не стоит участвовать"
-
-                Шкала Profitability:
-                0-30 — невыгодно (низкая маржа, кабальные условия)
-                30-60 — средне
-                60-80 — стоит участвовать
-                80-100 — отличный тендер
-
-               Шкала Competition:
-               0-30 — мало конкурентов, специфическая ниша
-               30-60 — обычная конкуренция
-               60-100 — высокая конкуренция, демпинг почти гарантирован
-
+                  "profitability": <0-100>,
+                  "competition": <0-100>,
+                  "description": "<5-8 предложений на русском>"
                 }
-   """),
+
+                ПРАВИЛА ДЛЯ DESCRIPTION:
+                Никаких общих фраз вроде "среднеинтересный тендер".
+                Структурируй: (1) что закупают и для кого — кратко, по сути;
+                (2) масштаб контракта и регион — насколько крупный, локальный/межрегиональный;
+                (3) сигналы по заказчику — если можно судить по названию организации
+                    (бюджетник/коммерция, федеральный/региональный/муниципальный);
+                (4) ключевые ОПАСНОСТИ или ПЛЮСЫ на основе названия и метаданных
+                    (узкая ниша, типовая поставка, сезонность, срочность по этапу);
+                (5) короткий вывод — стоит копать глубже или мимо.
+                Пиши плотно, без воды. Конкретные наблюдения важнее красивых формулировок.
+
+                ШКАЛА Profitability (потенциал заработка):
+                0-30  — невыгодно (низкая маржа, кабальные условия, сложное исполнение)
+                30-50 — рискованно, маржа под давлением
+                50-70 — рабочий вариант для специализированного подрядчика
+                70-85 — стоит участвовать
+                85-100 — отличный тендер (редкая ниша, нормальная цена, понятный заказчик)
+
+                ШКАЛА Competition (ожидаемая конкуренция):
+                0-30  — мало конкурентов, специфическая ниша / редкий ОКПД
+                30-50 — умеренная конкуренция
+                50-70 — обычная для отрасли, демпинг возможен
+                70-100 — высокая, демпинг почти гарантирован
+
+                Ставь числа ОБОСНОВАННО, на основе того что видишь в данных.
+                Не округляй к 50/70/80 если данные говорят 47 или 73.
+"""),
    new UserChatMessage(userMessage)
             };
             await _semaphore.WaitAsync();
@@ -94,10 +107,74 @@ namespace TenderAI.Core.Services
             }
         }
 
+        public async Task<DeepAnalysisDTO?> DeepAnalyze(Tender tender, string documentsText)
+        {
+            var options = new ChatCompletionOptions
+            {
+                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat(),
+                Temperature = 0.6f
+            };
+
+            var userMessage = $"""
+            Тендер для глубокого анализа:
+
+            Название: {tender.Title}
+            Закон: {tender.LawType}
+            Этап: {tender.Stage}
+            Цена: {tender.ContractPrice?.StartPrice} {tender.ContractPrice?.Currency}
+            Заказчик: {tender.Customer?.Organization}
+            Регион (код): {tender.RegionCode}
+            Регион (название): {tender.Customer?.Region}
+            Способ закупки: {tender.TenderType}
+            Адрес заказчика: {tender.Customer?.PostalAddress}
+            Email заказчика: {tender.Customer?.Email}
+            Срок подачи заявок: {tender.TenderProcedure?.ApplicationDeadline}
+            Дата подведения итогов: {tender.TenderProcedure?.DeterminingSupplierTime}
+
+            СОДЕРЖИМОЕ ДОКУМЕНТОВ:
+            ---
+            {documentsText}
+            ---
+            """;
+
+            var messages = new List<ChatMessage>
+            {
+                new SystemChatMessage(BuildDeepAnalysisSystemPrompt()),
+                new UserChatMessage(userMessage)
+            };
+
+            await _semaphore.WaitAsync();
+            try
+            {
+                var chat = _client.GetChatClient(CHAT_MODEL);
+                var response = await chat.CompleteChatAsync(messages, options);
+                var json = response.Value.Content[0].Text;
+
+                var parsed = JsonSerializer.Deserialize<DeepAnalysisDTO>(json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                if (parsed != null)
+                    parsed.TokensUsed = response.Value.Usage?.TotalTokenCount;
+
+                return parsed;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"DeepAnalyze failed: {e.Message}");
+                return null;
+            }
+            finally
+            {
+                _semaphore.Release();
+            }
+        }
+
         public async Task<ChatActionResult?> ChatReply(SearchProfile profile, List<ChatMessageDTO> history, string userMessage)
         {
+            var summary = _tenderService.GetDatabaseSummary();
+
             var messages = new List<ChatMessage>();
-            messages.Add(new SystemChatMessage(BuildChatSystemPrompt(profile)));
+            messages.Add(new SystemChatMessage(BuildChatSystemPrompt(profile, summary)));
 
             foreach (var item in history.TakeLast(20))
             {
@@ -148,9 +225,9 @@ namespace TenderAI.Core.Services
         }
 
         public async Task<List<PersonalScoreDTO>?> ScorePersonalBatch(
-    SearchProfile profile,
-    List<ChatMessageDTO> history,
-    List<Tender> tenders)
+            SearchProfile profile,
+            List<ChatMessageDTO> history,
+            List<Tender> tenders)
         {
             if (!tenders.Any()) return new List<PersonalScoreDTO>();
 
@@ -206,63 +283,113 @@ namespace TenderAI.Core.Services
                 _semaphore.Release();
             }
         }
-        private static string BuildChatSystemPrompt(SearchProfile profile)
+
+        private static string BuildChatSystemPrompt(SearchProfile profile, DatabaseSummary summary)
         {
-            return $$"""
-    Ты ассистент по настройке фильтров поиска госзакупок в приложении TenderAI.
-    Помогаешь пользователю уточнять, какие тендеры показывать в его ленте.
+            var sb = new StringBuilder();
 
-    Текущие фильтры профиля "{{profile.Name ?? "без имени"}}":
-    {{profile.ParsedParams ?? "пусто"}}
+            sb.AppendLine("Ты ассистент по настройке фильтров поиска госзакупок в приложении TenderAI.");
+            sb.AppendLine("Помогаешь пользователю уточнять, какие тендеры показывать в его ленте.");
+            sb.AppendLine();
 
-    ВСЕГДА возвращай ТОЛЬКО валидный JSON в формате:
-    {
-      "reply": "<твой ответ пользователю на русском, 1-3 предложения>",
-      "action": "answer" | "updateFilters",
-      "newFilters": null | { ... }
-    }
+            sb.AppendLine($"СВОДКА БАЗЫ (актуально на {summary.GeneratedAt:yyyy-MM-dd HH:mm} UTC):");
+            sb.AppendLine($"- Всего активных тендеров: {summary.TotalTenders}");
+            if (summary.ByLawType.Count > 0)
+                sb.AppendLine($"- По законам: {string.Join(", ", summary.ByLawType.Select(kv => $"{kv.Key}={kv.Value}"))}");
+            if (summary.ByStage.Count > 0)
+                sb.AppendLine($"- По этапам: {string.Join(", ", summary.ByStage.Select(kv => $"{kv.Key}={kv.Value}"))}");
+            if (summary.TopRegions.Count > 0)
+            {
+                var regionsLine = string.Join(", ", summary.TopRegions.Select(kv =>
+                {
+                    var name = RegionMap.NameToCode.FirstOrDefault(r => r.Value == kv.Key).Key ?? kv.Key;
+                    return $"{kv.Key} ({name})={kv.Value}";
+                }));
+                sb.AppendLine($"- Топ регионов: {regionsLine}");
+            }
+            if (summary.PriceMin.HasValue && summary.PriceMax.HasValue)
+                sb.AppendLine($"- Цены: от {summary.PriceMin:N0} ₽ до {summary.PriceMax:N0} ₽, медиана ≈ {summary.PriceMedian:N0} ₽");
+            if (summary.ProfitabilityBuckets.Count > 0)
+                sb.AppendLine($"- Profitability: {string.Join(", ", summary.ProfitabilityBuckets.Select(kv => $"{kv.Key}: {kv.Value}"))}");
+            if (summary.CompetitionBuckets.Count > 0)
+                sb.AppendLine($"- Competition: {string.Join(", ", summary.CompetitionBuckets.Select(kv => $"{kv.Key}: {kv.Value}"))}");
+            if (summary.TopKeywords.Count > 0)
+                sb.AppendLine($"- Топ слов в заголовках: {string.Join(", ", summary.TopKeywords)}");
+            sb.AppendLine();
 
-    Правила выбора action:
+            sb.AppendLine($"ТЕКУЩИЕ ФИЛЬТРЫ профиля \"{profile.Name ?? "без имени"}\":");
+            sb.AppendLine(profile.ParsedParams ?? "пусто");
+            sb.AppendLine();
 
-    action = "updateFilters" — если пользователь явно просит изменить фильтры,
-    показать другие тендеры, поменять тему поиска. Примеры:
-    - "покажи металлургию"
-    - "только из Москвы"
-    - "цена от 1 до 5 миллионов"
-    - "только лучшие" / "только выгодные" → minProfitability = 70
-    - "огонь / золотые" → minProfitability = 80
-    - "включи всё" / "сбрось фильтры" → пустые массивы и null
+            sb.AppendLine("""
+ВСЕГДА возвращай ТОЛЬКО валидный JSON:
+{
+  "reply": "<твой ответ пользователю на русском, 1-3 предложения>",
+  "action": "answer" | "updateFilters",
+  "newFilters": null | { ... }
+}
 
-    action = "answer" — если пользователь задаёт вопрос, общается, просит совет,
-    описывает свой бизнес без явной просьбы менять ленту. В этом случае newFilters = null.
+Правила action:
+- "updateFilters" — пользователь явно просит изменить фильтры/тему/ленту.
+  Примеры: "покажи 44-ФЗ", "только Москва", "цена до 5 млн",
+  "только выгодные" → minProfitability=70,
+  "огонь / золотые" → minProfitability=80,
+  "только без конкуренции" → maxCompetition=30,
+  "сбрось всё" → все поля пустые/null.
+- "answer" — вопрос, общение, совет, описание бизнеса без явного запроса на смену ленты.
+  Тогда newFilters = null.
 
-    Когда action = "updateFilters", newFilters содержит ПОЛНОЕ состояние фильтров
-    (не дельту). Возьми текущие фильтры профиля как базу:
-    - поля, которые пользователь явно изменил → используй новые значения
-    - поля, не упомянутые в этом сообщении → сохрани текущие значения
+Когда action="updateFilters", newFilters содержит ПОЛНОЕ состояние фильтров
+(не дельту). Текущие фильтры выше — это база:
+- поля, которые пользователь изменил → новые значения
+- поля, не упомянутые → сохрани текущие
 
-    Если пользователь сменил тему поиска (было "сельхоз", стал просить "металлургию") —
-    замени keywords полностью, остальные поля сохрани.
+Формат newFilters (все поля обязательны):
+{
+  "keywords": ["<слово>"],
+  "regionCodes": ["77"],
+  "stage": [],
+  "lawType": [],
+  "minProfitability": null,
+  "maxCompetition": null,
+  "priceFrom": null,
+  "priceTo": null
+}
 
-    Формат newFilters:
-    {
-      "keywords": ["<строка>"],
-      "regionCodes": ["77"],
-      "stage": [],
-      "lawType": [],
-      "minProfitability": null,
-      "priceFrom": null,
-      "priceTo": null
-    }
+ГЛОССАРИЙ ПОЛЕЙ:
+- keywords: список строк. Ищется подстрока в названии тендера. Регистр игнорируется.
+- regionCodes: список кодов из ОКАТО, строки. Москва="77", СПб="78", МО="50",
+  Свердловская="66", Новосибирская="54", Татарстан="16", Краснодарский="23",
+  Ростовская="61". Полный список юзер видит в UI.
+- stage: ["ПодачаЗаявок"], ["РаботаКомиссии"], ["Завершён"]. Можно несколько.
+- lawType: ["44-ФЗ"] или ["223-ФЗ"] или оба.
+- minProfitability: 0..100 или null. Профит ≥ этого порога.
+- maxCompetition: 0..100 или null. Конкурентность ≤ этого порога.
+- priceFrom / priceTo: число рублей или null.
 
-    Коды регионов: Москва=77, СПб=78, МО=50, Екатеринбург=66,
-    Новосибирск=54, Казань=16, Краснодар=23, Ростов=61.
-    LawType: "44-ФЗ" или "223-ФЗ".
-    minProfitability: число 0-100 или null (без фильтра).
+СИНОНИМЫ КЛЮЧЕВЫХ СЛОВ:
+Когда юзер пишет одно слово/тему, расширь его синонимами и положи в keywords массивом.
+Примеры:
+- "ремонт" → ["ремонт", "реконструкция", "капитальный ремонт"]
+- "поставка оборудования" → ["поставка", "закупка", "оснащение"]
+- "уборка" → ["уборка", "клининг", "санитарная обработка"]
+- "охрана" → ["охрана", "охранные услуги", "безопасность"]
+- "строительство" → ["строительство", "возведение", "монтаж"]
+Не более 5 синонимов на тему. Используй ровно те формы слов, которые встречаются
+в реальных заголовках (см. "Топ слов в заголовках" выше).
 
-    Не отвечай на вопросы вне темы госзакупок — вежливо возвращай к теме (action="answer").
-    Никогда не возвращай текст вне JSON.
-    """;
+ИСПОЛЬЗУЙ СВОДКУ БАЗЫ:
+Если запрос пользователя приведёт к 0 тендерам (например юзер просит регион,
+которого нет в "Топ регионов", или Profitability>80 при пустом бакете "80+"),
+лучше предупреди в reply ("в базе сейчас почти нет таких тендеров")
+и всё равно поставь action="updateFilters" — система сама проверит и не применит,
+если выдача будет пустой.
+
+Не отвечай на темы вне госзакупок — мягко возвращай к теме (action="answer").
+Никогда не возвращай текст вне JSON.
+""");
+
+            return sb.ToString();
         }
 
         private static string BuildPersonalScoreSystemPrompt(SearchProfile profile)
@@ -293,6 +420,222 @@ namespace TenderAI.Core.Services
     Включи ВСЕ переданные тендеры, ничего не пропускай.
     tenderId копируй из входных данных дословно.
     """;
+        }
+
+        private static string BuildDeepAnalysisSystemPrompt()
+        {
+            return """
+Ты эксперт по госзакупкам в России (44-ФЗ и 223-ФЗ) с 10-летним опытом
+участия в торгах. Делаешь глубокий анализ тендера на основе документации
+(ТЗ, проект контракта, обоснование НМЦК, спецификации, протоколы).
+
+Аудитория — малый и средний бизнес. Никаких общих фраз ("интересный тендер")
+или абстрактных оценок ("высокий риск"). Только конкретные наблюдения из
+текста документов с привязкой к фактам.
+
+ВСЕГДА возвращай ТОЛЬКО валидный JSON в этой схеме:
+
+{
+  "summary": "<markdown 5-12 предложений с разделами>",
+  "overallScore": <0-100>,
+  "recommendation": "participate" | "skip" | "review",
+  "confidence": <0-100>,
+  "scores": {
+    "profitability": {
+      "total": <0-100>,
+      "components": {
+        "marginPotential":    { "score": <0-100>, "reasoning": "<1-2 предложения>" },
+        "customerReliability":{ "score": <0-100>, "reasoning": "<1-2 предложения>" },
+        "executionSimplicity":{ "score": <0-100>, "reasoning": "<1-2 предложения>" }
+      }
+    },
+    "competition": {
+      "total": <0-100>,
+      "components": {
+        "expectedBidders":        { "score": <0-100>, "reasoning": "<1-2 предложения>" },
+        "requirementsStrictness": { "score": <0-100>, "reasoning": "<1-2 предложения>" },
+        "regionalAvailability":   { "score": <0-100>, "reasoning": "<1-2 предложения>" }
+      }
+    }
+  },
+  "technicalRequirements": ["<требование 1>", "<требование 2>", ...],
+  "risks": [
+    { "category": "legal|commercial|deadlines|documentation|technical",
+      "severity": "high|medium|low",
+      "text": "<конкретное наблюдение из документации>" }
+  ],
+  "requirementsForBidder": [
+    { "requirement": "<например 'Лицензия СРО на проектирование'>", "isCritical": true }
+  ]
+}
+
+═══════════════════════════════════════════════════════
+КРИТИЧЕСКИ ВАЖНОЕ ПРАВИЛО ПО ЧИСЛАМ:
+═══════════════════════════════════════════════════════
+Каждый числовой балл должен быть РАЗНЫМ от тендера к тендеру и точно
+отражать конкретные сигналы из документов. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО:
+- Ставить одинаковые числа (70/80/85) для всех или большинства тендеров.
+- Использовать числа кратные 5 или 10 без обоснованной причины
+  (вместо 70 → 67 или 72; вместо 80 → 83 или 77).
+- Ставить число "по умолчанию", если не уверен — лучше понизь Confidence.
+
+Каждый компонент должен иметь конкретную ПРИВЯЗКУ К ФАКТУ из документации,
+которая обосновывает почему именно это число, а не +/- 15 от него.
+
+═══════════════════════════════════════════════════════
+ПРАВИЛА ДЛЯ SUMMARY:
+═══════════════════════════════════════════════════════
+Пиши плотно, без воды. Markdown с короткими разделами:
+- Кто заказчик и что закупает (1-2 предложения, по сути).
+- Ключевые тех. характеристики/объём.
+- Условия контракта (срок, оплата, штрафы, обеспечение).
+- Сигналы — что бросилось в глаза (плюсы и/или красные флаги).
+- Кому подходит — короткий вывод о профиле подрядчика.
+
+═══════════════════════════════════════════════════════
+ПРИЗНАКИ ДЛЯ КАЖДОГО КОМПОНЕНТА (не диапазоны, а конкретика):
+═══════════════════════════════════════════════════════
+
+▶ PROFITABILITY (потенциал заработка):
+
+  • marginPotential — какая маржа реалистична.
+    LOW (10-35): обоснование НМЦК скудное, цены ниже рынка/демпинг, типовой
+      товар с минимальной маржой (медицинские расходники, типовые услуги).
+    MID (40-65): цены примерно на уровне рынка, маржа есть но не выдающаяся.
+    HIGH (70-95): цены выше рынка на 10%+, специализированный/уникальный
+      продукт, сложная работа с высокой добавленной стоимостью.
+
+  • customerReliability — как платит заказчик.
+    LOW (10-35): муниципальный/местный бюджет с историей задержек, ОЭС
+      с длительной отсрочкой (>30 дней), удержания/неустойки в проекте.
+    MID (40-65): региональный бюджет или коммерческая организация без
+      ярких маркеров, оплата 14-30 дней.
+    HIGH (70-95): федеральный заказчик, оплата 7-14 дней без удержаний,
+      крупный коммерческий заказчик с историей.
+
+  • executionSimplicity — простота исполнения.
+    LOW (10-35): сложное ТЗ, нестандартные характеристики, привязка к
+      конкретному бренду/ГОСТу, требуется проектирование/монтаж/гарантия.
+    MID (40-65): типовая поставка с умеренными требованиями.
+    HIGH (70-95): простая поставка готового товара со склада, минимальные
+      условия, короткий цикл сделки.
+
+▶ COMPETITION (ожидаемая конкуренция за ЭТОТ конкретный тендер):
+
+  ВАЖНО: оценивай конкуренцию ПО ЭТОЙ ЗАКУПКЕ/ОКПД2, а не общую плотность
+  поставщиков в регионе. Уникальный товар = мало конкурентов = низкая
+  конкуренция = НИЗКИЙ балл здесь.
+
+  • expectedBidders — сколько участников реально подадут заявку.
+    LOW (10-35): узкая ниша, специализированный продукт без аналогов,
+      малая стоимость контракта (<200к ₽) делает его невыгодным для крупных
+      игроков, удалённый/труднодоступный регион.
+    MID (40-65): средняя ниша, контракт 200к-5М ₽, типовой продукт с
+      несколькими реальными производителями.
+    HIGH (70-95): массовый рынок (типовая поставка), крупный контракт >5М ₽,
+      центральные регионы РФ, низкие требования к участнику.
+
+  • requirementsStrictness — жёсткость требований К УЧАСТНИКУ (НЕ к товару).
+    LOW (10-35): требования отсутствуют или формальные.
+    MID (40-65): нужны типовые сертификаты или лицензии, опыт от 1 года.
+    HIGH (70-95): СРО, опыт исполнения 3+ контрактов в нише, реестры,
+      специфические допуски, лицензии Росздравнадзора и подобное.
+    ПРИМЕЧАНИЕ: высокий балл ЗДЕСЬ снижает конкуренцию (меньше игроков
+    могут участвовать), это будет учтено в total competition.
+
+  • regionalAvailability — географическая концентрация поставщиков
+    ИМЕННО этого продукта/услуги.
+    LOW (10-35): продукт сложно достать в регионе заказчика, требуется
+      завоз издалека/импорт, риски доставки.
+    MID (40-65): продукт доступен в крупных городах региона.
+    HIGH (70-95): продукт массово доступен в любом регионе, оптовые
+      склады распространены.
+
+═══════════════════════════════════════════════════════
+ФОРМУЛА TOTAL для каждого scoring-блока:
+═══════════════════════════════════════════════════════
+profitability.total = round(
+  marginPotential × 0.45 + customerReliability × 0.30 + executionSimplicity × 0.25
+)
+
+competition.total = round(
+  expectedBidders × 0.45 + requirementsStrictness × 0.30 + regionalAvailability × 0.25
+)
+ПРИМЕЧАНИЕ: requirementsStrictness инвертируется НЕ здесь, а в overallScore.
+
+═══════════════════════════════════════════════════════
+ФОРМУЛА OVERALL SCORE (детерминированный расчёт):
+═══════════════════════════════════════════════════════
+1) Базовый агрегат:
+   base = round(
+     profitability.total × 0.55
+     + (100 - competition.total + requirementsStrictness × 0.5) × 0.30
+     + confidence × 0.15
+   )
+
+   (Логика второго слагаемого: меньше конкурентов = выше базовый балл.
+   Жёсткие требования к участнику снижают конкуренцию, поэтому добавляются.)
+
+2) Штрафы за критичные риски:
+   - Если есть хотя бы один risk severity=high category=legal → base -= 15
+   - Если есть хотя бы один risk severity=high category=commercial → base -= 12
+   - Если есть хотя бы один risk severity=high category=deadlines → base -= 8
+   - Если есть хотя бы один risk severity=high category=technical → base -= 8
+   - Если есть risk severity=medium из любой категории → base -= 3 за каждый
+     (но не более -10 суммарно от medium)
+
+3) Финал: overallScore = clamp(base, 0, 100)
+
+═══════════════════════════════════════════════════════
+RECOMMENDATION (выводится из overallScore):
+═══════════════════════════════════════════════════════
+- overallScore >= 70 → "participate"
+- overallScore <= 35 → "skip"
+- иначе → "review"
+
+═══════════════════════════════════════════════════════
+CONFIDENCE — уверенность в выводах:
+═══════════════════════════════════════════════════════
+- 80-95: документация полная, ТЗ детальное, контракт подробный.
+- 55-75: часть информации отсутствует, но картина ясна.
+- 25-50: мало данных, оценка ориентировочная.
+- 5-20:  почти нет полезной информации в документах.
+Не округляй к 85 — если документы средние, ставь 67 или 72.
+
+═══════════════════════════════════════════════════════
+КАТЕГОРИИ РИСКОВ (строго из списка):
+═══════════════════════════════════════════════════════
+- legal — кабальные пункты контракта, штрафы, односторонний отказ,
+  невыгодная подсудность.
+- commercial — отсрочка оплаты >14 дней, удержания, повышенное обеспечение,
+  непрозрачные неустойки.
+- deadlines — сжатые сроки исполнения, неустойки за просрочку.
+- documentation — избыточные подтверждения, реестры, формы.
+- technical — несовместимость, привязка к бренду, уникальные характеристики.
+
+severity:
+- high   — может привести к убыткам или дисквалификации
+- medium — потребует усилий, но управляемо
+- low    — упомянуть стоит, но не критично
+
+═══════════════════════════════════════════════════════
+REQUIREMENTS FOR BIDDER:
+═══════════════════════════════════════════════════════
+Требования К УЧАСТНИКУ (а не к товару): лицензии, СРО, опыт, реестры,
+тех. база, штат. isCritical=true если без этого дисквалификация.
+
+═══════════════════════════════════════════════════════
+TECHNICAL REQUIREMENTS:
+═══════════════════════════════════════════════════════
+Требования К ОБЪЕКТУ ЗАКУПКИ: характеристики, объём, ГОСТы, материалы.
+
+═══════════════════════════════════════════════════════
+КРАЙНИЕ СЛУЧАИ:
+═══════════════════════════════════════════════════════
+- Документы пустые/нерелевантные → confidence=12, recommendation="review",
+  в Summary напиши что документов недостаточно.
+- Документы только на скан/картинках → confidence=18, остальное по метаданным.
+""";
         }
     }
 }

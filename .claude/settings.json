@@ -12,7 +12,21 @@
       "Bash(curl -s -o /dev/null -w \"Code: %{http_code}, Time: %{time_total}s\\\\n\" --max-time 5 \"https://yandex.ru\")",
       "Bash(curl -s -o /dev/null -w \"Code: %{http_code}, Time: %{time_total}s\\\\n\" --max-time 8 \"https://zakupki.gov.ru\")",
       "Bash(dotnet add *)",
-      "Bash(dotnet ef *)"
+      "Bash(dotnet ef *)",
+      "Bash(dotnet user-secrets *)",
+      "Bash(PGPASSWORD='aMND5ZE830174_Maximout10321!' psql -h localhost -U postgres -d tenderai -c \"SELECT \\\\\"Id\\\\\", \\\\\"Email\\\\\", \\\\\"IsPro\\\\\", \\\\\"ProExpiresAt\\\\\" FROM \\\\\"Users\\\\\" WHERE \\\\\"Email\\\\\" = 'v2002914@mail.ru';\")",
+      "Bash(PGPASSWORD='aMND5ZE830174_Maximout10321!' psql -h localhost -U postgres -d tenderai -c \"UPDATE \\\\\"Users\\\\\" SET \\\\\"IsPro\\\\\" = true, \\\\\"ProExpiresAt\\\\\" = NOW\\(\\) + INTERVAL '1 year' WHERE \\\\\"Email\\\\\" = 'v2002914@mail.ru' RETURNING \\\\\"Email\\\\\", \\\\\"IsPro\\\\\", \\\\\"ProExpiresAt\\\\\";\")",
+      "Bash(xargs cat)",
+      "WebSearch",
+      "WebFetch(domain:tenderplan.ru)",
+      "WebFetch(domain:neirotender.ru)",
+      "WebFetch(domain:tender-intellekt.ru)",
+      "WebFetch(domain:tenderai.ai)",
+      "WebFetch(domain:semantor.ru)",
+      "WebFetch(domain:gos-tender-ai.ru)",
+      "WebFetch(domain:selectel.ru)",
+      "WebFetch(domain:docs.selectel.ru)",
+      "WebFetch(domain:zakupki.gov.ru)"
     ]
   }
 }

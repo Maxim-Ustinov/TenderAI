@@ -1,0 +1,250 @@
+using Microsoft.AspNetCore.Mvc;
+using TenderAI.Core.Entities;
+using TenderAI.Core.Interfaces;
+using TenderAI.Core.Services;
+using TenderAI.Infrastructure.ExternalServices;
+
+[ApiController]
+[Route("api/_debug/html")]
+public class HtmlDebugController : ControllerBase
+{
+    private readonly IWebHostEnvironment _env;
+    private readonly ILogger<HtmlDebugController> _log;
+    private readonly HtmlParser _parser;
+
+    public HtmlDebugController(IWebHostEnvironment env, ILogger<HtmlDebugController> log, HtmlParser parser)
+    {
+        _env = env;
+        _log = log;
+        _parser = parser;
+    }
+
+    // GET /api/_debug/html/extract-docs?file=zakupki_223&lawType=223-ФЗ
+    // Читает /tmp/{file}.html, прогоняет через ExtractDocumentLinks, возвращает список
+    [HttpGet("extract-docs")]
+    public IActionResult ExtractDocs([FromQuery] string file, [FromQuery] string lawType)
+    {
+        if (!_env.IsDevelopment()) return NotFound();
+        if (string.IsNullOrWhiteSpace(file) || file.Contains('/') || file.Contains('\\') || file.Contains(".."))
+            return BadRequest(new { error = "invalid file" });
+
+        var path = $"/tmp/{file}.html";
+        if (!System.IO.File.Exists(path)) return NotFound(new { error = $"{path} not found" });
+
+        var html = System.IO.File.ReadAllText(path);
+        var links = _parser.ExtractDocumentLinks(html, lawType);
+        return Ok(new { count = links.Count, links });
+    }
+
+    // GET /api/_debug/html/fetch?url=...&saveAs=zakupki_223
+    // Качает страницу с zakupki и сохраняет в /tmp/{saveAs}.html
+    [HttpGet("fetch")]
+    public async Task<IActionResult> Fetch([FromQuery] string url, [FromQuery] string saveAs, CancellationToken ct)
+    {
+        if (!_env.IsDevelopment()) return NotFound();
+        if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(saveAs))
+            return BadRequest(new { error = "url and saveAs required" });
+
+        // saveAs — простое имя без слэшей чтоб не вырваться из /tmp
+        if (saveAs.Contains('/') || saveAs.Contains('\\') || saveAs.Contains(".."))
+            return BadRequest(new { error = "invalid saveAs" });
+
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            http.DefaultRequestHeaders.Add("User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+
+            var html = await http.GetStringAsync(url, ct);
+            var path = $"/tmp/{saveAs}.html";
+            await System.IO.File.WriteAllTextAsync(path, html, ct);
+
+            return Ok(new { path, length = html.Length, url });
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "fetch-html failed for {Url}", url);
+            return StatusCode(500, new { error = ex.Message, type = ex.GetType().Name });
+        }
+    }
+
+    // POST /api/_debug/html/download-and-extract?file=zakupki_223&lawType=223-ФЗ&take=2
+    // End-to-end: читает локальный HTML → извлекает ссылки → скачивает первые N файлов в S3 →
+    // извлекает текст → возвращает сводку (preview первых 500 символов каждого файла).
+    [HttpPost("download-and-extract")]
+    public async Task<IActionResult> DownloadAndExtract(
+        [FromQuery] string file,
+        [FromQuery] string lawType,
+        [FromQuery] int take,
+        [FromServices] IDocumentDownloader downloader,
+        [FromServices] IDocumentTextExtractor extractor,
+        [FromServices] IAttachmentStorage storage,
+        CancellationToken ct)
+    {
+        if (!_env.IsDevelopment()) return NotFound();
+        if (string.IsNullOrWhiteSpace(file) || file.Contains('/') || file.Contains('\\') || file.Contains(".."))
+            return BadRequest(new { error = "invalid file" });
+        if (take <= 0 || take > 5) take = 2;
+
+        var path = $"/tmp/{file}.html";
+        if (!System.IO.File.Exists(path)) return NotFound(new { error = $"{path} not found" });
+
+        var html = await System.IO.File.ReadAllTextAsync(path, ct);
+        var links = _parser.ExtractDocumentLinks(html, lawType);
+        var picked = links.Take(take).ToList();
+
+        var fakeTenderId = Guid.NewGuid();
+        var results = new List<object>();
+        var hashes = new List<string>();
+
+        foreach (var link in picked)
+        {
+            var dl = await downloader.DownloadAndStoreAsync(link.Url, fakeTenderId, link.FileName, link.ContentType, ct);
+            if (dl == null)
+            {
+                results.Add(new { link.FileName, status = "download_failed" });
+                continue;
+            }
+            hashes.Add(dl.FileHash);
+
+            byte[] bytes;
+            using (var s = await storage.DownloadAsync(dl.S3Key, ct))
+            using (var ms = new MemoryStream())
+            {
+                await s.CopyToAsync(ms, ct);
+                bytes = ms.ToArray();
+            }
+
+            var ext = extractor.Extract(bytes, dl.FileName);
+
+            await storage.DeleteAsync(dl.S3Key, ct);
+
+            results.Add(new
+            {
+                link.FileName,
+                link.Section,
+                link.Description,
+                fileSize = dl.FileSize,
+                contentType = dl.ContentType,
+                fileHash = dl.FileHash,
+                pageCount = ext.PageCount,
+                ocrNeeded = ext.OcrNeeded,
+                skipped = ext.Skipped,
+                skipReason = ext.SkipReason,
+                textLength = ext.Text.Length,
+                textPreview = ext.Text.Length > 500 ? ext.Text[..500] + "..." : ext.Text
+            });
+        }
+
+        var fingerprint = hashes.Count > 0
+            ? AttachmentsFingerprintCalculator.Compute(hashes)
+            : null;
+
+        return Ok(new
+        {
+            totalLinks = links.Count,
+            processed = picked.Count,
+            fingerprint,
+            results
+        });
+    }
+
+    // POST /api/_debug/html/deep-analyze?file=zakupki_223&lawType=223-ФЗ&take=5
+    // End-to-end анализ: HTML → ссылки → скачка N файлов → извлечение текста →
+    // GPT.DeepAnalyze → возврат полного DeepAnalysisDTO. Используется
+    // фиктивный Tender с минимальными полями.
+    [HttpPost("deep-analyze")]
+    public async Task<IActionResult> DeepAnalyze(
+        [FromQuery] string file,
+        [FromQuery] string lawType,
+        [FromQuery] int take,
+        [FromQuery] string? title,
+        [FromQuery] string? customer,
+        [FromServices] IDocumentDownloader downloader,
+        [FromServices] IDocumentTextExtractor extractor,
+        [FromServices] IAttachmentStorage storage,
+        [FromServices] GptService gpt,
+        CancellationToken ct)
+    {
+        if (!_env.IsDevelopment()) return NotFound();
+        if (string.IsNullOrWhiteSpace(file) || file.Contains('/') || file.Contains('\\') || file.Contains(".."))
+            return BadRequest(new { error = "invalid file" });
+        if (take <= 0 || take > 10) take = 5;
+
+        var path = $"/tmp/{file}.html";
+        if (!System.IO.File.Exists(path)) return NotFound(new { error = $"{path} not found" });
+
+        var html = await System.IO.File.ReadAllTextAsync(path, ct);
+        var links = _parser.ExtractDocumentLinks(html, lawType);
+        var picked = links.Take(take).ToList();
+
+        var fakeTenderId = Guid.NewGuid();
+        var combined = new System.Text.StringBuilder();
+        var stats = new List<object>();
+
+        foreach (var link in picked)
+        {
+            var dl = await downloader.DownloadAndStoreAsync(link.Url, fakeTenderId, link.FileName, link.ContentType, ct);
+            if (dl == null)
+            {
+                stats.Add(new { link.FileName, status = "download_failed" });
+                continue;
+            }
+
+            byte[] bytes;
+            using (var s = await storage.DownloadAsync(dl.S3Key, ct))
+            using (var ms = new MemoryStream())
+            {
+                await s.CopyToAsync(ms, ct);
+                bytes = ms.ToArray();
+            }
+
+            var extResult = extractor.Extract(bytes, dl.FileName);
+            await storage.DeleteAsync(dl.S3Key, ct);
+
+            stats.Add(new
+            {
+                link.FileName,
+                link.Section,
+                link.Description,
+                ext = extResult.Skipped ? "skipped" : (extResult.OcrNeeded ? "ocr_needed" : "ok"),
+                chars = extResult.Text.Length
+            });
+
+            if (!string.IsNullOrWhiteSpace(extResult.Text))
+            {
+                combined.AppendLine($"### {link.Section ?? "—"} / {link.FileName}");
+                if (!string.IsNullOrEmpty(link.Description))
+                    combined.AppendLine($"({link.Description})");
+                combined.AppendLine(extResult.Text);
+                combined.AppendLine();
+            }
+        }
+
+        // Лимит итогового текста — 200k символов с обрезанием с конца
+        var documentsText = combined.ToString();
+        const int maxChars = 200_000;
+        if (documentsText.Length > maxChars)
+            documentsText = documentsText[..maxChars];
+
+        // Фиктивный Tender для теста — реальные данные подсунем из query params если переданы
+        var tender = new Tender
+        {
+            Id = fakeTenderId,
+            ExternalId = "debug",
+            Title = title ?? "Test tender",
+            LawType = lawType,
+            Customer = new Customer { Organization = customer }
+        };
+
+        var analysis = await gpt.DeepAnalyze(tender, documentsText);
+
+        return Ok(new
+        {
+            documentsBytes = combined.Length,
+            documentsChars = documentsText.Length,
+            stats,
+            analysis
+        });
+    }
+}

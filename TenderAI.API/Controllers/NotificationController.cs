@@ -1,13 +1,11 @@
 using Microsoft.AspNetCore.Mvc;
-using TenderAI.Core.Services;
-using TenderAI.Core.Entities;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
+using TenderAI.Core.DTOs;
 using TenderAI.Core.Interfaces;
 
 [ApiController]
 [Route("api/notifications")]
-
 [Authorize]
 public class NotificationController : ControllerBase
 {
@@ -16,12 +14,12 @@ public class NotificationController : ControllerBase
     {
         _userRepository = userRepository;
     }
-    [HttpPost("toggle")]
 
-    public IActionResult Toggle([FromBody] bool enabled)
+    [HttpPost("toggle")]
+    public IActionResult Toggle([FromBody] ToggleNotificationsDto dto)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        _userRepository.UpdateNotifications(userId, enabled);
+        _userRepository.UpdateNotifications(userId, dto.Enabled);
         return NoContent();
     }
 }

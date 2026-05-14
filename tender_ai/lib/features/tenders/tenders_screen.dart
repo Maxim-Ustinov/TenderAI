@@ -10,6 +10,7 @@ import 'package:tender_ai/core/services/saved_service.dart';
 import 'package:tender_ai/features/saved/savedTenders_screen.dart';
 import 'package:tender_ai/features/chat/chat_screen.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/core/constants/region_map.dart';
 import 'dart:convert';
 
 import 'package:tender_ai/main.dart';
@@ -38,7 +39,13 @@ class _TendersScreenState extends State<TendersScreen> {
   final keywordsController = TextEditingController();
   final priceFromController = TextEditingController();
   final priceToController = TextEditingController();
-  String? selectedLawType;
+  Set<String> _selectedLawTypes = {};
+  Set<String> _selectedStages = {};
+  Set<String> _selectedRegions = {};
+  int? _minProfitability;
+  int? _maxCompetition;
+
+  static const _stageOptions = ['ПодачаЗаявок', 'РаботаКомиссии', 'Завершён'];
 
   @override
   void initState() {
@@ -46,14 +53,14 @@ class _TendersScreenState extends State<TendersScreen> {
     _loadProfiles();
     selectedProfileIdNotifier.addListener(_onProfileChanged);
     _scrollController.addListener(_onScroll);
-    feedReloadNotifier.addListener(_loadTenders);
+    feedReloadNotifier.addListener(_loadProfiles);
     personalScoresNotifier.addListener(_onScoresChanged);
   }
 
   @override
   void dispose() {
     selectedProfileIdNotifier.removeListener(_onProfileChanged);
-    feedReloadNotifier.removeListener(_loadTenders);
+    feedReloadNotifier.removeListener(_loadProfiles);
     personalScoresNotifier.removeListener(_onScoresChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -74,15 +81,19 @@ class _TendersScreenState extends State<TendersScreen> {
     }
   }
 
-  void _onProfileChanged() {
+  void _onProfileChanged() async {
     final id = selectedProfileIdNotifier.value;
-    if (id == null || profiles.isEmpty) return;
-    final profile = profiles.firstWhere(
-      (p) => p.id == id,
-      orElse: () => profiles.first,
-    );
+    if (id == null) return;
     // scores привязаны к профилю — сбрасываем при переключении
     personalScoresNotifier.value = {};
+    // Если профиля ещё нет в локальном списке (только что создан в другом экране)
+    // — сначала подтягиваем свежий список с бэка.
+    final hasId = profiles.any((p) => p.id == id);
+    if (!hasId) {
+      await _loadProfiles();
+      return;
+    }
+    final profile = profiles.firstWhere((p) => p.id == id);
     setState(() => selectedProfile = profile);
     _loadTenders();
   }
@@ -204,19 +215,36 @@ class _TendersScreenState extends State<TendersScreen> {
       final out = <_ActiveFilter>[];
       if (params.keywords != null) {
         for (final k in params.keywords!) {
-          out.add(_ActiveFilter('kw', k));
+          out.add(_ActiveFilter('kw', k, displayValue: k));
         }
       }
       if (params.priceFrom != null) {
-        out.add(_ActiveFilter('pf', 'от ${_compactPrice(params.priceFrom!)}'));
+        out.add(_ActiveFilter('pf', '', displayValue: 'от ${_compactPrice(params.priceFrom!)}'));
       }
       if (params.priceTo != null) {
-        out.add(_ActiveFilter('pt', 'до ${_compactPrice(params.priceTo!)}'));
+        out.add(_ActiveFilter('pt', '', displayValue: 'до ${_compactPrice(params.priceTo!)}'));
       }
       if (params.lawType != null) {
         for (final l in params.lawType!) {
-          out.add(_ActiveFilter('law', l));
+          out.add(_ActiveFilter('law', l, displayValue: l));
         }
+      }
+      if (params.regionCodes != null) {
+        for (final r in params.regionCodes!) {
+          final name = RegionMap.nameOf(r) ?? r;
+          out.add(_ActiveFilter('region', r, displayValue: name));
+        }
+      }
+      if (params.stage != null) {
+        for (final s in params.stage!) {
+          out.add(_ActiveFilter('stage', s, displayValue: s));
+        }
+      }
+      if (params.minProfitability != null) {
+        out.add(_ActiveFilter('minProf', '', displayValue: 'профит ≥ ${params.minProfitability}'));
+      }
+      if (params.maxCompetition != null) {
+        out.add(_ActiveFilter('maxComp', '', displayValue: 'конкуренция ≤ ${params.maxCompetition}'));
       }
       return out;
     } catch (_) {
@@ -286,9 +314,10 @@ class _TendersScreenState extends State<TendersScreen> {
                     name: p.name ?? 'Без названия',
                     selected: selected,
                     onTap: () {
-                      setState(() => selectedProfile = p);
                       Navigator.pop(ctx);
-                      _loadTenders();
+                      // Глобальный нотифаер — ChatScreen, ProfileScreen и сам
+                      // TendersScreen подписаны на него и обновятся синхронно.
+                      selectedProfileIdNotifier.value = p.id;
                     },
                   );
                 },
@@ -302,6 +331,11 @@ class _TendersScreenState extends State<TendersScreen> {
 
   // ─── Filters bottom sheet ──────────────────────────────────────────────
   void _openFilters() {
+    _selectedLawTypes = {};
+    _selectedStages = {};
+    _selectedRegions = {};
+    _minProfitability = null;
+    _maxCompetition = null;
     if (selectedProfile?.parsedParams != null) {
       try {
         final params = ParsedSearchParams.fromJson(
@@ -310,19 +344,20 @@ class _TendersScreenState extends State<TendersScreen> {
         keywordsController.text = params.keywords?.join(', ') ?? '';
         priceFromController.text = params.priceFrom?.toString() ?? '';
         priceToController.text = params.priceTo?.toString() ?? '';
-        selectedLawType =
-            params.lawType?.isNotEmpty == true ? params.lawType!.first : null;
+        _selectedLawTypes = (params.lawType ?? []).toSet();
+        _selectedStages = (params.stage ?? []).toSet();
+        _selectedRegions = (params.regionCodes ?? []).toSet();
+        _minProfitability = params.minProfitability;
+        _maxCompetition = params.maxCompetition;
       } catch (_) {
         keywordsController.clear();
         priceFromController.clear();
         priceToController.clear();
-        selectedLawType = null;
       }
     } else {
       keywordsController.clear();
       priceFromController.clear();
       priceToController.clear();
-      selectedLawType = null;
     }
 
     showModalBottomSheet(
@@ -341,134 +376,256 @@ class _TendersScreenState extends State<TendersScreen> {
           bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
         ),
         child: StatefulBuilder(
-          builder: (ctx, setModalState) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF444444),
-                    borderRadius: BorderRadius.circular(3),
+          builder: (ctx, setModalState) => SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF444444),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Фильтры',
-                style: TextStyle(
-                  fontFamily: 'Manrope',
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: context.pal.ink,
-                ),
-              ),
-              const SizedBox(height: 16),
-              const _FieldLabel('Ключевые слова'),
-              _DarkField(
-                controller: keywordsController,
-                hint: 'сервер, хранение, оборудование',
-              ),
-              const SizedBox(height: 14),
-              const _FieldLabel('Цена контракта, ₽'),
-              Row(
-                children: [
-                  Expanded(
-                    child: _DarkField(
-                      controller: priceFromController,
-                      hint: 'От',
-                      keyboardType: TextInputType.number,
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Text(
+                      'Фильтры',
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: context.pal.ink,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _DarkField(
-                      controller: priceToController,
-                      hint: 'До',
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              const _FieldLabel('Закон'),
-              Row(
-                children: [
-                  _LawChip(
-                    label: '44-ФЗ',
-                    selected: selectedLawType == '44-ФЗ',
-                    onTap: () => setModalState(
-                      () => selectedLawType =
-                          selectedLawType == '44-ФЗ' ? null : '44-ФЗ',
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _LawChip(
-                    label: '223-ФЗ',
-                    selected: selectedLawType == '223-ФЗ',
-                    onTap: () => setModalState(
-                      () => selectedLawType =
-                          selectedLawType == '223-ФЗ' ? null : '223-ФЗ',
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 22),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(ctx),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () {
+                        setModalState(() {
+                          keywordsController.clear();
+                          priceFromController.clear();
+                          priceToController.clear();
+                          _selectedLawTypes = {};
+                          _selectedStages = {};
+                          _selectedRegions = {};
+                          _minProfitability = null;
+                          _maxCompetition = null;
+                        });
+                      },
                       style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: context.pal.surface,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: context.pal.border),
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 0),
                       ),
                       child: Text(
-                        'Отмена',
+                        'Сбросить',
                         style: TextStyle(
                           fontFamily: 'Manrope',
-                          color: context.pal.ink,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: context.pal.inkDim,
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        await _saveFilters();
-                        if (!ctx.mounted) return;
-                        Navigator.pop(ctx);
-                      },
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: context.pal.accent,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      child: const Text(
-                        'Применить',
-                        style: TextStyle(
-                          fontFamily: 'Manrope',
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const _FieldLabel('Ключевые слова'),
+                _DarkField(
+                  controller: keywordsController,
+                  hint: 'сервер, хранение, оборудование',
+                ),
+                const SizedBox(height: 14),
+                const _FieldLabel('Закон'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: ['44-ФЗ', '223-ФЗ']
+                      .map((law) => _ToggleChip(
+                            label: law,
+                            selected: _selectedLawTypes.contains(law),
+                            onTap: () => setModalState(() {
+                              if (_selectedLawTypes.contains(law)) {
+                                _selectedLawTypes.remove(law);
+                              } else {
+                                _selectedLawTypes.add(law);
+                              }
+                            }),
+                          ))
+                      .toList(),
+                ),
+                const SizedBox(height: 14),
+                const _FieldLabel('Этап'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _stageOptions
+                      .map((s) => _ToggleChip(
+                            label: s,
+                            selected: _selectedStages.contains(s),
+                            onTap: () => setModalState(() {
+                              if (_selectedStages.contains(s)) {
+                                _selectedStages.remove(s);
+                              } else {
+                                _selectedStages.add(s);
+                              }
+                            }),
+                          ))
+                      .toList(),
+                ),
+                const SizedBox(height: 14),
+                const _FieldLabel('Популярные регионы'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: RegionMap.popularCodes
+                      .map((code) => _ToggleChip(
+                            label: RegionMap.nameOf(code) ?? code,
+                            selected: _selectedRegions.contains(code),
+                            onTap: () => setModalState(() {
+                              if (_selectedRegions.contains(code)) {
+                                _selectedRegions.remove(code);
+                              } else {
+                                _selectedRegions.add(code);
+                              }
+                            }),
+                          ))
+                      .toList(),
+                ),
+                if (_selectedRegions.any((c) => !RegionMap.popularCodes.contains(c))) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _selectedRegions
+                        .where((c) => !RegionMap.popularCodes.contains(c))
+                        .map((code) => InputChip(
+                              label: Text(
+                                RegionMap.nameOf(code) ?? code,
+                                style: TextStyle(
+                                  fontFamily: 'Manrope',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: context.pal.accent2,
+                                ),
+                              ),
+                              backgroundColor:
+                                  context.pal.accent.withValues(alpha: 0.10),
+                              side: BorderSide(
+                                color: context.pal.accent.withValues(alpha: 0.25),
+                              ),
+                              deleteIcon: Icon(Icons.close,
+                                  size: 14, color: context.pal.accent2),
+                              onDeleted: () => setModalState(
+                                  () => _selectedRegions.remove(code)),
+                            ))
+                        .toList(),
                   ),
                 ],
-              ),
-            ],
+                const SizedBox(height: 14),
+                const _FieldLabel('Цена контракта, ₽'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _DarkField(
+                        controller: priceFromController,
+                        hint: 'От',
+                        keyboardType: TextInputType.number,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _DarkField(
+                        controller: priceToController,
+                        hint: 'До',
+                        keyboardType: TextInputType.number,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                _FieldLabel(
+                  _minProfitability == null
+                      ? 'Минимальный профит (выкл)'
+                      : 'Минимальный профит ≥ $_minProfitability',
+                ),
+                _ScoreSlider(
+                  value: _minProfitability,
+                  accent: context.pal.green,
+                  onChanged: (v) =>
+                      setModalState(() => _minProfitability = v),
+                ),
+                const SizedBox(height: 14),
+                _FieldLabel(
+                  _maxCompetition == null
+                      ? 'Макс. конкуренция (выкл)'
+                      : 'Макс. конкуренция ≤ $_maxCompetition',
+                ),
+                _ScoreSlider(
+                  value: _maxCompetition,
+                  accent: context.pal.accent2,
+                  onChanged: (v) =>
+                      setModalState(() => _maxCompetition = v),
+                ),
+                const SizedBox(height: 22),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          backgroundColor: context.pal.surface,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: BorderSide(color: context.pal.border),
+                          ),
+                        ),
+                        child: Text(
+                          'Отмена',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            color: context.pal.ink,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          await _saveFilters();
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          backgroundColor: context.pal.accent,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: const Text(
+                          'Применить',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -477,41 +634,24 @@ class _TendersScreenState extends State<TendersScreen> {
 
   Future<void> _saveFilters() async {
     if (selectedProfile == null) return;
+    final keywords = keywordsController.text.trim().isEmpty
+        ? <String>[]
+        : keywordsController.text
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
     final params = ParsedSearchParams(
-      keywords: keywordsController.text.isEmpty
-          ? []
-          : keywordsController.text.split(',').map((s) => s.trim()).toList(),
-      regionCodes: [],
-      stage: [],
-      lawType: selectedLawType != null ? [selectedLawType!] : [],
-      minProfitability: null,
+      keywords: keywords,
+      regionCodes: _selectedRegions.toList(),
+      stage: _selectedStages.toList(),
+      lawType: _selectedLawTypes.toList(),
+      minProfitability: _minProfitability,
+      maxCompetition: _maxCompetition,
       priceFrom: double.tryParse(priceFromController.text),
       priceTo: double.tryParse(priceToController.text),
     );
-    final body = {
-      'name': selectedProfile!.name,
-      'parsedParams': jsonEncode(params.toJson()),
-      'notificationsEnabled': selectedProfile!.notificationsEnabled,
-    };
-    final result = await searchService.updateProfile(
-      selectedProfile!.id!,
-      body,
-    );
-    if (!mounted) return;
-    // Refresh local profile reference so chips re-render
-    final idx = profiles.indexWhere((p) => p.id == selectedProfile!.id);
-    if (idx != -1) {
-      profiles[idx] = result is SearchProfile ? result : profiles[idx];
-      selectedProfile = profiles.firstWhere(
-        (p) => p.id == selectedProfile!.id,
-        orElse: () => selectedProfile!,
-      );
-      // Force the parsedParams to the freshly serialized one too
-      profiles[idx].parsedParams = jsonEncode(params.toJson());
-      selectedProfile = profiles[idx];
-    }
-    setState(() {});
-    await _loadTenders();
+    await _persistParams(params);
   }
 
   void _removeFilter(_ActiveFilter f) {
@@ -533,15 +673,61 @@ class _TendersScreenState extends State<TendersScreen> {
         case 'law':
           params.lawType?.remove(f.value);
           break;
+        case 'region':
+          params.regionCodes?.remove(f.value);
+          break;
+        case 'stage':
+          params.stage?.remove(f.value);
+          break;
+        case 'minProf':
+          params.minProfitability = null;
+          break;
+        case 'maxComp':
+          params.maxCompetition = null;
+          break;
       }
-      selectedProfile!.parsedParams = jsonEncode(params.toJson());
-      keywordsController.text = params.keywords?.join(', ') ?? '';
-      priceFromController.text = params.priceFrom?.toString() ?? '';
-      priceToController.text = params.priceTo?.toString() ?? '';
-      selectedLawType =
-          params.lawType?.isNotEmpty == true ? params.lawType!.first : null;
-      _saveFilters();
+      _persistParams(params);
     } catch (_) {}
+  }
+
+  Future<void> _resetAllFilters() async {
+    if (selectedProfile == null) return;
+    final empty = ParsedSearchParams(
+      keywords: [],
+      regionCodes: [],
+      stage: [],
+      lawType: [],
+    );
+    await _persistParams(empty);
+  }
+
+  Future<void> _persistParams(ParsedSearchParams params) async {
+    if (selectedProfile == null) return;
+    final body = {
+      'name': selectedProfile!.name,
+      'parsedParams': jsonEncode(params.toJson()),
+      'notificationsEnabled': selectedProfile!.notificationsEnabled,
+    };
+    final result = await searchService.updateProfile(
+      selectedProfile!.id!,
+      body,
+    );
+    if (!mounted) return;
+    if (result == null) {
+      // Бэк не подтвердил обновление — оставляем локальный state как был,
+      // показываем юзеру что что-то пошло не так
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить фильтры. Попробуйте снова')),
+      );
+      return;
+    }
+    final idx = profiles.indexWhere((p) => p.id == selectedProfile!.id);
+    if (idx != -1) {
+      profiles[idx] = result;
+      selectedProfile = profiles[idx];
+    }
+    setState(() {});
+    await _loadTenders();
   }
 
   // ─── BUILD ─────────────────────────────────────────────────────────────
@@ -659,6 +845,13 @@ class _TendersScreenState extends State<TendersScreen> {
                         showDot: hasFilters,
                         onTap: _openFilters,
                       ),
+                      if (hasFilters) const SizedBox(width: 8),
+                      if (hasFilters)
+                        _ActionBtn(
+                          icon: Icons.clear_all_rounded,
+                          tooltip: 'Сбросить все фильтры',
+                          onTap: _resetAllFilters,
+                        ),
                       if (hasFilters) const SizedBox(width: 10),
                       if (hasFilters)
                         Expanded(
@@ -670,7 +863,7 @@ class _TendersScreenState extends State<TendersScreen> {
                               separatorBuilder: (_, __) =>
                                   const SizedBox(width: 6),
                               itemBuilder: (_, i) => _FilterChip(
-                                label: filters[i].value,
+                                label: filters[i].displayValue,
                                 onClose: () => _removeFilter(filters[i]),
                               ),
                             ),
@@ -794,7 +987,9 @@ class _TendersScreenState extends State<TendersScreen> {
 class _ActiveFilter {
   final String type;
   final String value;
-  _ActiveFilter(this.type, this.value);
+  final String displayValue;
+  _ActiveFilter(this.type, this.value, {String? displayValue})
+      : displayValue = displayValue ?? value;
 }
 
 class _ProfileChip extends StatelessWidget {
@@ -1219,8 +1414,8 @@ class _DarkField extends StatelessWidget {
   }
 }
 
-class _LawChip extends StatelessWidget {
-  const _LawChip({
+class _ToggleChip extends StatelessWidget {
+  const _ToggleChip({
     required this.label,
     required this.selected,
     required this.onTap,
@@ -1259,6 +1454,51 @@ class _LawChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ScoreSlider extends StatelessWidget {
+  const _ScoreSlider({
+    required this.value,
+    required this.accent,
+    required this.onChanged,
+  });
+  final int? value;
+  final Color accent;
+  final ValueChanged<int?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = (value ?? 0).toDouble();
+    return Row(
+      children: [
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: accent,
+              inactiveTrackColor: context.pal.border,
+              thumbColor: accent,
+              overlayColor: accent.withValues(alpha: 0.15),
+              trackHeight: 4,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+            ),
+            child: Slider(
+              value: v,
+              min: 0,
+              max: 100,
+              divisions: 20,
+              onChanged: (newV) => onChanged(newV.round()),
+            ),
+          ),
+        ),
+        if (value != null)
+          IconButton(
+            icon: Icon(Icons.close, size: 16, color: context.pal.inkMute),
+            onPressed: () => onChanged(null),
+            tooltip: 'Снять',
+          ),
+      ],
     );
   }
 }

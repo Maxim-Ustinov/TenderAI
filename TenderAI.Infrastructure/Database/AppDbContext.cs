@@ -19,6 +19,7 @@ namespace TenderAI.Infrastructure.Database
         public DbSet<SavedTender> SavedTenders { get; set; }
         public DbSet<PersonalTenderScore> PersonalTenderScores { get; set; }
         public DbSet<EmailVerificationCode> EmailVerificationCodes { get; set; }
+        public DbSet<TenderAttachment> TenderAttachments { get; set; }
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -71,6 +72,15 @@ namespace TenderAI.Infrastructure.Database
                 .HasOne(p => p.Tender)
                 .WithMany()
                 .HasForeignKey(p => p.TenderId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<TenderAttachment>()
+                .HasIndex(a => new { a.TenderId, a.DeletedAt });
+
+            modelBuilder.Entity<TenderAttachment>()
+                .HasOne(a => a.Tender)
+                .WithMany()
+                .HasForeignKey(a => a.TenderId)
                 .OnDelete(DeleteBehavior.Cascade);
 
 

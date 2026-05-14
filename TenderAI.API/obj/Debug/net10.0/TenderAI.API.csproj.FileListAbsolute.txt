@@ -173,3 +173,15 @@
 /home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/BouncyCastle.Cryptography.dll
 /home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/MailKit.dll
 /home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/MimeKit.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/AWSSDK.Core.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/AWSSDK.S3.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/DocumentFormat.OpenXml.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/DocumentFormat.OpenXml.Framework.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/Microsoft.Extensions.Configuration.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/Microsoft.Extensions.Configuration.Binder.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/System.IO.Packaging.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/UglyToad.PdfPig.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/UglyToad.PdfPig.Core.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/UglyToad.PdfPig.Fonts.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/UglyToad.PdfPig.Tokenization.dll
+/home/Maxim_Ustinov/SmartTender/TenderAI.API/bin/Debug/net10.0/UglyToad.PdfPig.Tokens.dll

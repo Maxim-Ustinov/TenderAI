@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 
@@ -13,13 +14,16 @@ namespace TenderAI.Core.Services
 
         private readonly IEmailVerificationCodeRepository _repo;
         private readonly IEmailSender _sender;
+        private readonly ILogger<EmailVerificationService> _log;
 
         public EmailVerificationService(
             IEmailVerificationCodeRepository repo,
-            IEmailSender sender)
+            IEmailSender sender,
+            ILogger<EmailVerificationService> log)
         {
             _repo = repo;
             _sender = sender;
+            _log = log;
         }
 
         public async Task<SendCodeResult> SendCode(string email)
@@ -55,8 +59,9 @@ namespace TenderAI.Core.Services
             {
                 await _sender.SendVerificationCode(email, code);
             }
-            catch
+            catch (Exception ex)
             {
+                _log.LogError(ex, "SMTP send failed for {Email}", email);
                 await _repo.DeleteById(entity.Id);
                 return SendCodeResult.SendFailed();
             }

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
 using TenderAI.Core.Services;
 using TenderAI.Core.Interfaces;
+using TenderAI.Core.Constants;
 using TenderAI.Core.DTOs;
 using System.Text.Json;
 using TenderAI.Core.Entities;
@@ -64,28 +65,42 @@ namespace TenderAI.API.Controllers
 
             if (result.ProfileUpdated && result.NewFilters != null)
             {
-                profile.ParsedParams = JsonSerializer.Serialize(result.NewFilters);
-                _searchRepository.Update(profile);
-
-                var paged = _tenderService.GetTendersForUser(userId, profileId, page: 1, pageSize: 20);
-                result.Tenders = paged.Items;
-
-                if (isPro && paged.Items.Any())
+                var previewCount = _tenderService.Count(result.NewFilters);
+                if (previewCount == 0)
                 {
-                    var scores = await _gptService.ScorePersonalBatch(profile, dto.History, paged.Items);
-                    if (scores != null && scores.Any())
+                    result.NoResults = true;
+                    result.ProfileUpdated = false;
+                    result.NewFilters = null;
+                    if (string.IsNullOrWhiteSpace(result.Reply))
+                        result.Reply = "По таким параметрам тендеров не найдено. Попробуйте расширить регион, поднять диапазон цен или смягчить фильтр рентабельности.";
+                }
+                else
+                {
+                    profile.ParsedParams = JsonSerializer.Serialize(result.NewFilters);
+                    _searchRepository.Update(profile);
+
+                    result.AppliedFiltersSummary = SummarizeFilters(result.NewFilters);
+
+                    var paged = _tenderService.GetTendersForUser(userId, profileId, page: 1, pageSize: 20);
+                    result.Tenders = paged.Items;
+
+                    if (isPro && paged.Items.Any())
                     {
-                        var entities = scores.Select(s => new PersonalTenderScore
+                        var scores = await _gptService.ScorePersonalBatch(profile, dto.History, paged.Items);
+                        if (scores != null && scores.Any())
                         {
-                            Id = Guid.NewGuid(),
-                            ProfileId = profileId,
-                            TenderId = s.TenderId,
-                            WinChance = s.WinChance,
-                            Reasoning = s.Reasoning,
-                            CreatedAt = DateTime.UtcNow
-                        });
-                        _personalScoreRepository.ReplaceForProfile(profileId, entities);
-                        result.Scores = scores;
+                            var entities = scores.Select(s => new PersonalTenderScore
+                            {
+                                Id = Guid.NewGuid(),
+                                ProfileId = profileId,
+                                TenderId = s.TenderId,
+                                WinChance = s.WinChance,
+                                Reasoning = s.Reasoning,
+                                CreatedAt = DateTime.UtcNow
+                            });
+                            _personalScoreRepository.ReplaceForProfile(profileId, entities);
+                            result.Scores = scores;
+                        }
                     }
                 }
             }
@@ -94,8 +109,42 @@ namespace TenderAI.API.Controllers
             _userRepository.Update(user);
 
             return Ok(result);
+        }
 
+        private static string? SummarizeFilters(ParsedSearchParams p)
+        {
+            var parts = new List<string>();
 
+            if (p.LawType.Any()) parts.Add(string.Join("/", p.LawType));
+            if (p.Keywords.Any()) parts.Add(string.Join(", ", p.Keywords.Take(3)));
+            if (p.RegionCodes.Any())
+            {
+                var names = p.RegionCodes.Take(3).Select(code =>
+                {
+                    var name = RegionMap.NameToCode.FirstOrDefault(r => r.Value == code).Key;
+                    if (string.IsNullOrEmpty(name)) return code;
+                    return name.Replace(" Респ", "").Replace(" обл", "").Replace(" АО", "").Replace(" край", "");
+                });
+                parts.Add(string.Join(", ", names));
+            }
+            if (p.Stage.Any()) parts.Add(string.Join(", ", p.Stage));
+            if (p.PriceFrom.HasValue && p.PriceTo.HasValue)
+                parts.Add($"{FormatPrice(p.PriceFrom.Value)} — {FormatPrice(p.PriceTo.Value)}");
+            else if (p.PriceFrom.HasValue)
+                parts.Add($"от {FormatPrice(p.PriceFrom.Value)}");
+            else if (p.PriceTo.HasValue)
+                parts.Add($"до {FormatPrice(p.PriceTo.Value)}");
+            if (p.MinProfitability.HasValue) parts.Add($"профит ≥ {p.MinProfitability}");
+            if (p.MaxCompetition.HasValue) parts.Add($"конкуренция ≤ {p.MaxCompetition}");
+
+            return parts.Count == 0 ? null : string.Join(" • ", parts);
+        }
+
+        private static string FormatPrice(decimal price)
+        {
+            if (price >= 1_000_000m) return $"{price / 1_000_000m:0.#} млн ₽";
+            if (price >= 1_000m) return $"{price / 1_000m:0.#} тыс ₽";
+            return $"{price:0} ₽";
         }
     }
 }

@@ -5,7 +5,7 @@ class NotificationService {
 
   Future<bool> toggle(bool enabled) async {
     try {
-      await apiClient.post('/api/notifications/toggle', enabled);
+      await apiClient.post('/api/notifications/toggle', {'enabled': enabled});
       return true;
     } catch (_) {
       return false;

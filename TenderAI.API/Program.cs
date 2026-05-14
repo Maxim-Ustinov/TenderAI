@@ -7,6 +7,7 @@ using TenderAI.Infrastructure.Jobs;
 using System.Text;
 using Microsoft.IdentityModel.Tokens;
 using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.Storage;
 using Hangfire.PostgreSql;
 using Hangfire;
 using OpenAI;
@@ -61,6 +62,7 @@ else
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(connectionString));
+builder.Services.AddMemoryCache();
 builder.Services.AddHangfire(config => config.UsePostgreSqlStorage(connectionString));
 builder.Services.AddHangfireServer();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
@@ -80,6 +82,14 @@ builder.Services.AddScoped<SavedService>();
 builder.Services.AddScoped<IPersonalScoreRepository, PersonalScoreRepository>();
 builder.Services.AddScoped<IEmailVerificationCodeRepository, EmailVerificationCodeRepository>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
+builder.Services.AddSingleton<IAttachmentStorage, S3AttachmentStorage>();
+builder.Services.AddSingleton<IDocumentTextExtractor, DocumentTextExtractor>();
+builder.Services.AddHttpClient<IDocumentDownloader, DocumentDownloader>(client =>
+{
+    client.Timeout = TimeSpan.FromMinutes(2);
+    client.DefaultRequestHeaders.Add("User-Agent",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36");
+});
 builder.Services.AddScoped<EmailVerificationService>();
 builder.Services.AddScoped<EmailCodeCleanupJob>();
 builder.Services.AddHttpClient<ICaptchaValidator, CloudflareTurnstileValidator>(c =>
@@ -119,6 +129,13 @@ builder.Services.AddHttpClient<HtmlParseJob>(client =>
     client.DefaultRequestHeaders.Add("User-Agent",
          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
 });
+builder.Services.AddHttpClient<DeepAnalysisJob>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.Add("User-Agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+});
+builder.Services.AddScoped<DeepAnalysisEnqueueJob>();
 
 builder.Services.AddAuthentication("Bearer")
 .AddJwtBearer(options =>
@@ -152,6 +169,7 @@ RecurringJob.AddOrUpdate<NotificationJob>("notifications", alerts => alerts.Run(
 RecurringJob.AddOrUpdate<ScoringJob>("scoring", score => score.Run(), "*/10 * * * *");
 RecurringJob.AddOrUpdate<HtmlParseJob>("html-parse", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<EmailCodeCleanupJob>("email-code-cleanup", j => j.Run(), "*/10 * * * *");
+RecurringJob.AddOrUpdate<DeepAnalysisEnqueueJob>("deep-analysis-enqueue", j => j.Run(), "*/30 * * * *");
 
 
 app.UseAuthentication();

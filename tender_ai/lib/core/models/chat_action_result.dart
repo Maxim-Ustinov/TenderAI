@@ -8,6 +8,8 @@ class ChatActionResult {
   final ParsedSearchParams? newFilters;
   final List<Tender>? tenders;
   final List<PersonalScore>? scores;
+  final String? appliedFiltersSummary;
+  final bool noResults;
 
   ChatActionResult({
     required this.reply,
@@ -15,6 +17,8 @@ class ChatActionResult {
     this.newFilters,
     this.tenders,
     this.scores,
+    this.appliedFiltersSummary,
+    this.noResults = false,
   });
 
   factory ChatActionResult.fromJson(Map<String, dynamic> json) {
@@ -30,6 +34,8 @@ class ChatActionResult {
       scores: json['scores'] != null
           ? (json['scores'] as List).map((s) => PersonalScore.fromJson(s)).toList()
           : null,
+      appliedFiltersSummary: json['appliedFiltersSummary'] as String?,
+      noResults: json['noResults'] ?? false,
     );
   }
 }

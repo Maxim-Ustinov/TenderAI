@@ -4,8 +4,9 @@ import 'package:tender_ai/core/models/chat_result.dart';
 import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/services/chat_service.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
-import 'package:tender_ai/core/storage/chat_storage.dart';
+import 'package:tender_ai/core/storage/chat_cache.dart';
 import 'package:tender_ai/features/chat/chat_bubble.dart';
+import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:tender_ai/main.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -17,7 +18,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final _chatService = ChatService();
-  final _chatStorage = ChatStorage();
+  final _chatCache = ChatCache.instance;
   final _searchService = SearchService();
 
   final _textController = TextEditingController();
@@ -58,10 +59,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _activeProfile = active;
     });
     if (active != null) {
-      final history = await _chatStorage.load(active.id!);
-      if (!mounted) return;
-      setState(() => _history = history);
-      _scrollToBottom();
+      await _loadHistoryFor(active.id!);
     }
   }
 
@@ -72,13 +70,23 @@ class _ChatScreenState extends State<ChatScreen> {
       (p) => p.id == id,
       orElse: () => _profiles.first,
     );
+    setState(() => _activeProfile = profile);
+    await _loadHistoryFor(profile.id!);
+  }
+
+  Future<void> _loadHistoryFor(String profileId) async {
     final seq = ++_historyLoadSeq;
-    final history = await _chatStorage.load(profile.id!);
+    // Мгновенный путь — память кэша
+    final cached = _chatCache.getCached(profileId);
+    if (cached != null) {
+      setState(() => _history = cached);
+      _scrollToBottom();
+      return;
+    }
+    // Промах кэша — асинхронно с диска
+    final history = await _chatCache.load(profileId);
     if (!mounted || seq != _historyLoadSeq) return;
-    setState(() {
-      _activeProfile = profile;
-      _history = history;
-    });
+    setState(() => _history = history);
     _scrollToBottom();
   }
 
@@ -106,54 +114,55 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     _scrollToBottom();
 
-    // история без только что добавленного, обрезанная до последних 20
-    final priorHistory = _history.sublist(0, _history.length - 1);
-    final trimmedHistory = priorHistory.length > 20
-        ? priorHistory.sublist(priorHistory.length - 20)
-        : priorHistory;
+    try {
+      // история без только что добавленного, обрезанная до последних 20
+      final priorHistory = _history.sublist(0, _history.length - 1);
+      final trimmedHistory = priorHistory.length > 20
+          ? priorHistory.sublist(priorHistory.length - 20)
+          : priorHistory;
 
-    final result = await _chatService.sendMessage(
-      profileId: _activeProfile!.id!,
-      message: text,
-      history: trimmedHistory,
-    );
-
-    if (!mounted) return;
-
-    if (!result.isSuccess) {
-      setState(() => _isSending = false);
-      _showErrorSnack(result);
-      return;
-    }
-
-    final action = result.data!;
-    final assistantMsg = ChatMessage(role: 'assistant', content: action.reply);
-    setState(() {
-      _history = [..._history, assistantMsg];
-      _isSending = false;
-    });
-    await _chatStorage.save(_activeProfile!.id!, _history);
-    if (!mounted) return;
-    _scrollToBottom();
-
-    if (action.scores != null && action.scores!.isNotEmpty) {
-      personalScoresNotifier.value = {
-        for (final s in action.scores!) s.tenderId: s,
-      };
-    }
-
-    if (action.profileUpdated) {
-      feedReloadNotifier.value++;
-      final n = action.tenders?.length ?? 0;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Фильтры обновлены, найдено $n тендеров'),
-          action: SnackBarAction(
-            label: 'Открыть',
-            onPressed: () => Navigator.pop(context),
-          ),
-        ),
+      final result = await _chatService.sendMessage(
+        profileId: _activeProfile!.id!,
+        message: text,
+        history: trimmedHistory,
       );
+
+      if (!mounted) return;
+
+      if (!result.isSuccess) {
+        _showErrorSnack(result);
+        return;
+      }
+
+      final action = result.data!;
+      final assistantMsg = ChatMessage(
+        role: 'assistant',
+        content: action.reply,
+        filtersSummary: action.appliedFiltersSummary,
+        noResults: action.noResults,
+      );
+      setState(() => _history = [..._history, assistantMsg]);
+      _chatCache.save(_activeProfile!.id!, _history);
+
+      if (!mounted) return;
+      _scrollToBottom();
+
+      if (action.scores != null && action.scores!.isNotEmpty) {
+        personalScoresNotifier.value = {
+          for (final s in action.scores!) s.tenderId: s,
+        };
+      }
+
+      if (action.profileUpdated) {
+        feedReloadNotifier.value++;
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось обработать ответ: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isSending = false);
     }
   }
 
@@ -177,7 +186,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _clearHistory() async {
     if (_activeProfile == null) return;
-    await _chatStorage.clear(_activeProfile!.id!);
+    _chatCache.clear(_activeProfile!.id!);
     setState(() => _history = []);
   }
 
@@ -213,7 +222,19 @@ class _ChatScreenState extends State<ChatScreen> {
                     controller: _scrollController,
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     itemCount: _history.length,
-                    itemBuilder: (context, i) => ChatBubble(message: _history[i]),
+                    itemBuilder: (context, i) {
+                      final msg = _history[i];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ChatBubble(message: msg),
+                          if (msg.role == 'assistant' && msg.filtersSummary != null)
+                            _FiltersAppliedPlate(summary: msg.filtersSummary!),
+                          if (msg.role == 'assistant' && msg.noResults)
+                            const _NoResultsPlate(),
+                        ],
+                      );
+                    },
                   ),
           ),
           if (_isSending)
@@ -254,6 +275,82 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _FiltersAppliedPlate extends StatelessWidget {
+  const _FiltersAppliedPlate({required this.summary});
+  final String summary;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 80, 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+        decoration: BoxDecoration(
+          color: context.pal.accent.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: context.pal.accent.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.auto_awesome, size: 14, color: context.pal.accent2),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Применил фильтры: $summary',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: context.pal.accent2,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NoResultsPlate extends StatelessWidget {
+  const _NoResultsPlate();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 80, 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+        decoration: BoxDecoration(
+          color: context.pal.gold.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: context.pal.gold.withValues(alpha: 0.30)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.warning_amber_rounded, size: 14, color: context.pal.gold),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Таких тендеров нет — фильтры не применены',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: context.pal.gold,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
