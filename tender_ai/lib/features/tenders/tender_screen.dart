@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/models/tender_score.dart';
+import 'package:tender_ai/core/models/tender_lot.dart';
+import 'package:tender_ai/core/models/electronic_platform.dart';
+import 'package:tender_ai/core/models/contract_execution.dart';
+import 'package:tender_ai/core/models/financial_assurance_item.dart';
 import 'package:tender_ai/core/models/personal_score.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -121,6 +125,26 @@ class TenderScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
                   if (tender.tenderScore != null) ...[
+                    if (tender.tenderScore!.hasDeepAnalysis) ...[
+                      _SectionHead(
+                        icon: Icons.workspace_premium_rounded,
+                        iconColor: p.accent2,
+                        title: 'РЕКОМЕНДАЦИЯ',
+                      ),
+                      const SizedBox(height: 10),
+                      _OverallScoreCard(score: tender.tenderScore!),
+                      const SizedBox(height: 18),
+                      if (tender.tenderScore!.summary != null) ...[
+                        _SectionHead(
+                          icon: Icons.description_outlined,
+                          iconColor: p.inkDim,
+                          title: 'СВОДКА',
+                        ),
+                        const SizedBox(height: 10),
+                        _SummaryCard(text: tender.tenderScore!.summary!),
+                        const SizedBox(height: 18),
+                      ],
+                    ],
                     _SectionHead(
                       icon: Icons.auto_awesome,
                       iconColor: p.accent2,
@@ -129,6 +153,16 @@ class TenderScreen extends StatelessWidget {
                     const SizedBox(height: 10),
                     _AiScoreCard(score: tender.tenderScore!),
                     const SizedBox(height: 18),
+                    if (tender.tenderScore!.scoreBreakdown != null) ...[
+                      _SectionHead(
+                        icon: Icons.analytics_outlined,
+                        iconColor: p.inkDim,
+                        title: 'РАЗБОР AI-ОЦЕНКИ',
+                      ),
+                      const SizedBox(height: 10),
+                      _ScoreBreakdownCard(breakdown: tender.tenderScore!.scoreBreakdown!),
+                      const SizedBox(height: 18),
+                    ],
                   ],
                   if (personalScore != null) ...[
                     _SectionHead(
@@ -138,6 +172,96 @@ class TenderScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 10),
                     _PersonalScoreCard(score: personalScore!),
+                    const SizedBox(height: 18),
+                  ],
+                  if (tender.tenderScore?.risks != null &&
+                      tender.tenderScore!.risks!.isNotEmpty) ...[
+                    _SectionHead(
+                      icon: Icons.warning_amber_rounded,
+                      iconColor: p.red,
+                      title: 'РИСКИ',
+                    ),
+                    const SizedBox(height: 10),
+                    _RisksCard(risks: tender.tenderScore!.risks!),
+                    const SizedBox(height: 18),
+                  ],
+                  if (tender.tenderScore?.requirementsForBidder != null &&
+                      tender.tenderScore!.requirementsForBidder!.isNotEmpty) ...[
+                    _SectionHead(
+                      icon: Icons.fact_check_outlined,
+                      iconColor: p.accent2,
+                      title: 'ТРЕБОВАНИЯ К УЧАСТНИКУ',
+                    ),
+                    const SizedBox(height: 10),
+                    _RequirementsCard(items: tender.tenderScore!.requirementsForBidder!),
+                    const SizedBox(height: 18),
+                  ],
+                  if (tender.tenderScore?.technicalRequirements != null &&
+                      tender.tenderScore!.technicalRequirements!.isNotEmpty) ...[
+                    _SectionHead(
+                      icon: Icons.settings_outlined,
+                      iconColor: p.inkDim,
+                      title: 'ТЕХНИЧЕСКИЕ ТРЕБОВАНИЯ',
+                    ),
+                    const SizedBox(height: 10),
+                    _TechRequirementsCard(items: tender.tenderScore!.technicalRequirements!),
+                    const SizedBox(height: 18),
+                  ],
+                  if (tender.lots.isNotEmpty) ...[
+                    _SectionHead(
+                      icon: Icons.layers_rounded,
+                      iconColor: p.accent,
+                      title: tender.lots.length > 1
+                          ? 'ЛОТЫ ТЕНДЕРА (${tender.lots.length})'
+                          : 'ЛОТ',
+                    ),
+                    const SizedBox(height: 10),
+                    for (var i = 0; i < tender.lots.length; i++) ...[
+                      _LotCard(
+                        lot: tender.lots[i],
+                        formatPrice: _formatPrice,
+                      ),
+                      if (i < tender.lots.length - 1)
+                        const SizedBox(height: 10),
+                    ],
+                    const SizedBox(height: 18),
+                  ],
+                  if (tender.electronicPlatform != null ||
+                      (tender.planGraphPosition != null && tender.planGraphPosition!.isNotEmpty)) ...[
+                    _SectionHead(
+                      icon: Icons.storefront_rounded,
+                      iconColor: p.accent,
+                      title: 'ПРОЦЕДУРА И ПЛОЩАДКА',
+                    ),
+                    const SizedBox(height: 10),
+                    _PlatformCard(
+                      platform: tender.electronicPlatform,
+                      planGraphPosition: tender.planGraphPosition,
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+                  if (tender.contractExecution != null &&
+                      _hasExecutionData(tender.contractExecution!)) ...[
+                    _SectionHead(
+                      icon: Icons.event_available_rounded,
+                      iconColor: p.green,
+                      title: 'СРОКИ ИСПОЛНЕНИЯ',
+                    ),
+                    const SizedBox(height: 10),
+                    _ContractExecutionCard(exec: tender.contractExecution!),
+                    const SizedBox(height: 18),
+                  ],
+                  if (tender.financialAssurance.isNotEmpty) ...[
+                    _SectionHead(
+                      icon: Icons.account_balance_wallet_rounded,
+                      iconColor: p.accent,
+                      title: 'ФИНАНСОВОЕ ОБЕСПЕЧЕНИЕ',
+                    ),
+                    const SizedBox(height: 10),
+                    _FinancialAssuranceCard(
+                      items: tender.financialAssurance,
+                      formatPrice: _formatPrice,
+                    ),
                     const SizedBox(height: 18),
                   ],
                   _SectionHead(
@@ -976,6 +1100,1134 @@ class _DetailsCard extends StatelessWidget {
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+bool _hasExecutionData(ContractExecution e) =>
+    (e.startDescription != null && e.startDescription!.isNotEmpty) ||
+    e.startDate != null ||
+    e.endDate != null ||
+    e.isOwnFunds != null ||
+    (e.description != null && e.description!.isNotEmpty);
+
+class _ContractExecutionCard extends StatelessWidget {
+  const _ContractExecutionCard({required this.exec});
+  final ContractExecution exec;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final rows = <(String, String)>[];
+
+    if (exec.startDate != null) {
+      rows.add(('Начало исполнения', _formatDate(exec.startDate!)));
+    } else if (exec.startDescription != null && exec.startDescription!.isNotEmpty) {
+      rows.add(('Начало исполнения', exec.startDescription!));
+    }
+    if (exec.endDate != null) {
+      rows.add(('Срок исполнения', _formatDate(exec.endDate!)));
+    }
+    if (exec.isOwnFunds != null) {
+      rows.add(('За счёт собственных средств', exec.isOwnFunds! ? 'Да' : 'Нет'));
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (exec.description != null && exec.description!.isNotEmpty) ...[
+            Text(
+              exec.description!,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: p.inkDim,
+                height: 1.4,
+              ),
+            ),
+            if (rows.isNotEmpty) const SizedBox(height: 10),
+          ],
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0)
+              Divider(height: 1, color: p.borderSoft),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      rows[i].$1,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: p.inkDim,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      rows[i].$2,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: p.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static String _formatDate(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
+}
+
+class _FinancialAssuranceCard extends StatelessWidget {
+  const _FinancialAssuranceCard({required this.items, required this.formatPrice});
+  final List<FinancialAssuranceItem> items;
+  final String Function(double?) formatPrice;
+
+  static const _categoryLabels = {
+    'total': 'Всего',
+    'extrabudgetary': 'Внебюджетные средства',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    // Группировка: category → year (null=Последующие) → amount
+    final byCategory = <String, Map<int?, double>>{};
+    for (final it in items) {
+      byCategory.putIfAbsent(it.category, () => {})[it.year] = it.amount;
+    }
+
+    final categories = byCategory.keys.toList()
+      ..sort((a, b) {
+        int weight(String c) {
+          if (c == 'total') return 0;
+          if (c == 'extrabudgetary') return 1;
+          return 2;
+        }
+        return weight(a).compareTo(weight(b));
+      });
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < categories.length; i++) ...[
+            if (i > 0) ...[
+              const SizedBox(height: 14),
+              Divider(height: 1, color: p.borderSoft),
+              const SizedBox(height: 14),
+            ],
+            _FinancialCategoryBlock(
+              label: _resolveLabel(categories[i]),
+              yearAmounts: byCategory[categories[i]]!,
+              formatPrice: formatPrice,
+              isTotal: categories[i] == 'total',
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _resolveLabel(String category) {
+    if (_categoryLabels.containsKey(category)) return _categoryLabels[category]!;
+    if (category.startsWith('kvr-')) return 'КВР ${category.substring(4)}';
+    return category;
+  }
+}
+
+class _FinancialCategoryBlock extends StatelessWidget {
+  const _FinancialCategoryBlock({
+    required this.label,
+    required this.yearAmounts,
+    required this.formatPrice,
+    required this.isTotal,
+  });
+  final String label;
+  final Map<int?, double> yearAmounts;
+  final String Function(double?) formatPrice;
+  final bool isTotal;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    // Сортируем: годы по возрастанию, null (последующие) в конец
+    final entries = yearAmounts.entries.toList()
+      ..sort((a, b) {
+        if (a.key == null) return 1;
+        if (b.key == null) return -1;
+        return a.key!.compareTo(b.key!);
+      });
+    final total = entries.fold<double>(0, (sum, e) => sum + e.value);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            color: isTotal ? p.accent : p.inkDim,
+            letterSpacing: 0.5,
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final e in entries)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    e.key != null ? '${e.key} год' : 'Последующие годы',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: p.inkDim,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${formatPrice(e.value)} ₽',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: p.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+          decoration: BoxDecoration(
+            color: p.surface2,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Итого',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+              Text(
+                '${formatPrice(total)} ₽',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: p.accent,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PlatformCard extends StatelessWidget {
+  const _PlatformCard({this.platform, this.planGraphPosition});
+  final ElectronicPlatform? platform;
+  final String? planGraphPosition;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (platform?.name != null && platform!.name!.isNotEmpty)
+            _PlatformRow(label: 'Площадка', value: platform!.name!),
+          if (platform?.url != null && platform!.url!.isNotEmpty)
+            _PlatformRow(
+              label: 'Адрес',
+              value: platform!.url!,
+              isLink: true,
+            ),
+          if (planGraphPosition != null && planGraphPosition!.isNotEmpty)
+            _PlatformRow(
+              label: 'План-график',
+              value: planGraphPosition!,
+              mono: true,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlatformRow extends StatelessWidget {
+  const _PlatformRow({
+    required this.label,
+    required this.value,
+    this.isLink = false,
+    this.mono = false,
+  });
+  final String label;
+  final String value;
+  final bool isLink;
+  final bool mono;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: p.inkDim,
+              letterSpacing: 0.3,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            style: TextStyle(
+              fontFamily: mono ? 'JetBrains Mono' : 'Manrope',
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: isLink ? p.accent : p.ink,
+              height: 1.35,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LotCard extends StatelessWidget {
+  const _LotCard({required this.lot, required this.formatPrice});
+  final TenderLot lot;
+  final String Function(double?) formatPrice;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final hasOkpd = lot.okpdCode != null && lot.okpdCode!.isNotEmpty;
+    final hasOkved = lot.okvedCode != null && lot.okvedCode!.isNotEmpty;
+    final hasPrice = lot.startPrice != null;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: p.accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  'Лот ${lot.lotNumber}',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: p.accent,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ),
+              if (hasPrice) ...[
+                const Spacer(),
+                Text(
+                  '${formatPrice(lot.startPrice)} ${lot.currency == 'РОССИЙСКИЙ РУБЛЬ' ? '₽' : (lot.currency ?? '')}',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (lot.title != null && lot.title!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              lot.title!,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: p.ink,
+                height: 1.35,
+              ),
+            ),
+          ],
+          if (lot.detailedDescription != null && lot.detailedDescription!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              lot.detailedDescription!,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: p.inkDim,
+                height: 1.4,
+              ),
+            ),
+          ],
+          if (hasOkpd) ...[
+            const SizedBox(height: 10),
+            _LotMetaRow(
+              label: 'ОКПД2',
+              code: lot.okpdCode!,
+              description: lot.okpdDescription,
+            ),
+          ],
+          if (hasOkved) ...[
+            const SizedBox(height: 6),
+            _LotMetaRow(
+              label: 'ОКВЭД2',
+              code: lot.okvedCode!,
+              description: lot.okvedDescription,
+            ),
+          ],
+          if (lot.unit != null || lot.quantity != null || lot.pricePerUnit != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: p.surface2,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: p.borderSoft),
+              ),
+              child: Column(
+                children: [
+                  if (lot.unit != null && lot.unit!.isNotEmpty)
+                    _LotItemRow(label: 'Единица измерения', value: lot.unit!),
+                  if (lot.quantity != null)
+                    _LotItemRow(label: 'Количество', value: _formatQty(lot.quantity!)),
+                  if (lot.pricePerUnit != null)
+                    _LotItemRow(label: 'Цена за ед.', value: '${formatPrice(lot.pricePerUnit)} ₽'),
+                  if (lot.startPrice != null)
+                    _LotItemRow(
+                      label: 'Стоимость',
+                      value: '${formatPrice(lot.startPrice)} ₽',
+                      accent: true,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static String _formatQty(double q) {
+    // Целые числа без дробной части: "7,00" → "7"; "1,5" остаётся "1,5"
+    if (q == q.truncateToDouble()) return q.toInt().toString();
+    return q.toString().replaceAll('.', ',');
+  }
+}
+
+class _LotItemRow extends StatelessWidget {
+  const _LotItemRow({required this.label, required this.value, this.accent = false});
+  final String label;
+  final String value;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: p.inkDim,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 13,
+              fontWeight: accent ? FontWeight.w800 : FontWeight.w600,
+              color: accent ? p.accent : p.ink,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LotMetaRow extends StatelessWidget {
+  const _LotMetaRow({
+    required this.label,
+    required this.code,
+    this.description,
+  });
+  final String label;
+  final String code;
+  final String? description;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 56,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: p.inkDim,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ),
+        Expanded(
+          child: RichText(
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: code,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: p.ink,
+                  ),
+                ),
+                if (description != null && description!.isNotEmpty)
+                  TextSpan(
+                    text: '  $description',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: p.inkDim,
+                      height: 1.35,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ============================================================
+// DEEP ANALYSIS WIDGETS
+// ============================================================
+
+class _OverallScoreCard extends StatelessWidget {
+  const _OverallScoreCard({required this.score});
+  final TenderScore score;
+
+  ({Color bg, Color fg, Color border, String label}) _recColors(AppPalette p) {
+    final overall = score.overallScore ?? 50;
+    final rec = score.recommendation;
+    if (rec == 'participate' || overall >= 70) {
+      return (
+        bg: p.green.withValues(alpha: 0.14),
+        fg: p.green,
+        border: p.green.withValues(alpha: 0.30),
+        label: overall >= 90 ? 'УЧАСТВУЙ ОБЯЗАТЕЛЬНО' : 'СТОИТ УЧАСТВОВАТЬ',
+      );
+    }
+    if (rec == 'skip' || overall <= 35) {
+      return (
+        bg: p.red.withValues(alpha: 0.14),
+        fg: p.red,
+        border: p.red.withValues(alpha: 0.30),
+        label: 'ПРОПУСТИТЬ',
+      );
+    }
+    return (
+      bg: p.orange.withValues(alpha: 0.14),
+      fg: p.orange,
+      border: p.orange.withValues(alpha: 0.30),
+      label: 'ВНИМАТЕЛЬНО ОЦЕНИТЬ',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final c = _recColors(p);
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.border, width: 1.5),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Container(
+            width: 84,
+            height: 84,
+            decoration: BoxDecoration(
+              color: c.bg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.border),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  '${score.overallScore ?? '—'}',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 32,
+                    fontWeight: FontWeight.w900,
+                    color: c.fg,
+                    height: 1.0,
+                  ),
+                ),
+                Text(
+                  '/100',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: c.fg.withValues(alpha: 0.7),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  c.label,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: c.fg,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (score.confidence != null)
+                  Text(
+                    'Уверенность AI: ${score.confidence}%',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: p.inkDim,
+                    ),
+                  ),
+                if (score.deepAnalyzedAt != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Анализ от ${score.deepAnalyzedAt!.day.toString().padLeft(2, '0')}.${score.deepAnalyzedAt!.month.toString().padLeft(2, '0')}.${score.deepAnalyzedAt!.year}',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: p.inkMute,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontFamily: 'Manrope',
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: p.ink,
+          height: 1.5,
+        ),
+      ),
+    );
+  }
+}
+
+class _ScoreBreakdownCard extends StatelessWidget {
+  const _ScoreBreakdownCard({required this.breakdown});
+  final ScoreBreakdown breakdown;
+
+  static const _componentLabels = {
+    'marginPotential': 'Маржинальный потенциал',
+    'customerReliability': 'Надёжность заказчика',
+    'executionSimplicity': 'Простота исполнения',
+    'expectedBidders': 'Ожидаемая конкуренция',
+    'requirementsStrictness': 'Жёсткость требований',
+    'regionalAvailability': 'Региональная доступность',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (breakdown.profitability != null) ...[
+            _breakdownSection(
+              context,
+              title: 'Выгодность',
+              total: breakdown.profitability!.total,
+              components: breakdown.profitability!.components,
+            ),
+          ],
+          if (breakdown.profitability != null && breakdown.competition != null) ...[
+            const SizedBox(height: 14),
+            Divider(color: p.borderSoft, height: 1),
+            const SizedBox(height: 14),
+          ],
+          if (breakdown.competition != null) ...[
+            _breakdownSection(
+              context,
+              title: 'Конкуренция',
+              total: breakdown.competition!.total,
+              components: breakdown.competition!.components,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _breakdownSection(
+    BuildContext context, {
+    required String title,
+    required int total,
+    required Map<String, ComponentScore> components,
+  }) {
+    final p = context.pal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              title.toUpperCase(),
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: p.inkDim,
+                letterSpacing: 0.5,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '$total',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: p.ink,
+              ),
+            ),
+            Text(
+              '/100',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: p.inkMute,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        for (final entry in components.entries) ...[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _componentLabels[entry.key] ?? entry.key,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+              Text(
+                '${entry.value.score}',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: _scoreColor(p, entry.value.score),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: entry.value.score / 100,
+              backgroundColor: p.surface2,
+              valueColor: AlwaysStoppedAnimation(_scoreColor(p, entry.value.score)),
+              minHeight: 5,
+            ),
+          ),
+          if (entry.value.reasoning != null && entry.value.reasoning!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              entry.value.reasoning!,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: p.inkDim,
+                height: 1.4,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+        ],
+      ],
+    );
+  }
+
+  Color _scoreColor(AppPalette p, int score) {
+    if (score >= 70) return p.green;
+    if (score >= 50) return p.gold;
+    if (score >= 30) return p.orange;
+    return p.red;
+  }
+}
+
+class _RisksCard extends StatelessWidget {
+  const _RisksCard({required this.risks});
+  final List<RiskItem> risks;
+
+  static const _categoryLabels = {
+    'legal': 'Юридический',
+    'commercial': 'Коммерческий',
+    'deadlines': 'Сроки',
+    'documentation': 'Документы',
+    'technical': 'Технический',
+  };
+
+  ({Color fg, Color bg, IconData icon}) _severityStyle(AppPalette p, String severity) {
+    switch (severity) {
+      case 'high':
+        return (fg: p.red, bg: p.red.withValues(alpha: 0.14), icon: Icons.error_rounded);
+      case 'medium':
+        return (fg: p.orange, bg: p.orange.withValues(alpha: 0.14), icon: Icons.warning_amber_rounded);
+      default:
+        return (fg: p.inkDim, bg: p.surface2, icon: Icons.info_outline_rounded);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < risks.length; i++)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: i == risks.length - 1
+                      ? BorderSide.none
+                      : BorderSide(color: p.borderSoft),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Builder(builder: (_) {
+                    final s = _severityStyle(p, risks[i].severity);
+                    return Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: s.bg,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(s.icon, color: s.fg, size: 16),
+                    );
+                  }),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _categoryLabels[risks[i].category] ?? risks[i].category,
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: p.inkDim,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          risks[i].text,
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: p.ink,
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RequirementsCard extends StatelessWidget {
+  const _RequirementsCard({required this.items});
+  final List<BidderRequirement> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: i == items.length - 1
+                      ? BorderSide.none
+                      : BorderSide(color: p.borderSoft),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    items[i].isCritical
+                        ? Icons.priority_high_rounded
+                        : Icons.check_circle_outline_rounded,
+                    color: items[i].isCritical ? p.red : p.accent2,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      items[i].requirement,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 13,
+                        fontWeight: items[i].isCritical
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: p.ink,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                  if (items[i].isCritical) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: p.red.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        'критично',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: p.red,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TechRequirementsCard extends StatelessWidget {
+  const _TechRequirementsCard({required this.items});
+  final List<String> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  width: 4,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: p.accent,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    items[i],
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: p.ink,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (i < items.length - 1) const SizedBox(height: 8),
+          ],
         ],
       ),
     );

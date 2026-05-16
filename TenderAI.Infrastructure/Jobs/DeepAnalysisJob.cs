@@ -15,6 +15,12 @@ namespace TenderAI.Infrastructure.Jobs
 {
     public class DeepAnalysisJob
     {
+        // camelCase для JSON-полей в БД — Flutter-модели читают именно так
+        private static readonly JsonSerializerOptions JsonOpts = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        };
+
         private readonly ILogger<DeepAnalysisJob> _log;
         private readonly AppDbContext _db;
         private readonly HttpClient _http;
@@ -23,6 +29,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly IDocumentTextExtractor _extractor;
         private readonly IAttachmentStorage _storage;
         private readonly GptService _gpt;
+        private readonly ITokenUsageTracker _usageTracker;
 
         private readonly int _minProfitability;
         private readonly int _maxFiles;
@@ -38,6 +45,7 @@ namespace TenderAI.Infrastructure.Jobs
             IDocumentTextExtractor extractor,
             IAttachmentStorage storage,
             GptService gpt,
+            ITokenUsageTracker usageTracker,
             IConfiguration config)
         {
             _log = log;
@@ -48,6 +56,7 @@ namespace TenderAI.Infrastructure.Jobs
             _extractor = extractor;
             _storage = storage;
             _gpt = gpt;
+            _usageTracker = usageTracker;
 
             _minProfitability = config.GetValue<int?>("DeepAnalysis:MinProfitability") ?? 50;
             _maxFiles = config.GetValue<int?>("DeepAnalysis:MaxFilesPerTender") ?? 20;
@@ -55,16 +64,19 @@ namespace TenderAI.Infrastructure.Jobs
             _readinessWaitHours = config.GetValue<int?>("DeepAnalysis:ReadinessWaitHours") ?? 2;
         }
 
-        // Hangfire ретраит 5 раз с базовой задержкой; при превышении — Failed-состояние видно в дашборде
+        // Hangfire ретраит 5 раз с базовой задержкой; при превышении — Failed-состояние видно в дашборде.
+        // НЕТ DisableConcurrentExecution — он блокирует ВСЕ Run() по имени метода (даже с разными
+        // tenderId), создавая глобальное узкое место. Параллельность ограничивается семафором
+        // внутри GptService (max 20 одновременных GPT-вызовов) — этого достаточно.
         [AutomaticRetry(Attempts = 5, DelaysInSeconds = new[] { 300, 900, 1800, 3600, 7200 })]
-        [DisableConcurrentExecution(timeoutInSeconds: 600)]
-        public async Task Run(Guid tenderId)
+        public async Task Run(Guid tenderId, bool forceReanalyze = false)
         {
             var tender = await _db.Tenders
                 .Include(t => t.Customer)
                 .Include(t => t.TenderProcedure)
                 .Include(t => t.ContractPrice)
                 .Include(t => t.TenderScore)
+                .Include(t => t.Lots.OrderBy(l => l.LotNumber))
                 .FirstOrDefaultAsync(t => t.Id == tenderId);
 
             if (tender == null)
@@ -99,8 +111,8 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
-            // 4. Не делаем повторно (force re-analysis пойдёт по другому пути в этапе 9)
-            if (score.DeepStatus == "done" || score.DeepStatus == "skipped")
+            // 4. Не делаем повторно, если не запрошен force-reanalyze (используется UpdateCheckJob'ом)
+            if (!forceReanalyze && (score.DeepStatus == "done" || score.DeepStatus == "skipped"))
             {
                 _log.LogDebug("Tender {Id}: deep analysis already {Status}", tenderId, score.DeepStatus);
                 return;
@@ -116,12 +128,26 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
+            // 5a. Ранний budget guard: не качаем файлы и не тратим S3 трафик
+            //     если на сегодня лимит уже выбран. "failed_budget" подхватит
+            //     DeepAnalysisEnqueueJob на следующий день (когда счётчик обнулится).
+            var earlyBudget = await _usageTracker.CheckBudgetAsync();
+            if (earlyBudget.Exceeded)
+            {
+                score.DeepStatus = "failed_budget";
+                await _db.SaveChangesAsync();
+                _log.LogWarning(
+                    "Tender {Id}: deferred — daily budget already exceeded ({Cost:F2} ₽ / {Budget:F2} ₽)",
+                    tenderId, earlyBudget.CurrentCostRub, earlyBudget.BudgetRub);
+                return;
+            }
+
             score.DeepStatus = "pending";
             await _db.SaveChangesAsync();
 
             try
             {
-                await ProcessAsync(tender, score);
+                await ProcessAsync(tender, score, forceReanalyze);
             }
             catch (Exception ex)
             {
@@ -132,7 +158,7 @@ namespace TenderAI.Infrastructure.Jobs
             }
         }
 
-        private async Task ProcessAsync(Tender tender, TenderScore score)
+        private async Task ProcessAsync(Tender tender, TenderScore score, bool forceReanalyze)
         {
             // 6. Построение URL вкладки документов из основного URL тендера
             if (string.IsNullOrEmpty(tender.Url))
@@ -248,6 +274,73 @@ namespace TenderAI.Infrastructure.Jobs
 
             var fingerprint = AttachmentsFingerprintCalculator.Compute(attachments.Select(a => a.FileHash));
 
+            // 9.4. Самопроверка: если форс-переанализ, но fingerprint совпал с прошлым — документы
+            //      не менялись с последнего анализа, GPT не вызываем. UpdateCheckJob увидел
+            //      изменение в шапке (например смену этапа), но файлы те же → реальной работы нет.
+            if (forceReanalyze && !string.IsNullOrEmpty(score.AttachmentsFingerprint)
+                && score.AttachmentsFingerprint == fingerprint)
+            {
+                score.DeepStatus = "done";
+                score.DeepAnalyzedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync();
+                await CleanupAttachmentsAsync(attachments);
+                _log.LogInformation(
+                    "Tender {Id}: force-reanalyze SKIPPED (fingerprint unchanged: {Fp})",
+                    tender.Id, fingerprint);
+                return;
+            }
+
+            // 9.5. Кеш по fingerprint — если идентичный набор файлов уже был проанализирован
+            //      на другом тендере, копируем результат без GPT-вызова. Это спасает например
+            //      когда один тендер опубликован на двух площадках с одинаковым пакетом.
+            var cached = await _db.TenderScores
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s =>
+                    s.AttachmentsFingerprint == fingerprint
+                    && s.DeepStatus == "done"
+                    && s.TenderId != tender.Id);
+
+            if (cached != null)
+            {
+                score.Summary = cached.Summary;
+                score.Description = cached.Description;
+                score.OverallScore = cached.OverallScore;
+                score.Recommendation = cached.Recommendation;
+                score.Confidence = cached.Confidence;
+                score.ScoreBreakdown = cached.ScoreBreakdown;
+                score.TechnicalRequirements = cached.TechnicalRequirements;
+                score.Risks = cached.Risks;
+                score.RequirementsForBidder = cached.RequirementsForBidder;
+                score.AttachmentsFingerprint = fingerprint;
+                score.DeepAnalyzedAt = DateTime.UtcNow;
+                score.DeepStatus = "done";
+                score.TokensUsed = 0; // экономия — GPT не вызывался
+                if (cached.Profitability > 0) score.Profitability = cached.Profitability;
+                if (cached.Competition > 0) score.Competition = cached.Competition;
+
+                await _db.SaveChangesAsync();
+                await CleanupAttachmentsAsync(attachments);
+                _log.LogInformation(
+                    "Tender {Id}: deep analysis COPIED from cache (fingerprint {Fp})",
+                    tender.Id, fingerprint);
+                return;
+            }
+
+            // 9.6. Budget guard — если сегодня уже превышен лимит расходов на GPT,
+            //      не вызываем модель. Тендер вернётся в очередь следующим тиком
+            //      DeepAnalysisEnqueueJob (на новый день счётчик = 0, recovery автоматический).
+            var budget = await _usageTracker.CheckBudgetAsync();
+            if (budget.Exceeded)
+            {
+                score.DeepStatus = "failed_budget";
+                await _db.SaveChangesAsync();
+                await CleanupAttachmentsAsync(attachments);
+                _log.LogWarning(
+                    "Tender {Id}: daily budget exceeded ({Cost:F2} ₽ / {Budget:F2} ₽), deferred to next day",
+                    tender.Id, budget.CurrentCostRub, budget.BudgetRub);
+                return;
+            }
+
             // 10. GPT
             var analysis = await _gpt.DeepAnalyze(tender, documentsText);
             if (analysis == null)
@@ -259,18 +352,30 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
+            // 10.1. Записываем расход токенов в DailyTokenUsage (атомарный UPSERT).
+            //       Proxyapi.ru/OpenAI SDK иногда не отдаёт раздельно input/output.
+            //       Если split null — восстанавливаем из total пропорцией ~85/15
+            //       (типично для DeepAnalyze: огромный документный input + короткий JSON output).
+            var total = analysis.TokensUsed ?? ((analysis.TokensIn ?? 0) + (analysis.TokensOut ?? 0));
+            var tokensIn = analysis.TokensIn ?? (int)(total * 0.85);
+            var tokensOut = analysis.TokensOut ?? (total - tokensIn);
+            await _usageTracker.RecordUsageAsync(tokensIn, tokensOut);
+
+            // 10.2. Считаем агрегаты в коде (GPT даёт только компоненты)
+            DeepAnalysisAggregator.FillAggregates(analysis);
+
             // 11. Запись результата в TenderScore
             score.Summary = analysis.Summary;
             score.Description = analysis.Summary; // перезаписываем краткий description
             score.OverallScore = analysis.OverallScore;
             score.Recommendation = analysis.Recommendation;
             score.Confidence = analysis.Confidence;
-            score.ScoreBreakdown = analysis.Scores != null ? JsonSerializer.Serialize(analysis.Scores) : null;
+            score.ScoreBreakdown = analysis.Scores != null ? JsonSerializer.Serialize(analysis.Scores, JsonOpts) : null;
             score.TechnicalRequirements = analysis.TechnicalRequirements != null
-                ? JsonSerializer.Serialize(analysis.TechnicalRequirements) : null;
-            score.Risks = analysis.Risks != null ? JsonSerializer.Serialize(analysis.Risks) : null;
+                ? JsonSerializer.Serialize(analysis.TechnicalRequirements, JsonOpts) : null;
+            score.Risks = analysis.Risks != null ? JsonSerializer.Serialize(analysis.Risks, JsonOpts) : null;
             score.RequirementsForBidder = analysis.RequirementsForBidder != null
-                ? JsonSerializer.Serialize(analysis.RequirementsForBidder) : null;
+                ? JsonSerializer.Serialize(analysis.RequirementsForBidder, JsonOpts) : null;
             score.DeepStatus = "done";
             score.DeepAnalyzedAt = DateTime.UtcNow;
             score.AttachmentsFingerprint = fingerprint;

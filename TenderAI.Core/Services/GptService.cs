@@ -115,6 +115,8 @@ namespace TenderAI.Core.Services
                 Temperature = 0.6f
             };
 
+            var lotsBlock = BuildLotsBlock(tender);
+
             var userMessage = $"""
             Тендер для глубокого анализа:
 
@@ -130,6 +132,8 @@ namespace TenderAI.Core.Services
             Email заказчика: {tender.Customer?.Email}
             Срок подачи заявок: {tender.TenderProcedure?.ApplicationDeadline}
             Дата подведения итогов: {tender.TenderProcedure?.DeterminingSupplierTime}
+
+            {lotsBlock}
 
             СОДЕРЖИМОЕ ДОКУМЕНТОВ:
             ---
@@ -154,7 +158,11 @@ namespace TenderAI.Core.Services
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
                 if (parsed != null)
+                {
+                    parsed.TokensIn = response.Value.Usage?.InputTokenCount;
+                    parsed.TokensOut = response.Value.Usage?.OutputTokenCount;
                     parsed.TokensUsed = response.Value.Usage?.TotalTokenCount;
+                }
 
                 return parsed;
             }
@@ -422,6 +430,28 @@ namespace TenderAI.Core.Services
     """;
         }
 
+        private static string BuildLotsBlock(Tender tender)
+        {
+            if (tender.Lots == null || tender.Lots.Count == 0)
+                return "ЛОТЫ ТЕНДЕРА: данные не загружены";
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"ЛОТЫ ТЕНДЕРА (всего: {tender.Lots.Count}):");
+            foreach (var lot in tender.Lots.OrderBy(l => l.LotNumber))
+            {
+                var parts = new List<string>();
+                if (!string.IsNullOrEmpty(lot.Title)) parts.Add(lot.Title);
+                if (lot.StartPrice.HasValue) parts.Add($"НМЦК: {lot.StartPrice.Value:N0} ₽");
+                if (!string.IsNullOrEmpty(lot.OkpdCode))
+                    parts.Add($"ОКПД2: {lot.OkpdCode}{(string.IsNullOrEmpty(lot.OkpdDescription) ? "" : " " + lot.OkpdDescription)}");
+                if (!string.IsNullOrEmpty(lot.OkvedCode))
+                    parts.Add($"ОКВЭД2: {lot.OkvedCode}{(string.IsNullOrEmpty(lot.OkvedDescription) ? "" : " " + lot.OkvedDescription)}");
+
+                sb.AppendLine($"{lot.LotNumber}. {string.Join("; ", parts)}");
+            }
+            return sb.ToString().TrimEnd();
+        }
+
         private static string BuildDeepAnalysisSystemPrompt()
         {
             return """
@@ -437,12 +467,9 @@ namespace TenderAI.Core.Services
 
 {
   "summary": "<markdown 5-12 предложений с разделами>",
-  "overallScore": <0-100>,
-  "recommendation": "participate" | "skip" | "review",
   "confidence": <0-100>,
   "scores": {
     "profitability": {
-      "total": <0-100>,
       "components": {
         "marginPotential":    { "score": <0-100>, "reasoning": "<1-2 предложения>" },
         "customerReliability":{ "score": <0-100>, "reasoning": "<1-2 предложения>" },
@@ -450,7 +477,6 @@ namespace TenderAI.Core.Services
       }
     },
     "competition": {
-      "total": <0-100>,
       "components": {
         "expectedBidders":        { "score": <0-100>, "reasoning": "<1-2 предложения>" },
         "requirementsStrictness": { "score": <0-100>, "reasoning": "<1-2 предложения>" },
@@ -468,6 +494,30 @@ namespace TenderAI.Core.Services
     { "requirement": "<например 'Лицензия СРО на проектирование'>", "isCritical": true }
   ]
 }
+
+ВАЖНО: НЕ возвращай поля overallScore, recommendation, profitability.total, competition.total.
+Эти агрегаты считает бэкенд из твоих компонентов по детерминированной формуле.
+Твоя задача — выставить КОМПОНЕНТЫ так, чтобы они точно отражали факты из документов.
+
+═══════════════════════════════════════════════════════
+УЧЁТ ЛОТОВ ТЕНДЕРА:
+═══════════════════════════════════════════════════════
+Тендер может состоять из одного или нескольких лотов (см. блок
+"ЛОТЫ ТЕНДЕРА" в user-message). Каждый лот — отдельная часть закупки
+со своей ценой, ОКПД2 и ОКВЭД2.
+
+• Если лот ОДИН — он соответствует тендеру в целом. Учитывай его ОКПД
+  при оценке executionSimplicity и regionalAvailability.
+
+• Если лотов НЕСКОЛЬКО — обязательно упомяни это в summary одним
+  предложением, и укажи какой лот наиболее привлекателен с точки зрения
+  маржи/конкуренции (по названию или номеру). Не нужно делать отдельный
+  скоринг каждого лота — overallScore агрегирует весь тендер.
+
+ОКПД2 — это сигнал что именно закупают. Узкоспециализированные
+коды (например медицинские реагенты, точные приборы) обычно дают
+низкий expectedBidders и высокий marginPotential. Массовые коды
+(канцелярия, продукты, общестрой) — наоборот.
 
 ═══════════════════════════════════════════════════════
 КРИТИЧЕСКИ ВАЖНОЕ ПРАВИЛО ПО ЧИСЛАМ:
@@ -550,48 +600,6 @@ namespace TenderAI.Core.Services
     MID (40-65): продукт доступен в крупных городах региона.
     HIGH (70-95): продукт массово доступен в любом регионе, оптовые
       склады распространены.
-
-═══════════════════════════════════════════════════════
-ФОРМУЛА TOTAL для каждого scoring-блока:
-═══════════════════════════════════════════════════════
-profitability.total = round(
-  marginPotential × 0.45 + customerReliability × 0.30 + executionSimplicity × 0.25
-)
-
-competition.total = round(
-  expectedBidders × 0.45 + requirementsStrictness × 0.30 + regionalAvailability × 0.25
-)
-ПРИМЕЧАНИЕ: requirementsStrictness инвертируется НЕ здесь, а в overallScore.
-
-═══════════════════════════════════════════════════════
-ФОРМУЛА OVERALL SCORE (детерминированный расчёт):
-═══════════════════════════════════════════════════════
-1) Базовый агрегат:
-   base = round(
-     profitability.total × 0.55
-     + (100 - competition.total + requirementsStrictness × 0.5) × 0.30
-     + confidence × 0.15
-   )
-
-   (Логика второго слагаемого: меньше конкурентов = выше базовый балл.
-   Жёсткие требования к участнику снижают конкуренцию, поэтому добавляются.)
-
-2) Штрафы за критичные риски:
-   - Если есть хотя бы один risk severity=high category=legal → base -= 15
-   - Если есть хотя бы один risk severity=high category=commercial → base -= 12
-   - Если есть хотя бы один risk severity=high category=deadlines → base -= 8
-   - Если есть хотя бы один risk severity=high category=technical → base -= 8
-   - Если есть risk severity=medium из любой категории → base -= 3 за каждый
-     (но не более -10 суммарно от medium)
-
-3) Финал: overallScore = clamp(base, 0, 100)
-
-═══════════════════════════════════════════════════════
-RECOMMENDATION (выводится из overallScore):
-═══════════════════════════════════════════════════════
-- overallScore >= 70 → "participate"
-- overallScore <= 35 → "skip"
-- иначе → "review"
 
 ═══════════════════════════════════════════════════════
 CONFIDENCE — уверенность в выводах:

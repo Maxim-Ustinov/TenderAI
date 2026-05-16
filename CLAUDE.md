@@ -10,12 +10,16 @@
 
 ## Ключевые архитектурные решения
 
-**Гибридный двухступенчатый парсинг.** `RssParser` сразу извлекает из RSS-description базовые поля (Title, Stage, TenderType, Customer.Organization, ContractPrice.StartPrice, Currency) — этого достаточно для отображения тендера в ленте и AI-скоринга. `HtmlParser` (HtmlAgilityPack) запускается фоновым `HtmlParseJob` и **догоняет детальные поля** (Email, Phone, PostalAddress, Location, ResponsiblePerson, TenderProcedure-даты, Region/RegionCode) когда zakupki публикует детальную HTML-страницу. Ключевые особенности:
-- HTML-страница свежего тендера может быть **недоступна часами** после публикации в RSS — это нормально. Job ретраит каждые 5 минут.
+**Гибридный двухступенчатый парсинг.** `SearchPagesJob` парсит HTML-страницу поиска `extendedsearch/results.html` через HtmlAgilityPack и извлекает базовые поля (Title, Stage, TenderType, Customer.Organization, ContractPrice.StartPrice, Currency, PublishedAt, UpdatedAt) прямо с карточек результатов — этого достаточно для отображения тендера в ленте и AI-скоринга. `HtmlParser` запускается фоновым `HtmlParseJob` и **догоняет детальные поля** (Email, Phone, PostalAddress, Location, ResponsiblePerson, TenderProcedure-даты, Region/RegionCode) когда zakupki публикует детальную HTML-страницу. Ключевые особенности:
+- **Почему не RSS:** zakupki RSS отдаёт максимум 10 записей независимо от `recordsPerPage`, плюс игнорирует комбинацию `fz44+fz223` (отдаёт только 223). HTML-поиск нормально работает с `recordsPerPage=_100` и фильтрами стадий.
+- Парсер дёргает search-страницу дважды за тик: `?fz44=on&af=on&ca=on&pc=on&pa=on&recordsPerPage=_100&sortBy=UPDATE_DATE` и аналогично для `fz223`. Все 4 стадии (Подача заявок / Работа комиссии / Завершена / Отменена) включены.
+- Селекторы: `//div[contains(@class, 'search-registry-entry-block')]` → карточка, внутри `registry-entry__header-top__title` (закон+тип), `registry-entry__header-mid__number/a` (regNumber+URL), `registry-entry__header-mid__title` (стадия), `registry-entry__body-block` пары title/value (Объект закупки, Заказчик), `price-block__value`, `data-block__title`+`data-block__value` (даты).
+- При совпадении `ExternalId` — обновляем `UpdatedAt`/`Stage` если на странице поиска свежее (это сигнал для `UpdateCheckJob` про переанализ).
+- HTML-страница свежего тендера может быть **недоступна часами** после появления в поиске — это нормально. `HtmlParseJob` ретраит каждые 5 минут.
 - Через 2 дня по PublishedAt — сдаёмся (`PublishedAt > now - 2d` в query).
-- В `HtmlParser.EnrichFrom*` каждое поле через `??=` — RSS-данные **не перезаписываются** null'ами.
+- В `HtmlParser.EnrichFrom*` каждое поле через `??=` — данные со страницы поиска **не перезаписываются** null'ами.
 - В `HtmlParser` early return при `sections.Count == 0` — если страница пустая ("Информация не найдена"), ничего не трогаем.
-- 223-ФЗ и 44-ФЗ имеют **разные шаблоны** страниц → две ветки: `EnrichFrom44` (`section__info`/`blockInfo__section`), `EnrichFrom223` (`common-text__title`/`common-text__value`/`registry-entry__*`/`price-block__*`). Роутинг по `tender.LawType`, который проставляется в `RssParser` по подстроке `/223/` в URL.
+- 223-ФЗ и 44-ФЗ имеют **разные шаблоны** страниц → две ветки: `EnrichFrom44` (`section__info`/`blockInfo__section`), `EnrichFrom223` (`common-text__title`/`common-text__value`/`registry-entry__*`/`price-block__*`). Роутинг по `tender.LawType`, который проставляется в `SearchPagesJob` по тексту в `header-top__title` (fallback по `/223/` в URL).
 - 44-ФЗ ea615 (`/epz/order/notice/ea615/...`) парсится частично — другая вёрстка. Точечно дописать после MVP.
 
 **Owned Entities.** `Customer`, `TenderProcedure`, `ContractPrice` хранятся в той же таблице `Tenders` через `OwnsOne`. Один SELECT тянет всё, нет JOIN'ов. EF считает owned entity == null, если все его поля null → запрос `Where(t => t.Customer == null)` работает как "не парсили HTML".
@@ -119,13 +123,6 @@ SmartTender/
                                               AddPersonalScoreAndProfitabilityToInt, ...
     Repositories/                          ← реализации интерфейсов
     ExternalServices/
-      RssParser.cs                        ← class Parser. Реальный HTTP к
-                                            https://zakupki.gov.ru/epz/order/extendedsearch/rss.html?recordsPerPage=_500.
-                                            Извлекает из <description> через regex: Title, Stage, TenderType,
-                                            Customer.Organization, ContractPrice.StartPrice, Currency.
-                                            LawType определяет по `/223/` в URL. Дедуп через HashSet (один SQL).
-                                            Хелперы Extract(label), ParsePrice (с HtmlEntity.DeEntitize).
-                                            Зарегистрирован через AddHttpClient<Parser> с UA и timeout 30s.
       HtmlParser.cs                       ← EnrichTender(Tender, html) — публичный роутер по tender.LawType.
                                             EnrichFrom44 / EnrichFrom223 — приватные ветки с разными селекторами.
                                             Все присваивания через ??= (не перезатирают RSS-данные).
@@ -135,6 +132,19 @@ SmartTender/
                                             Хелперы ParseDecimal (с HtmlEntity.DeEntitize для `&#8381;`), ParseDate.
                                             Использует RegionMap.GetCode().
     Jobs/
+      SearchPagesJob                      ← class SearchPagesJob, метод Run(). Реальный HTTP к
+                                            https://zakupki.gov.ru/epz/order/extendedsearch/results.html
+                                            (HTML-поиск, не RSS — RSS лимит 10 записей не масштабируется).
+                                            Два запроса за тик: ?fz44=on и ?fz223=on, оба с
+                                            af/ca/pc/pa=on (все стадии) и recordsPerPage=_10 (dev, на проде _100),
+                                            sortBy=UPDATE_DATE. Парсит карточки .search-registry-entry-block
+                                            через HtmlAgilityPack. Поля: Title, Stage, TenderType,
+                                            Customer.Organization, ContractPrice.StartPrice, Currency,
+                                            PublishedAt, UpdatedAt. LawType из header-top__title (fallback по
+                                            `/223/` в URL). Для существующих ExternalId обновляет
+                                            UpdatedAt/Stage если свежее (сигнал для UpdateCheckJob).
+                                            Дедуп GroupBy(ExternalId) + Where(not in existing).
+                                            Зарегистрирован через AddHttpClient<SearchPagesJob> с UA, timeout 30s.
       HtmlParseJob                        ← Query: Customer.Email == null AND Customer.Organization != null
                                             AND PublishedAt > now-2d. Take(30), HTTP GET, EnrichTender,
                                             500мс delay между запросами, [DisableConcurrentExecution].
@@ -150,10 +160,10 @@ SmartTender/
 ```
 
 **Hangfire recurring jobs** (Program.cs):
-- `rss-parser` — */3 мин
+- `search-pages` — */5 мин (раньше `rss-parser` */3 мин, заменён)
 - `notifications` — */5 мин
 - `scoring` — */10 мин
-- `html-parse` — */5 мин (плюс enqueue из RssParser)
+- `html-parse` — */5 мин
 
 ---
 
@@ -165,7 +175,7 @@ SmartTender/
 **Notifications:** `POST /toggle` (мастер-свитч).
 **GPT chat:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 3/день). **Протестировано вживую через proxyapi.ru** — GPT корректно различает `action=answer` (просто отвечает, спрашивает уточнения) и `action=updateFilters` (обновляет ParsedParams). На примере "Покажи тендеры на ремонт зданий в Москве до 5 миллионов" → `keywords=["ремонт зданий"], regionCodes=["77"], priceTo=5000000`.
 **Saved:** `POST /Save/{id}`, `DELETE /{id}`, `GET /GetSaved` (с Include Tender).
-**RSS pipeline:** `RssParser` тащит реальные данные с zakupki.gov.ru (раз в 3 минуты), сразу заполняет основные поля. `HtmlParseJob` догоняет детали (Email, телефон, адрес, даты) когда детальная страница тендера становится доступна.
+**Search pipeline:** `SearchPagesJob` тащит реальные данные с zakupki.gov.ru (HTML-страница поиска, раз в 5 минут, top-100 на каждый закон со всеми стадиями), сразу заполняет основные поля. `HtmlParseJob` догоняет детали (Email, телефон, адрес, даты) когда детальная страница тендера становится доступна.
 **Универсальный AI-скоринг:** `ScoringJob` оценивает тендеры через `gpt-4o-mini`. Стоимость ~0.027 коп / тендер. Оценки разнообразные (Profitability 30-80, Competition 10-80), описания осмысленные.
 **Hangfire dashboard:** `/hangfire` (TODO: закрыть авторизацией).
 
@@ -195,7 +205,7 @@ SmartTender/
 ## Технические заметки
 
 - .NET 10, PostgreSQL `tenderai`, JWT BCrypt 7 дней
-- DI: `OpenAIClient` — Singleton (с base URL proxyapi.ru через `OpenAIClientOptions.Endpoint`); `HtmlParseJob` и `Parser` через `AddHttpClient<>`; всё остальное — Scoped
+- DI: `OpenAIClient` — Singleton (с base URL proxyapi.ru через `OpenAIClientOptions.Endpoint`); `HtmlParseJob` и `SearchPagesJob` через `AddHttpClient<>`; всё остальное — Scoped
 - JWT key — минимум 32 символа (256 бит) для HS256, иначе `IDX10720`. Хранится в `dotnet user-secrets`, ключ `Jwt:Key`. Сгенерировать: `openssl rand -base64 48`.
 - Команды миграций: `dotnet ef migrations add NAME --project TenderAI.Infrastructure --startup-project TenderAI.API`
 - **HtmlParser таймзоны:** игнорирует `(МСК+N)`. Время хранится с пометкой UTC, но фактически смещено. Для сортировки норм. На MVP допустимо.
@@ -290,123 +300,190 @@ SmartTender/
    - [ ] На фронте: фильтр по площадке + бейдж источника на карточке (виджет уже принимает `showSourceBadge`)
    - [ ] **Юридический аудит** перед коммерческими площадками (B2B-Center и т.д. могут запрещать парсинг в ToS)
 
-6. **🔬 Глубокий анализ тендеров — Pro-фича (Вариант Б — проактивный)**
+6. **✅ Глубокий анализ тендеров (Deep Analysis) — РЕАЛИЗОВАНО (15-16.05.2026)**
 
-   *Идея:* каждый новый тендер автоматически проходит deep-analysis сразу после попадания в базу. Pro-юзер на детальной карточке моментально видит готовый AI-разбор: краткое summary, тех. требования, риски и красные флаги, рекомендация участвовать/пропустить. Без ожидания, без очередей.
+   Полный pipeline работает на проде на реальных данных. Pro-фича, сейчас доступна всем (Pro-проверка добавится отдельной задачей в разделе 9 ниже).
 
-   **Сравнение подходов (зафиксировано):**
+   ### Архитектура pipeline
 
-   | Параметр | Вариант А (on-demand) | **Вариант Б (proactive) — выбран** |
-   |---|---|---|
-   | Когда анализируется | Когда первый юзер открыл вкладку «Глубокий анализ» | Сразу после RSS-парсинга нового тендера |
-   | UX | 30-60 сек ожидание у первого юзера | Моментально для всех Pro-юзеров |
-   | Стоимость токенов | Минимум — анализируем только то, что смотрят | **Высокая — анализируем всё, что прилетает** |
-   | Хранилище | Только проанализированные | Тоже только результат (файлы удаляются после) |
-   | Реализация | Сложнее (queue, status-poll, cache-invalidation) | Проще (один линейный pipeline) |
+   `SearchPagesJob → HtmlParseJob → ScoringJob → DeepAnalysisEnqueueJob (раз в 30 мин) → DeepAnalysisJob → S3 → текст → GPT → TenderScore.* (deep-поля)`
 
-   **💰 Экономика (реальные цифры).** Фактический темп RSS — ~5-6 тендеров/час, т.е. **120-150 тендеров/сутки**. С добавлением других площадок (B2B-Center, etc.) — максимум ~800/сутки. При gpt-4o-mini и среднем deep-analysis на 50k input + 1k output токенов: **~$6-7/день ≈ 5-6 тыс ₽/мес** на анализ всех новых тендеров. Это дешевле одного Pro-подписчика. **Бюджетной катастрофы нет**, pre-filter по Profitability становится опциональным (можно анализировать всё). Cost guards (этап 6) всё равно оставляем как защитный пояс от багов (зацикленный retry, аномальный тендер на 500к токенов), но это уже не блокер.
+   ### Что в БД
 
-   ---
+   - **`TenderScore`** расширена deep-полями: `Summary, OverallScore (Metacritic 0-100), Recommendation (participate|skip|review), Confidence, ScoreBreakdown (JSON), TechnicalRequirements (JSON), Risks (JSON), RequirementsForBidder (JSON), DeepStatus, DeepAnalyzedAt, AttachmentsFingerprint, TokensUsed`.
+   - **`TenderAttachment`** — таблица скачанных файлов: `Id, TenderId (FK), FileName, OriginalUrl, S3Key (nullable после удаления), FileHash (SHA-256), FileSize, ContentType, DownloadedAt, DeletedAt`. Каскад от Tender. Индекс `(TenderId, DeletedAt)`. Soft-delete после анализа.
+   - **`DailyTokenUsage`** — счётчик расходов: `Date (PK), TokensIn, TokensOut, EstimatedCostRub, DeepAnalysisCount, UpdatedAt`. Атомарный UPSERT через PG `ON CONFLICT ... DO UPDATE`.
+   - **`TenderLot`** — лоты тендера (1:N): `Id, TenderId (FK), LotNumber, LotExternalId, Title, StartPrice, Currency, IsCentralized, OkpdCode+Description, OkvedCode+Description, CreatedAt, UpdatedAt`. Каскад. Индексы `(TenderId, LotNumber) unique`, `OkpdCode`. Навигация `Tender.Lots`.
 
-   ### Пошаговый план реализации (Вариант Б)
+   ### Хранилище файлов
 
-   **Этап 1 — Сущности и хранилище (~2 часа)**
-   - [ ] `TenderAttachment` сущность: `Id (Guid), TenderId (FK), FileName, OriginalUrl, S3Key, FileHash (SHA-256), FileSize, ContentType, DownloadedAt`. Hangfire создаёт записи при скачивании, удаляет после анализа (или хранит N дней по флагу).
-   - [ ] `DeepAnalysis` сущность: `Id, TenderId (FK, unique), Summary, TechnicalRequirements (JSON-массив), Deadlines (JSON), Risks (JSON-массив), Recommendation (enum: participate/skip/review), Confidence (int 0-100), TokensUsed, ModelUsed, AnalyzedAt, AttachmentsFingerprint (string SHA-256 от объединённых хэшей файлов)`.
-   - [ ] Миграция: индексы `TenderId` unique на `DeepAnalysis`, FK на `TenderAttachment`, каскад от `Tender` → `DeepAnalysis`/`TenderAttachment`.
-   - [ ] S3-совместимое хранилище: **Yandex Object Storage** или **Selectel S3**. Подключение через `AWSSDK.S3` (поддерживает S3-совместимые endpoint). Bucket `tenderai-attachments`. Конфиг в user-secrets: `S3:Endpoint`, `S3:AccessKey`, `S3:SecretKey`, `S3:Bucket`.
-   - [ ] Сервис `IAttachmentStorage` с методами `UploadAsync(Stream, key)`, `DownloadAsync(key)`, `DeleteAsync(key)`, `ExistsAsync(key)`. Реализация `S3AttachmentStorage`.
+   **Selectel S3** (pool `ru-7`, bucket `tenderai-attachments`). Подключение через `AWSSDK.S3` с `ServiceURL=https://s3.ru-7.storage.selcloud.ru`, `ForcePathStyle=true`, `AuthenticationRegion=ru-7`. Конфиг в user-secrets `S3:*`. Yandex Object Storage от которого отказались — требовал минимум 5000₽ депозита для верификации.
 
-   **Этап 2 — HtmlParser: извлечение ссылок на документы (~3 часа)**
-   - [ ] Метод `ExtractDocumentLinks(string html, string lawType)` → `List<DocumentLink>` (`Url`, `FileName`, `ContentType?`).
-   - [ ] Для **44-ФЗ**: на детальной странице тендера ссылка на вкладку «Документы» (обычно `/epz/order/notice/printForm/...documents.html` или JSON-эндпоинт). Парсинг блока `attachment-name`/`file-download-link`.
-   - [ ] Для **223-ФЗ**: своя вёрстка (`common-text__title="Документация"` → ссылки). Тестировать на 5-10 реальных тендерах обоих типов.
-   - [ ] Лимиты: пропускаем тендеры где документов > 20 файлов или общий размер > 50 MB (метаданные HEAD-запросом).
+   ### Ключевые архитектурные решения (по факту разработки)
 
-   **Этап 3 — Document download + text extraction (~4 часа)**
-   - [ ] `DocumentDownloader` сервис: отдельный `HttpClient` (User-Agent другой, чем у RssParser, чтоб не палиться). Стриминговое скачивание → S3 без буферизации всего в памяти. SHA-256 считается на лету.
-   - [ ] Text extraction:
-     - PDF: библиотека **PdfPig** (бесплатная, .NET native, MIT). Извлекает текст постранично. Лимит: 100 страниц per файл.
-     - DOCX: **DocumentFormat.OpenXml** (Microsoft, бесплатная). Текст из всех параграфов.
-     - Сканированные PDF (нет текстового слоя): помечаем флагом `OcrNeeded=true`, пока **пропускаем** (OCR через Tesseract — отдельная задача после MVP, требует +500MB на runtime).
-   - [ ] Лимит: 200 000 символов суммарного текста с одного тендера (~50 000 токенов). Если больше — обрезаем (приоритет: ТЗ, требования, контракт).
-   - [ ] Расчёт `AttachmentsFingerprint` как `SHA256(file1Hash || file2Hash || ...)`, по которому потом инвалидация.
+   1. **Scoring через формулу в C#, не GPT.** GPT возвращает только компоненты (`marginPotential, customerReliability, executionSimplicity, expectedBidders, requirementsStrictness, regionalAvailability`) и `confidence`. **`DeepAnalysisAggregator.FillAggregates`** считает `profitability.total`, `competition.total`, `overallScore` и `recommendation` детерминированно. Причина: GPT плохо считает арифметику и всем тендерам ставил `OverallScore=75`. После переноса формулы в код — числа разнообразные (53/56/61/72/...).
 
-   **Этап 4 — GPT deep analysis (~3 часа)**
-   - [ ] `GptService.DeepAnalyze(tender, documentsText)` → `DeepAnalysisDTO`. Новый метод рядом со `ScoreTender`.
-   - [ ] System prompt инструктирует вернуть JSON со схемой:
-     ```json
-     {
-       "summary": "2-3 предложения о сути тендера",
-       "technicalRequirements": ["требование 1", "требование 2", ...],
-       "deadlines": {"applicationDeadline": "...", "executionPeriod": "..."},
-       "risks": ["риск 1", "риск 2", ...],
-       "recommendation": "participate" | "skip" | "review",
-       "confidence": 0-100
-     }
-     ```
-   - [ ] Модель: `gpt-4o-mini` на старте (~$0.15/1M input, $0.60/1M output). При тестах оценить качество. Если плохо — поднять до `gpt-4o` (~$2.50/$10) для Pro+ тарифа в будущем.
-   - [ ] `ResponseFormat = JsonObject`, `temperature = 0.3` для консистентности.
-   - [ ] Семафор тот же что у `ScoreTender` (max 20 одновременных запросов к OpenAI).
+   2. **Метацentric-формула OverallScore:** `Profitability·0.55 + (100-Competition + RequirementsStrictness·0.5)·0.30 + Confidence·0.15 − штрафы за риски`. Штрафы: legal high=-15, commercial high=-12, deadlines/technical high=-8, documentation high=-5, medium=-3 каждый (max -10).
 
-   **Этап 5 — Hangfire job: DeepAnalysisJob (~3 часа)**
-   - [ ] Создаётся при появлении нового тендера в `RssParser.SaveNewTenders` → `BackgroundJob.Enqueue<DeepAnalysisJob>(j => j.Run(tenderId))`. Не recurring — по событию.
-   - [ ] Алгоритм:
-     1. Загрузить тендер + HTML детальной страницы (если уже скачан HtmlParseJob'ом — взять из БД, иначе подождать)
-     2. `ExtractDocumentLinks` → список URL
-     3. Если документов нет → создать `DeepAnalysis` со статусом «недостаточно данных», выйти
-     4. Скачать каждый файл → S3 → создать `TenderAttachment` записи
-     5. Извлечь текст из каждого → склеить → обрезать до лимита
-     6. `GptService.DeepAnalyze(tender, text)` → `DeepAnalysisDTO`
-     7. Сохранить `DeepAnalysis` в БД с `AttachmentsFingerprint`
-     8. **Удалить файлы из S3** (опция: оставлять на N дней для повторного анализа без перекачивания — конфиг `DeepAnalysis:KeepAttachmentsHours = 24`)
-     9. Удалить `TenderAttachment` записи или пометить `DeletedAt`
-   - [ ] `[DisableConcurrentExecution(timeoutSeconds: 600)]` чтобы не запустить два job'а на один тендер одновременно
-   - [ ] Retry: 3 раза с экспоненциальной задержкой (5 мин, 30 мин, 2 часа). При фейле помечаем `DeepAnalysis.Status = "failed"` с сообщением.
+   3. **`temperature=0.6`** (поднята с 0.3). Промпт построен на признаках (LOW/MID/HIGH с конкретными критериями), не на числовых диапазонах. Явно запрещены круглые числа (`70/80/85`).
 
-   **Этап 6 — Cost guards (КРИТИЧНО, без этого не запускаем) (~2 часа)**
-   - [ ] **Pre-filter:** анализируем только тендеры с `TenderScore.Profitability >= 50`. Отсекает ~70% мусорных закупок. Это значит DeepAnalysisJob ставится в очередь **после ScoringJob**, не параллельно с RSS. Цепочка: `RSS → HTML enrich → Scoring → (если Profitability ≥ 50) → DeepAnalysis`.
-   - [ ] **Hard cap на стоимость одного анализа:** если документов суммарно > 200 000 символов после обрезания — пропустить с пометкой `Skipped: too large`.
-   - [ ] **Daily budget guard:** новая сущность `DailyTokenUsage(Date, TokensIn, TokensOut, EstimatedCost)`. Перед каждым DeepAnalyze проверяем — если `EstimatedCost` за сегодня > `$X` (конфиг `OpenAI:DailyBudgetUSD = 20`), JOB останавливается до завтра, шлёт alert (через Yandex SMTP на твой email).
-   - [ ] **Кеш по `AttachmentsFingerprint`:** если у нас уже есть DeepAnalysis с тем же fingerprint (например, один тендер на разных площадках) — переиспользуем без перерасчёта. Маловероятно в рамках одной площадки, но дешёво в реализации.
-   - [ ] **Логирование:** каждый DeepAnalyze пишет в `DailyTokenUsage` через transactional update. Раз в день crontab генерирует отчёт «за сегодня проанализировано X тендеров, токенов Y, ~$Z».
+   4. **Лоты передаются в GPT** через `BuildLotsBlock` в user-message. GPT учитывает ОКПД для маржинальности/конкуренции, в `summary` упоминает самый привлекательный лот при мульти-лотовых тендерах. Per-lot scoring **не делаем** (один OverallScore на тендер).
 
-   **Этап 7 — Hangfire job: UpdateCheckJob (~2 часа)**
-   - [ ] Каждый час recurring job — проверка изменений на zakupki.gov.ru для тендеров за последние 30 дней.
-   - [ ] Алгоритм:
-     1. Запросить тендеры где `DeepAnalysis != null AND PublishedAt > now - 30d`
-     2. Для каждого: HTML-запрос на детальную страницу → HtmlParser извлекает дату `UpdatedAt`
-     3. Сравнить с `Tender.UpdatedAt` в БД
-     4. Если новая дата > старой → обновить `Tender.UpdatedAt` → enqueue `DeepAnalysisJob` с флагом `ForceReanalyze=true` (он сравнит новый `AttachmentsFingerprint` со старым в `DeepAnalysis` — если совпал, ничего не делает; если изменился — переанализирует)
-   - [ ] Лимит: проверяем не более 500 тендеров за час (TakeOldestUpdatedAt), чтобы не ддосить zakupki
+   5. **Двойная защита от лишних трат:**
+      - **Ранний budget guard** в `DeepAnalysisJob.Run` (до скачки файлов) — экономит S3 трафик.
+      - **Кеш по `AttachmentsFingerprint`** (после скачки, до GPT) — если идентичный набор файлов уже анализирован на другом тендере, копируем поля без вызова GPT (`TokensUsed=0`).
+      - **Поздний budget guard** на случай параллельного исчерпания лимита.
+      - **failed_budget** статус возвращает тендер в очередь EnqueueJob'ом на следующий день.
 
-   **Этап 8 — API endpoints (~1 час)**
-   - [ ] `GET /api/tenders/{id}/deep-analysis` — для Pro-юзеров. Возвращает `DeepAnalysisDTO` или 404 если ещё не проанализировано. Для Free-юзеров — 403 `{error: "pro_only"}`.
-   - [ ] `POST /api/tenders/{id}/request-reanalysis` — для Pro, rate-limit 5/день. Enqueue DeepAnalysisJob с `ForceReanalyze=true`. Возвращает 202.
-   - [ ] `GET /api/tenders/{id}/deep-analysis/status` — для polling в UI (`pending` / `done` / `failed`).
+   6. **Fallback на split токенов:** proxyapi.ru/OpenAI SDK иногда возвращает `Usage.InputTokenCount/OutputTokenCount` как null (приходит в формате `prompt_tokens/completion_tokens`). При null'е восстанавливаем из total пропорцией 85/15.
 
-   **Этап 9 — Frontend (Flutter, ~4 часа)**
-   - [ ] На `TenderScreen` новая вкладка «Глубокий анализ» (рядом с «Описание», «AI-оценка», «Ваша оценка»). Видна всем, контент — по Pro-статусу.
-   - [ ] Если Pro и `DeepAnalysis != null` → красивая верстка: Summary блок, чек-лист требований, deadline-таймер, риски с цветовой подсветкой, итоговая рекомендация большой плашкой.
-   - [ ] Если Pro и анализ в процессе (404) → «Анализ в очереди, попробуйте через несколько минут» + опциональный pull-to-refresh.
-   - [ ] Если Free → paywall-плашка: «Глубокий AI-анализ — Pro-фича. Узнайте сильные и слабые стороны тендера до подачи заявки» + кнопка `Оформить Pro`.
-   - [ ] Кнопка «Обновить анализ» (для Pro) с подтверждением — если юзер видит что данные тендера изменились но анализ старый. Лимит 5/день.
+   7. **`[DisableConcurrentExecution]` НЕ применён** к `DeepAnalysisJob.Run` — он блокирует все вызовы по имени метода (даже с разными tenderId), создавая глобальное узкое место. Параллелизм ограничен `SemaphoreSlim(20)` в GptService.
 
-   **Этап 10 — Тесты и наблюдение (~2 часа)**
-   - [ ] Юнит-тесты для `DocumentDownloader`, `PdfTextExtractor`, `DocxTextExtractor` на тестовых файлах.
-   - [ ] Интеграционный тест: один реальный тендер → весь pipeline → проверить что в БД появился `DeepAnalysis`.
-   - [ ] Дашборд Hangfire показывает `DeepAnalysisJob` метрики (success/fail, среднее время).
-   - [ ] Алерты по email если `DailyTokenUsage.EstimatedCost` за день > 80% от бюджета.
+   8. **`forceReanalyze=true`** параметр для UpdateCheckJob. При совпадении нового fingerprint со старым — GPT не вызываем, обновляем только `DeepAnalyzedAt`.
 
-   ---
+   9. **Парсер lot-list 223-ФЗ:** таблица `table.table.mb-0 > tbody > tr:not(.hidden-tr)`. Для 44-ФЗ ea20 синтезируем 1 лот из метаданных тендера (отдельной страницы lot-list нет).
 
-   ### Когда делать
+   ### Сервисы и Hangfire jobs
 
-   **После** MVP-релиза в RuStore и появления **минимум 50 платящих Pro-юзеров**. Раньше это нерентабельно — токены превысят выручку с подписок. На 50 юзерах при 699₽ × 50 = 35к ₽/мес → можно тратить $200-300 на токены ≈ 18-27к ₽ → бюджет ~$15/день, при умных guards уложимся.
+   **Сервисы** (`TenderAI.Infrastructure/ExternalServices/`):
+   - `S3AttachmentStorage` (Singleton, AWSSDK.S3 под Selectel)
+   - `DocumentDownloader` (через `AddHttpClient<>`, отдельный UA, стриминговая загрузка с проверкой размера)
+   - `DocumentTextExtractor` (Singleton, поддержка PDF/DOCX/XLSX, OCR-флаг для сканов)
+   - `TokenUsageTracker` (Scoped, PostgreSQL UPSERT для атомарной записи)
+   - `DeepAnalysisAggregator` (статический, формула total/overall/recommendation)
+   - `AttachmentsFingerprintCalculator` (статический, SHA-256 от отсортированных хэшей)
+
+   **Jobs:**
+   - `DeepAnalysisJob` — on-demand, через `BackgroundJob.Enqueue<>`. 5 ретраев с задержкой 5/15/30/60/120 мин
+   - `DeepAnalysisEnqueueJob` — recurring `*/30 * * * *`, подбирает тендеры `DeepStatus IN (null, 'failed_budget')` + `Profitability >= MinProfitability`, помечает `pending`, enqueue'ит DeepAnalysisJob
+   - `UpdateCheckJob` — recurring `0 * * * *`, проверяет «Обновлено» с common-info, при изменении enqueue'ит `DeepAnalysisJob(force: true)`
+   - `LotsParseJob` — recurring `*/10 * * * *`, парсит lot-list для тендеров без лотов
+
+   ### API endpoints
+
+   - `GET /api/tenders/{id}` — возвращает Tender со всеми полями TenderScore + lots[] (Include в `TenderRepository`)
+   - `GET /api/tenders/TendersFeed` — paginated лента с теми же полями
+   - `POST /api/tenders/{id}/request-reanalysis` — Pro-only, rate-limit policy `"reanalysis"` (5/день per user), enqueue DeepAnalysisJob с `forceReanalyze=true`
+
+   ### Frontend (Flutter)
+
+   Модели расширены: `TenderScore` парсит JSON-строки бэка (`scoreBreakdown, risks, requirementsForBidder, technicalRequirements`) в типизированные подмодели (`ScoreBreakdown, ScoreDetail, ComponentScore, RiskItem, BidderRequirement`). Новая модель `TenderLot` + `Tender.lots`.
+
+   `TenderScreen` секции (сверху вниз):
+   1. Customer + Price
+   2. **РЕКОМЕНДАЦИЯ** — большая плашка с цветом по диапазону (зелёный 70+, оранжевый 30-69, красный <30), число OverallScore, label, confidence, дата анализа
+   3. **СВОДКА** (Summary) — плотный текст
+   4. AI-оценка (быстрая)
+   5. **РАЗБОР AI-ОЦЕНКИ** — компоненты с прогресс-барами и reasoning
+   6. Персональный прогноз (для Pro)
+   7. **РИСКИ** — список с цветной иконкой severity + label категории
+   8. **ТРЕБОВАНИЯ К УЧАСТНИКУ** — чек-лист с пометкой «критично»
+   9. **ТЕХНИЧЕСКИЕ ТРЕБОВАНИЯ** — буллет-список
+   10. **ЛОТЫ ТЕНДЕРА** — карточки с бейджем «Лот N», ценой, ОКПД2/ОКВЭД2
+   11. Детали закупки
+
+   Все deep-секции показываются условно (`hasDeepAnalysis`, `risks != null`, и т.д.).
+
+   ### Конфигурация (defaults в коде)
+
+   ```
+   DeepAnalysis:MinProfitability = 50
+   DeepAnalysis:MaxFilesPerTender = 20
+   DeepAnalysis:MaxTotalTextChars = 200000
+   DeepAnalysis:ReadinessWaitHours = 2
+   DeepAnalysis:EnqueueBatchSize = 30
+   DeepAnalysis:MaxTenderAgeDays = 30
+   DeepAnalysis:DailyBudgetRub = 500
+   OpenAI:CostPerMillionInputRub = 40
+   OpenAI:CostPerMillionOutputRub = 160
+   UpdateCheck:BatchSize = 100
+   UpdateCheck:MaxTenderAgeDays = 30
+   UpdateCheck:DelayBetweenRequestsMs = 500
+   LotsParse:BatchSize = 30
+   ```
+
+   ### Реальные цифры (с продакшна)
+
+   - **Средняя стоимость DeepAnalyze** через proxyapi.ru: ~1.1 ₽ за тендер (15-30k input + 700-2k output токенов). Это в 3x дороже прямого OpenAI из-за наценки прокси.
+   - **При 300 тендеров/день и pre-filter ≥ 50** (~50% проходят): ~180 ₽/день ≈ **5400 ₽/мес**. Маржа при 50 Pro юзерах = 85%.
+   - **Прокси-лимит** в proxyapi.ru стоит 20 000 ₽/мес как «жёсткий потолок».
 
    ### Долгосрочный потенциал (Pro+ тариф)
 
-   Когда стабильно 500+ Pro юзеров — можно ввести **Pro+ тариф** (~1499 руб/мес) с premium-моделью (gpt-4o вместо gpt-4o-mini) для deep analysis. Premium дает: глубже понимание требований, лучше выявление рисков, более качественная рекомендация. Pro же остаётся на mini-модели. Экономика устаканится: топовые тендеры — на gpt-4o, остальные — на mini.
+   Когда стабильно 500+ Pro юзеров — можно ввести Pro+ тариф (~1499 руб/мес) с premium-моделью (gpt-4o вместо gpt-4o-mini) для deep analysis. Premium дает: глубже понимание требований, лучше выявление рисков, более качественная рекомендация. Pro же остаётся на mini-модели.
+
+7. **🔬 Доработки после Deep Analysis (этапы 7+)**
+
+   Эти задачи стоят в очереди ПОСЛЕ того как Deep Analysis pipeline (DeepAnalysisJob → данные в TenderScore) полностью отработан на проде. Они дополняют, а не блокируют core-функциональность.
+
+   - [x] **Расширить `tender_screen` на фронте — детальная карточка тендера.** ✅ Сделано 16.05.2026. Все deep-секции (Recommendation/Summary/ScoreBreakdown/Risks/Requirements/TechRequirements) + Лоты добавлены. **Что ещё впереди:** разделение Free vs Pro (сейчас всем доступно), плюс расширение метаданных HtmlParser (обеспечение заявки/контракта, способ закупки, объекты закупки с количеством — см. пункт про "Расширить HtmlParser" в техдолге).
+   - [ ] **AI-фильтрация тендеров с учётом Deep Analysis результатов.** Сейчас в чате GPT может фильтровать по `minProfitability`, `maxCompetition` — но это **быстрый scoring** до глубокого анализа. После раскатки Deep Analysis нужно добавить фильтры: `minOverallScore`, `recommendation in [participate, review]`, `noHighRisks` (отбросить тендеры с risks severity=high category=legal|commercial). Промпт чата надо обновить — пусть GPT знает что эти поля доступны. Также `TenderService.ApplyFilters` — расширить чтобы поддерживал эти поля в SQL. Делать ПОСЛЕ того как Deep Analysis наберёт стабильную выборку (1000+ done) — иначе фильтр будет отсекать почти всё.
+
+8. **🏬 Подключение коммерческих площадок (после MVP, ~3 дня)**
+
+   Параллельно zakupki.gov.ru добавляем B2B-Center, Roseltorg, Сбербанк-АСТ, Газпромбанк-ЭТП. Архитектура к этому готова (см. "Готовность к мульти-источнику" в начале CLAUDE.md). Каждая площадка = свой SearchParser/HtmlParser + Hangfire job. По одному дню на площадку. **Юридический аудит** перед запуском — некоторые ToS запрещают парсинг.
+
+8.5. **🏢 Карточка организации заказчика (после MVP)**
+
+   *Источник:* `zakupki.gov.ru/epz/organization/view{LawType}/info.html?agencyId={id}` — отдельная страница на каждого заказчика. Сейчас в `Customer` (owned в Tender) храним только базовые поля (Organization, Inn, Ogrn, Kpp, адрес, контакты).
+
+   *Что даёт:* (а) ОКВЭДы заказчика — кросс-проверка с ОКПД лота, флаг «закупает не своё»; (б) дата регистрации организации — свежие конторы (<1 года) = повышенный риск, можно учитывать в DeepAnalysis; (в) ОКПО/ОКАТО, ИКУ — служебные коды на будущее; (г) база для будущей фичи **«досье заказчика»** — история тендеров (сколько провёл, сколько отменил, средняя цена контракта) → сигнал для `customerReliability` в Deep Analysis вместо текущей грубой оценки по названию.
+
+   *Реализация:* отдельная сущность `CustomerProfile` (не owned), keyed by `Inn` (или `agencyId`). Парсер `OrganizationCardParser` + Hangfire job (раз в неделю обновлять). На фронте — экран «Профиль заказчика» по клику на название в TenderScreen. **1-2 дня работы.** Делать когда DeepAnalysis наберёт стабильность и понадобится улучшать customerReliability.
+
+9. **💎 Разделение фич Free / Pro в коде (после MVP)**
+
+   Поля `User.IsPro` и `User.ProExpiresAt` уже есть в БД. Нужно:
+   - [ ] Хелпер `IsUserPro(User u)` — проверяет `IsPro && ProExpiresAt > now`.
+   - [ ] Атрибут/фильтр `[ProOnly]` для эндпоинтов и в API возвращать 403 `{error: "pro_only"}` если юзер не Pro.
+   - [ ] **Deep Analysis — только для Pro.** `GET /api/tenders/{id}` для Free должен возвращать только базовые поля (Title, Customer, Price, Profitability, Competition, Description). Для Pro — полный TenderScore с Summary, OverallScore, ScoreBreakdown, Risks, RequirementsForBidder.
+   - [ ] **Лимиты профилей.** Free = 1 профиль, Pro = 10. Проверка в `SearchProfileService.CreateProfile`.
+   - [ ] **Чат-лимит.** Free = 3 сообщения/день (`DailyChatCount` + `ChatCountResetAt` уже есть в БД). Pro — без лимита.
+   - [ ] **Регионы.** Free = только 1 регион в `regionCodes`. Pro — без лимита.
+   - [ ] **Персональный scoring (`PersonalTenderScore`)** — только для Pro.
+   - [ ] На фронте: paywall-плашки в местах где Free упирается в лимит, с CTA «Оформить Pro».
+
+10. **🔐 Single-device session — защита от abuse подписки**
+
+   *Проблема:* один Pro-аккаунт можно расшарить между 5 людьми, они скачают приложение, войдут с одной почты/пароля → 5 человек платят 0 ₽ вместо 5 × 699 ₽. Это распространённый abuse подписочных моделей.
+
+   *Цель:* активная сессия только на одном устройстве одновременно. Войти на втором — первый автоматически логаутится.
+
+   **Подход (стандартный для подписочных приложений):**
+   - На бэке добавить таблицу `UserDevice(Id, UserId, DeviceId, DeviceName, JwtId, LastSeenAt, CreatedAt)` — текущее активное устройство юзера.
+   - При логине: фронт генерирует/читает уникальный `DeviceId` (UUID, сохраняется в `flutter_secure_storage` или из FirebaseInstanceId). Шлёт его в `/api/auth/login` вместе с email/password.
+   - Бэк: при login — `UPDATE UserDevice SET DeviceId=new, JwtId=new_jwt_id WHERE UserId=X`. Новый JWT привязывается к JwtId.
+   - Каждый запрос с JWT проверяет middleware: «есть ли в UserDevice запись с этим JwtId?». Если нет (значит юзер залогинился на другом устройстве и JwtId перетёрт) → 401 + payload `{reason: "device_changed"}`.
+   - На фронте — при 401 с этим reason: разлогинить, показать модалку «Вы вошли с другого устройства».
+
+   **Подводный камень:** надо предусмотреть legitimate сценарии — юзер сменил телефон, переустановил приложение → старый device пропал, новый зашёл. Это и так покрывается логикой выше (любой новый login перетирает старого). Главное — UX-сообщение «вы вошли с другого устройства» не должно вызывать панику.
+
+   **Альтернатива (мягче):** разрешить N=2 устройств одновременно (телефон + планшет). Но это даёт каждому шерящему «2 слота» → меньшая защита. Standard practice (Netflix-style) — 1 активная сессия для базового тарифа.
+
+   **Когда делать:** после первой Pro-выручки и появления первых случаев шеринга. Не делать преждевременно — добавляет UX-трение.
+
+11. **🌐 Сайт smarttenderai.ru + регистрация/вход + покупка подписки**
+
+   Сайт нужен для двух сценариев одновременно:
+   - **Маркетинговый лендинг** — описание продукта, скриншоты, кнопки скачать в App Store / Google Play / RuStore.
+   - **Web-checkout** — для билда `STORE=external` (App Store + Google Play) показываем юзеру что оплата на сайте (см. дуальную модель оплаты, этап 6.7). Юзер регистрируется/входит → покупает Pro через ЮKassa → бэк ставит `IsPro=true` → при следующем заходе в приложение Pro активирован.
+
+   **Минимальный набор страниц:**
+   - `/` — лендинг
+   - `/login`, `/register` — те же endpoints что в приложении (`POST /api/auth/login`, `POST /api/auth/register`)
+   - `/account` — личный кабинет (Pro статус, дата окончания, история платежей)
+   - `/checkout` — оплата Pro через ЮKassa (получает JWT из cookie/localStorage)
+   - `/privacy`, `/terms` — обязательны для магазинов и платежей
+
+   **Стек (рекомендация):** Next.js + Vercel. Бесплатный хостинг, SSR, простой deploy. Бэкенд тот же что у мобилки — ходит на `https://api.smarttenderai.ru` (или текущий VPS).
+
+   **Дополнительная задача — In-App Purchase для RuStore-билда.** В то время как `STORE=external` шлёт юзера на сайт, `STORE=rustore` должен иметь in-app покупку Pro прямо в приложении через RuStore Billing SDK. Это требует Flutter package `flutter_rustore_billing` + интеграция на бэке для верификации покупки.
+
+   **Порядок:**
+   1. Сделать сайт-визитку (`/`, `/privacy`, `/terms`) — нужен ДО подачи приложения в магазины.
+   2. Добавить `/login`, `/register`, `/account` (когда заработает базовая авторизация).
+   3. Добавить `/checkout` с ЮKassa (когда заработает базовый billing на бэке).
+   4. Параллельно — RuStore Billing в приложении.
 
 ### 🔴 Перед деплоем (блокеры)
 
@@ -423,7 +500,8 @@ SmartTender/
 - [ ] Refresh tokens + logout + revoke
 
 **Функциональность:**
-- [x] `RssParser`: `test_rss.xml` → HttpClient (с `?recordsPerPage=_500`)
+- [x] Парсинг тендеров: `test_rss.xml` → HttpClient → RSS (10-лимит) → HTML-поиск через `SearchPagesJob` (оба закона, все стадии)
+- [ ] **Поднять `recordsPerPage=_10` → `_100` в [SearchPagesJob.cs](TenderAI.Infrastructure/Jobs/SearchPagesJob.cs) перед продакшн-релизом.** Сейчас `_10` чтобы не разорять GPT-бюджет на dev (каждый новый тендер → ScoringJob + потенциально DeepAnalysisJob). На проде `_100` даст top-100 на каждый закон = 200 тендеров за тик `*/5 мин`, покроет реальный поток с запасом.
 - [x] OpenAI: подключён через proxyapi.ru, модель `openai/gpt-4o-mini`
 - [x] Удалена заглушка `ParseQuery` — фильтры настраиваются через чат
 - [ ] Middleware ошибок (единый формат 500)
@@ -445,7 +523,7 @@ SmartTender/
 - [ ] HtmlParser таймзоны: учитывать `(МСК+N)` в `ParseDate`
 - [ ] Семафор таймаут: `WaitAsync(TimeSpan.FromSeconds(30))`
 - [ ] "Иной способ" 223-ФЗ тендеры приходят с ценой 0.00 — следует хранить null чтобы не путать с реальной нулевой ценой (ParsePrice возвращает 0 если RSS дал "0", лучше возвращать null если значение явно отсутствует)
-- [ ] **Расширить HtmlParser — недостающие метаданные тендера.** Сейчас тащим ~30% полезной информации с детальной страницы (Customer, дедлайны, цена). Не парсим: способ закупки, обеспечение заявки/контракта, ОКПД2/ОКВЭД, объекты закупки (товары/услуги с количеством), требования к участнику из самого извещения (лицензии, СРО, опыт), критерии оценки заявок, история изменений тендера. Пройтись по реальным страницам 44-ФЗ и 223-ФЗ, дописать `EnrichFrom44` / `EnrichFrom223`, при необходимости добавить новые поля в `Tender` / `Customer` / `TenderProcedure`. Делать **параллельно** или **после** Deep Analysis — не блокирует.
+- [ ] **🔥 СЛЕДУЮЩАЯ ЦЕЛЬ: Расширить HtmlParser — недостающие метаданные тендера.** Сейчас тащим ~30% полезной информации с детальной страницы (Customer, дедлайны, цена). Уже есть после Deep Analysis: ОКПД2/ОКВЭД через TenderLot. **Что ещё нужно парсить:** способ закупки, обеспечение заявки и обеспечение исполнения контракта (суммы и тип), объекты закупки (товары/услуги с количеством, ценой за единицу, артикулом), требования к участнику из самого извещения (лицензии, СРО, опыт), критерии оценки заявок, история изменений тендера, реестровый номер договора (после заключения). Пройтись по реальным страницам 44-ФЗ и 223-ФЗ (сравнить мобильное приложение с сайтом — что показывает zakupki и не показывает приложение). Дописать `EnrichFrom44` / `EnrichFrom223`, при необходимости добавить новые поля в `Tender` / `Customer` / `TenderProcedure` / `ContractPrice` / `TenderProcedure` или создать новые owned entities. Также добавить отображение этих полей в `tender_screen` Flutter.
 - [ ] **Расширить `DocumentTextExtractor` — старые форматы.** Сейчас поддержаны `.pdf`, `.docx`, `.xlsx`. Не поддержаны: `.doc`/`.xls` (старые бинарные форматы Office — нужен NPOI), `.odt`/`.ods` (OpenDocument — нужен AODL или подобное), `.rtf`. На MVP помечаем `Skipped`. Добавлять когда выявим что эти форматы реально встречаются на zakupki в значимой доле тендеров.
 - [ ] **OCR для сканированных PDF.** Сейчас PDF без текстового слоя помечается `OcrNeeded=true` и пропускается. Часть тендеров (особенно старых заказчиков) выкладывает документы как сканы. Решения: (а) Tesseract в Docker-контейнере (+500MB на runtime, надо подбирать языки), (б) платный OCR-API (Yandex Vision, Azure Computer Vision). Стоимость OCR может быть значимой → добавить отдельный бюджет-гайд для OCR-вызовов.
 - [ ] **HtmlParser: 44-ФЗ другие типы процедур.** `ExtractDocumentLinks` сейчас тестирован на `ea20` (электронный аукцион). Другие типы 44-ФЗ — `ea615`, `ok20` (открытый конкурс), `zk20` (запрос котировок), `epo20` (запрос предложений) — могут иметь другую вёрстку. Когда DeepAnalysisJob начнёт ловить тендеры этих типов и валиться на пустом списке документов — добавить ветки в `ExtractDocumentLinks44` под каждый шаблон.
@@ -476,7 +554,7 @@ SmartTender/
 
 **1. Покупка домена**
 - [x] Купить домен — **`smarttenderai.ru` куплен** (reg.ru, ~199 ₽/год). `smarttender.ru` был занят, `.online` отбросили (плохой TLD для российского B2B).
-- [ ] Привязать NS-серверы к Cloudflare — нужно для Cloudflare Tunnel named и в целом удобного управления DNS
+- [x] Привязать NS-серверы к Cloudflare — DNS управляется через Cloudflare. **Named Tunnel настроен:** `dev.smarttenderai.ru` → локальный `localhost:5033` через `cloudflared`. Туннель `tenderai-dev` (UUID `bec22477-...`), конфиг в `~/.cloudflared/config.yml`, автозапуск через user-сервис `systemd --user`. Это убирает геморрой Quick Tunnel (менявшийся URL при каждом запуске) и даёт HTTPS из коробки. Production endpoint (`api.smarttenderai.ru`) пропишется когда поедем на VPS.
 - [ ] Все upsell-услуги при покупке домена (платная почта, DomainSSL, переадресация, «электронное свидетельство», хостинг-пакеты) — **не брать**. Почта через Yandex 360, SSL через Let's Encrypt/Cloudflare, DNS-менеджмент через Cloudflare — всё бесплатно и лучше регистраторских поделок.
 
 **2. Email-инфраструктура — два варианта на выбор**

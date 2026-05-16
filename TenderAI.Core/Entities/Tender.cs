@@ -16,5 +16,10 @@ namespace TenderAI.Core.Entities
     public Customer? Customer { get; set; }
     public TenderProcedure? TenderProcedure { get; set; }
     public ContractPrice? ContractPrice { get; set; }
+    public ElectronicPlatform? ElectronicPlatform { get; set; }
+    public string? PlanGraphPosition { get; set; }    // "202603193000457002000015" — номер позиции плана-графика
+    public ContractExecution? ContractExecution { get; set; }
+    public List<TenderLot> Lots { get; set; } = [];
+    public List<FinancialAssuranceItem> FinancialAssurance { get; set; } = [];
     }
 }

@@ -1,6 +1,7 @@
 using HtmlAgilityPack;
 using TenderAI.Core.Entities;
 using TenderAI.Core.DTOs;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Globalization;
 using TenderAI.Core.Constants;
@@ -52,7 +53,188 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.TenderProcedure.DeterminingSupplierTime = ParseDate(
                 sections.GetValueOrDefault("Дата подведения итогов определения поставщика (подрядчика, исполнителя)"));
 
+            // --- Электронная площадка + план-график ---
+            var platformName = sections.GetValueOrDefault("Наименование электронной площадки в информационно-телекоммуникационной сети «Интернет»");
+            var platformUrl = sections.GetValueOrDefault("Адрес электронной площадки в информационно-телекоммуникационной сети «Интернет»");
+            if (!string.IsNullOrEmpty(platformName) || !string.IsNullOrEmpty(platformUrl))
+            {
+                tender.ElectronicPlatform ??= new ElectronicPlatform();
+                tender.ElectronicPlatform.Name ??= platformName;
+                tender.ElectronicPlatform.Url ??= platformUrl;
+            }
+            tender.PlanGraphPosition ??= sections.GetValueOrDefault("Сведения о связи с позицией плана-графика");
 
+            EnrichContractExecution44(tender, sections);
+            EnrichFinancialAssurance44(tender, doc);
+        }
+
+        // Сроки исполнения контракта (44-ФЗ).
+        // Поля: Дата начала исполнения (text), Срок исполнения (date), Закупка за счёт собственных средств.
+        // Description — длинный вводный текст без section__title, для MVP не извлекаем (можем добавить позже).
+        private static void EnrichContractExecution44(Tender tender, Dictionary<string, string> sections)
+        {
+            var startDescRaw = sections.GetValueOrDefault("Дата начала исполнения контракта");
+            var endDateRaw = sections.GetValueOrDefault("Срок исполнения контракта");
+            var ownFundsRaw = sections.GetValueOrDefault("Закупка за счет собственных средств организации");
+
+            if (string.IsNullOrEmpty(startDescRaw)
+                && string.IsNullOrEmpty(endDateRaw)
+                && string.IsNullOrEmpty(ownFundsRaw))
+                return;
+
+            tender.ContractExecution ??= new ContractExecution();
+            // Если "Дата начала" — конкретная дата, кладём в StartDate; иначе в StartDescription.
+            if (!string.IsNullOrEmpty(startDescRaw))
+            {
+                var parsed = ParseDate(startDescRaw);
+                if (parsed.HasValue)
+                    tender.ContractExecution.StartDate ??= parsed;
+                else
+                    tender.ContractExecution.StartDescription ??= startDescRaw;
+            }
+            tender.ContractExecution.EndDate ??= ParseDate(endDateRaw);
+            tender.ContractExecution.IsOwnFunds ??= ownFundsRaw switch
+            {
+                "Да" => true,
+                "Нет" => false,
+                _ => null
+            };
+        }
+
+        // Финансовое обеспечение (44-ФЗ) — 3 таблицы с одинаковой структурой:
+        //   "Финансовое обеспечение закупки (всего)" → category "total"
+        //   "За счет внебюджетных средств"          → category "extrabudgetary"
+        //   "Детализация по кодам видов расходов"   → category "kvr-<код>"
+        //
+        // Заголовок таблицы — ряд <th> с текстом "На 2026 год", "На 2027 год", ..., "На Последующие годы", "Всего".
+        // Данные — ряды <tr> с <td>; первый <td> может быть служебным (пустой/код видов расходов).
+        //
+        // Если в БД уже есть записи для тендера — пересоздаём (lifecycle привязан к тендеру).
+        private static void EnrichFinancialAssurance44(Tender tender, HtmlDocument doc)
+        {
+            // Находим секцию с заголовком "Финансовое обеспечение закупки (всего)" и идём от неё.
+            var totalSection = doc.DocumentNode.SelectSingleNode(
+                "//section[contains(@class,'blockInfo__section')]"
+                + "[.//span[contains(@class,'section__title') and contains(normalize-space(.),'Финансовое обеспечение закупки (всего)')]]");
+            if (totalSection == null) return;
+
+            var items = new List<FinancialAssuranceItem>();
+            ParseFinancialTable44(totalSection, "total", items, tender);
+
+            // "За счёт внебюджетных средств" — отдельная секция, идёт после.
+            // Селектор по тексту section__title (структура такая же).
+            var extraSection = doc.DocumentNode.SelectSingleNode(
+                "//section[contains(@class,'blockInfo__section')]"
+                + "[.//span[contains(@class,'section__title') and contains(normalize-space(.),'За счет внебюджетных средств')]]");
+            if (extraSection != null)
+                ParseFinancialTable44(extraSection, "extrabudgetary", items, tender);
+
+            // Детализация по КВР — табличка с первой колонкой "Код видов расходов".
+            // На странице ея заголовок ИЛИ section__title содержит "Детализация по кодам видов расходов".
+            var kvrSection = doc.DocumentNode.SelectSingleNode(
+                "//section[contains(@class,'blockInfo__section')]"
+                + "[.//span[contains(@class,'section__title') and contains(normalize-space(.),'Детализация по кодам видов расходов')]]");
+            if (kvrSection != null)
+                ParseFinancialKvrTable44(kvrSection, items, tender);
+
+            if (items.Count > 0)
+            {
+                // Простая стратегия: если уже есть данные — заменяем (idempotent для повторных парсингов).
+                tender.FinancialAssurance.Clear();
+                foreach (var item in items)
+                    tender.FinancialAssurance.Add(item);
+            }
+        }
+
+        // Парсит таблицу с одним рядом данных: "Финансовое обеспечение всего" / "Внебюджетные".
+        // Колонки: [возможно служебная] | На 2026 | На 2027 | На 2028 | На Последующие | Всего
+        // "Всего" игнорируем (можно посчитать суммой), храним только годы.
+        private static void ParseFinancialTable44(
+            HtmlNode section, string category,
+            List<FinancialAssuranceItem> items, Tender tender)
+        {
+            var table = section.SelectSingleNode(".//table[contains(@class,'blockInfo__table')]");
+            if (table == null) return;
+
+            var headers = table.SelectNodes(".//tr[1]/th");
+            var dataRow = table.SelectNodes(".//tr[position()>1]")?.FirstOrDefault();
+            if (headers == null || dataRow == null) return;
+
+            var cells = dataRow.SelectNodes("./td");
+            if (cells == null) return;
+
+            // Сопоставляем заголовок → ячейка.
+            var pairs = Math.Min(headers.Count, cells.Count);
+            for (int i = 0; i < pairs; i++)
+            {
+                var headerText = CleanText(headers[i].InnerText);
+                if (headerText.Contains("Всего", StringComparison.OrdinalIgnoreCase)) continue;
+                var year = ExtractYearFromHeader(headerText);
+                if (!year.HasValue && !headerText.Contains("Последующие", StringComparison.OrdinalIgnoreCase)) continue;
+
+                var amount = ParseDecimal(cells[i].InnerText);
+                if (!amount.HasValue) continue;
+
+                items.Add(new FinancialAssuranceItem
+                {
+                    Id = Guid.NewGuid(),
+                    TenderId = tender.Id,
+                    Category = category,
+                    Year = year,    // null для "Последующие годы"
+                    Amount = amount.Value
+                });
+            }
+        }
+
+        // Таблица КВР: первая колонка — код расхода (например "244"), остальные — годы.
+        private static void ParseFinancialKvrTable44(
+            HtmlNode section, List<FinancialAssuranceItem> items, Tender tender)
+        {
+            var table = section.SelectSingleNode(".//table[contains(@class,'blockInfo__table')]");
+            if (table == null) return;
+
+            var headers = table.SelectNodes(".//tr[1]/th");
+            var dataRows = table.SelectNodes(".//tr[position()>1]");
+            if (headers == null || dataRows == null) return;
+
+            foreach (var row in dataRows)
+            {
+                var cells = row.SelectNodes("./td");
+                if (cells == null || cells.Count < 2) continue;
+
+                var code = CleanText(cells[0].InnerText);
+                if (string.IsNullOrEmpty(code)) continue;
+                if (code.Equals("Итого", StringComparison.OrdinalIgnoreCase)) continue;
+
+                var category = $"kvr-{code}";
+                var pairs = Math.Min(headers.Count, cells.Count);
+                for (int i = 1; i < pairs; i++)
+                {
+                    var headerText = CleanText(headers[i].InnerText);
+                    if (headerText.Contains("Всего", StringComparison.OrdinalIgnoreCase)) continue;
+                    var year = ExtractYearFromHeader(headerText);
+                    if (!year.HasValue && !headerText.Contains("Последующие", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    var amount = ParseDecimal(cells[i].InnerText);
+                    if (!amount.HasValue) continue;
+
+                    items.Add(new FinancialAssuranceItem
+                    {
+                        Id = Guid.NewGuid(),
+                        TenderId = tender.Id,
+                        Category = category,
+                        Year = year,
+                        Amount = amount.Value
+                    });
+                }
+            }
+        }
+
+        // "На 2026 год, ₽" → 2026
+        private static int? ExtractYearFromHeader(string header)
+        {
+            var m = Regex.Match(header, @"\b(20\d{2})\b");
+            return m.Success && int.TryParse(m.Groups[1].Value, out var y) ? y : null;
         }
 
         private void EnrichFrom223(Tender tender, HtmlDocument doc)
@@ -106,6 +288,16 @@ namespace TenderAI.Infrastructure.ExternalServices
                 tender.TenderProcedure = null;
             }
 
+            // --- Электронная площадка ---
+            var platformName = sections.GetValueOrDefault("Наименование электронной площадки в информационно-телекоммуникационной сети «Интернет»");
+            var platformUrl = sections.GetValueOrDefault("Адрес электронной площадки в информационно-телекоммуникационной сети «Интернет»");
+            if (!string.IsNullOrEmpty(platformName) || !string.IsNullOrEmpty(platformUrl))
+            {
+                tender.ElectronicPlatform ??= new ElectronicPlatform();
+                tender.ElectronicPlatform.Name ??= platformName;
+                tender.ElectronicPlatform.Url ??= platformUrl;
+            }
+            // PlanGraphPosition → null (в 223-ФЗ другая концепция — план закупки, не план-график)
         }
 
 
@@ -118,6 +310,261 @@ namespace TenderAI.Infrastructure.ExternalServices
                 EnrichFrom223(tender, doc);
             else
                 EnrichFrom44(tender, doc);
+
+            // UpdatedAt всегда перезаписывается из шапки — это сигнал "изменился ли тендер".
+            var updated = ExtractUpdatedAtFromDoc(doc);
+            if (updated != null) tender.UpdatedAt = updated;
+        }
+
+        // Публичный API для UpdateCheckJob — извлекает только дату "Обновлено" из шапки.
+        public DateTime? ExtractUpdatedAt(string html)
+        {
+            var doc = new HtmlDocument();
+            doc.LoadHtml(html);
+            return ExtractUpdatedAtFromDoc(doc);
+        }
+
+        // ---------------- Извлечение лотов ----------------
+
+        // Для 223-ФЗ парсит таблицу с lot-list.html.
+        // Для 44-ФЗ синтезирует один лот из данных Tender и обогащает
+        // деталями объекта закупки из таблицы purchaseObjectTruTable на common-info.
+        public List<TenderLot> ExtractLots(Tender tender, string html)
+        {
+            var doc = new HtmlDocument();
+            doc.LoadHtml(html);
+            if (tender.LawType == "223-ФЗ")
+                return ExtractLots223(tender, doc);
+            return [SynthesizeLot44(tender, doc)];
+        }
+
+        private static List<TenderLot> ExtractLots223(Tender tender, HtmlDocument doc)
+        {
+            var result = new List<TenderLot>();
+            // На странице lot-list первая <table class="table mb-0"> — это список лотов.
+            // Внутри tbody: tr (видимые лоты) + tr.hidden-tr (раскрывающаяся доп.инфа по критериям).
+            var rows = doc.DocumentNode.SelectNodes(
+                "//table[contains(@class,'table') and contains(@class,'mb-0')][1]"
+                + "/tbody/tr[not(contains(@class,'hidden-tr'))]");
+            if (rows == null) return result;
+
+            foreach (var row in rows)
+            {
+                var cells = row.SelectNodes("./td");
+                if (cells == null || cells.Count < 5) continue;
+
+                var link = cells[0].SelectSingleNode(".//a");
+                var rawHeader = HtmlEntity.DeEntitize(link?.InnerText ?? cells[0].InnerText).Trim();
+                var (number, title) = ParseLotHeader(rawHeader);
+
+                var lotExternalId = ExtractLotIdFromHref(link?.GetAttributeValue("href", ""));
+
+                var centralizedText = HtmlEntity.DeEntitize(cells[1].InnerText).Trim();
+                bool? isCentralized = centralizedText switch
+                {
+                    "Да" => true,
+                    "Нет" => false,
+                    _ => null
+                };
+
+                var priceText = HtmlEntity.DeEntitize(cells[2].InnerText).Trim();
+                var startPrice = ParseDecimal(priceText);
+                var currency = priceText.Contains('₽') ? "РОССИЙСКИЙ РУБЛЬ" : null;
+
+                var (okpdCode, okpdDesc) = SplitCodeAndDesc(cells[3].InnerText);
+                var (okvedCode, okvedDesc) = SplitCodeAndDesc(cells[4].InnerText);
+
+                result.Add(new TenderLot
+                {
+                    Id = Guid.NewGuid(),
+                    TenderId = tender.Id,
+                    LotNumber = number ?? result.Count + 1,
+                    LotExternalId = lotExternalId,
+                    Title = title,
+                    StartPrice = startPrice,
+                    Currency = currency,
+                    IsCentralized = isCentralized,
+                    OkpdCode = okpdCode,
+                    OkpdDescription = okpdDesc,
+                    OkvedCode = okvedCode,
+                    OkvedDescription = okvedDesc,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+            return result;
+        }
+
+        private static TenderLot SynthesizeLot44(Tender tender, HtmlDocument doc)
+        {
+            // У 44-ФЗ ea20 нет отдельной страницы лотов — синтезируем 1 лот.
+            // Базовые поля берём из метаданных тендера; детали (ОКПД, Unit, Quantity,
+            // PricePerUnit, DetailedDescription) — из первой строки таблицы
+            // purchaseObjectTruTable на common-info.
+            var lot = new TenderLot
+            {
+                Id = Guid.NewGuid(),
+                TenderId = tender.Id,
+                LotNumber = 1,
+                LotExternalId = null,
+                Title = tender.Title,
+                StartPrice = tender.ContractPrice?.StartPrice,
+                Currency = tender.ContractPrice?.Currency,
+                IsCentralized = null,
+                OkpdCode = null,
+                OkpdDescription = null,
+                OkvedCode = null,
+                OkvedDescription = null,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            // На странице несколько таблиц с blockInfo__table+tableBlock (финансовое обеспечение и др.).
+            // Отличаем "Объект закупки" по уникальному заголовку "Код позиции" в thead.
+            var firstRow = doc.DocumentNode.SelectSingleNode(
+                "//table[contains(@class,'blockInfo__table') and contains(@class,'tableBlock')"
+                + " and .//th[contains(normalize-space(.),'Код позиции')]]"
+                + "/tbody[contains(@class,'tableBlock__body')]"
+                + "/tr[not(contains(@class,'hidden-tr'))][1]");
+            if (firstRow == null) return lot;
+
+            var cells = firstRow.SelectNodes("./td");
+            // Ожидаемая структура: [chevron, код, наименование, ед.изм, кол-во, цена, стоимость]
+            if (cells == null || cells.Count < 6) return lot;
+
+            // Код позиции — первая текстовая нода (ОКПД2), внутри также ссылка на КТРУ
+            var okpd = ExtractOkpdFromCodeCell(cells[1]);
+            if (!string.IsNullOrEmpty(okpd)) lot.OkpdCode = okpd;
+
+            // Наименование + характеристики
+            var nameCell = cells[2];
+            var (mainTitle, characteristics) = ExtractNameAndCharacteristics(nameCell);
+            if (!string.IsNullOrEmpty(mainTitle)) lot.Title = mainTitle;
+            if (!string.IsNullOrEmpty(characteristics)) lot.DetailedDescription = characteristics;
+
+            lot.Unit = NullIfEmpty(CleanText(cells[3].InnerText));
+            lot.Quantity = ParseDecimal(cells[4].InnerText);
+            lot.PricePerUnit = ParseDecimal(cells[5].InnerText);
+
+            return lot;
+        }
+
+        // "32.50.50.190 <br> <a>32.50.50.190-00002876</a>" → "32.50.50.190" (ОКПД2 без КТРУ-суффикса)
+        private static string? ExtractOkpdFromCodeCell(HtmlNode cell)
+        {
+            foreach (var child in cell.ChildNodes)
+            {
+                if (child.NodeType != HtmlNodeType.Text) continue;
+                var t = CleanText(child.InnerText);
+                if (Regex.IsMatch(t, @"^\d+\.\d+(\.\d+)*$"))
+                    return t;
+            }
+            return null;
+        }
+
+        // Делит ячейку с названием на (main title, characteristics).
+        // HTML вида:
+        //   "Облучатель ультрафиолетовый бактерицидный
+        //    <div class='section__title'>
+        //      <span class='font-weight-bold'>Бактерицидная эффективность</span> Не менее 99,9% <br>
+        //      ...
+        //    </div>"
+        // → ("Облучатель ультрафиолетовый бактерицидный",
+        //    "Бактерицидная эффективность: Не менее 99,9%. Работа в присутствии людей: Да.")
+        private static (string? title, string? characteristics) ExtractNameAndCharacteristics(HtmlNode cell)
+        {
+            var charsBlock = cell.SelectSingleNode(".//div[contains(@class,'section__title')]");
+            string? title;
+            if (charsBlock == null)
+            {
+                title = NullIfEmpty(CleanText(cell.InnerText));
+                return (title, null);
+            }
+
+            // Title — текст до charsBlock
+            var titleSb = new StringBuilder();
+            foreach (var child in cell.ChildNodes)
+            {
+                if (child == charsBlock) break;
+                titleSb.Append(child.InnerText);
+            }
+            title = NullIfEmpty(CleanText(titleSb.ToString()));
+
+            // Characteristics — конвертация bold-label + текст в "Label: value. "
+            var chSb = new StringBuilder();
+            foreach (var child in charsBlock.ChildNodes)
+            {
+                if (child.Name == "span" && child.GetAttributeValue("class", "").Contains("font-weight-bold"))
+                {
+                    if (chSb.Length > 0 && !chSb.ToString().TrimEnd().EndsWith('.')) chSb.Append(". ");
+                    else if (chSb.Length > 0) chSb.Append(' ');
+                    chSb.Append(CleanText(child.InnerText));
+                    chSb.Append(": ");
+                }
+                else
+                {
+                    var t = CleanText(child.InnerText);
+                    if (!string.IsNullOrEmpty(t)) chSb.Append(t);
+                }
+            }
+            var chars = chSb.ToString().Trim();
+            if (chars.Length > 0 && !chars.EndsWith('.')) chars += ".";
+            return (title, NullIfEmpty(chars));
+        }
+
+        private static string CleanText(string raw) =>
+            Regex.Replace(HtmlEntity.DeEntitize(raw ?? string.Empty), @"\s+", " ").Trim();
+
+        private static string? NullIfEmpty(string? s) =>
+            string.IsNullOrWhiteSpace(s) ? null : s;
+
+        private static (int? number, string? title) ParseLotHeader(string raw)
+        {
+            // Текст ссылки лота: "1\nПоставка лекарственного препарата..." или "1 Поставка..."
+            // Разделяем по первому пробелу/переводу строки — слева номер, справа название.
+            var trimmed = Regex.Replace(raw, @"\s+", " ").Trim();
+            if (string.IsNullOrEmpty(trimmed)) return (null, null);
+            var firstSpace = trimmed.IndexOf(' ');
+            if (firstSpace < 0) return (int.TryParse(trimmed, out var n) ? n : null, null);
+
+            var head = trimmed[..firstSpace];
+            var rest = trimmed[(firstSpace + 1)..].Trim();
+            return (int.TryParse(head, out var num) ? num : null,
+                    string.IsNullOrEmpty(rest) ? null : rest);
+        }
+
+        private static string? ExtractLotIdFromHref(string? href)
+        {
+            if (string.IsNullOrEmpty(href)) return null;
+            var m = Regex.Match(href, @"lotId=(\d+)");
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
+        private static (string? code, string? description) SplitCodeAndDesc(string raw)
+        {
+            var text = Regex.Replace(HtmlEntity.DeEntitize(raw), @"\s+", " ").Trim();
+            if (string.IsNullOrEmpty(text)) return (null, null);
+            var firstSpace = text.IndexOf(' ');
+            if (firstSpace < 0) return (text, null);
+            var code = text[..firstSpace];
+            var desc = text[(firstSpace + 1)..].Trim();
+            return (code, string.IsNullOrEmpty(desc) ? null : desc);
+        }
+
+        private static DateTime? ExtractUpdatedAtFromDoc(HtmlDocument doc)
+        {
+            // Универсальный селектор: ищем узел с текстом "Обновлено", совместимый с обоими шаблонами:
+            //   223-ФЗ: div.data-block__title  / div.data-block__value
+            //   44-ФЗ:  span.cardMainInfo__title / span.cardMainInfo__content
+            var titleNode = doc.DocumentNode.SelectSingleNode(
+                "//*[(contains(@class,'data-block__title') or contains(@class,'cardMainInfo__title')) "
+                + "and normalize-space(text())='Обновлено']");
+            if (titleNode?.ParentNode == null) return null;
+
+            var valueNode = titleNode.ParentNode.SelectSingleNode(
+                ".//*[contains(@class,'data-block__value') or contains(@class,'cardMainInfo__content')]");
+            if (valueNode == null) return null;
+
+            var raw = HtmlEntity.DeEntitize(valueNode.InnerText).Trim();
+            return ParseDate(raw);
         }
 
         private static DateTime? ParseDate(string? raw)

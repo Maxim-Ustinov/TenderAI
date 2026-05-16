@@ -19,6 +19,49 @@ public class HtmlDebugController : ControllerBase
         _parser = parser;
     }
 
+    // GET /api/_debug/html/extract-updated?file=info_223
+    // Читает /tmp/{file}.html, прогоняет HtmlParser.ExtractUpdatedAt, возвращает дату
+    [HttpGet("extract-updated")]
+    public IActionResult ExtractUpdated([FromQuery] string file)
+    {
+        if (!_env.IsDevelopment()) return NotFound();
+        if (string.IsNullOrWhiteSpace(file) || file.Contains('/') || file.Contains('\\') || file.Contains(".."))
+            return BadRequest(new { error = "invalid file" });
+
+        var path = $"/tmp/{file}.html";
+        if (!System.IO.File.Exists(path)) return NotFound(new { error = $"{path} not found" });
+
+        var html = System.IO.File.ReadAllText(path);
+        var updatedAt = _parser.ExtractUpdatedAt(html);
+        return Ok(new { file, updatedAt });
+    }
+
+    // GET /api/_debug/html/extract-lots?file=lots_223&lawType=223-ФЗ
+    // Читает /tmp/{file}.html, прогоняет HtmlParser.ExtractLots, возвращает список лотов.
+    // Для теста используется синтетический Tender с фиктивными Id/Title/Price.
+    [HttpGet("extract-lots")]
+    public IActionResult ExtractLots([FromQuery] string file, [FromQuery] string lawType)
+    {
+        if (!_env.IsDevelopment()) return NotFound();
+        if (string.IsNullOrWhiteSpace(file) || file.Contains('/') || file.Contains('\\') || file.Contains(".."))
+            return BadRequest(new { error = "invalid file" });
+
+        var path = $"/tmp/{file}.html";
+        if (!System.IO.File.Exists(path)) return NotFound(new { error = $"{path} not found" });
+
+        var html = System.IO.File.ReadAllText(path);
+        var fakeTender = new Tender
+        {
+            Id = Guid.NewGuid(),
+            ExternalId = "debug",
+            LawType = lawType,
+            Title = "Debug tender",
+            ContractPrice = new ContractPrice { StartPrice = 100m, Currency = "РОССИЙСКИЙ РУБЛЬ" }
+        };
+        var lots = _parser.ExtractLots(fakeTender, html);
+        return Ok(new { count = lots.Count, lots });
+    }
+
     // GET /api/_debug/html/extract-docs?file=zakupki_223&lawType=223-ФЗ
     // Читает /tmp/{file}.html, прогоняет через ExtractDocumentLinks, возвращает список
     [HttpGet("extract-docs")]
@@ -238,6 +281,7 @@ public class HtmlDebugController : ControllerBase
         };
 
         var analysis = await gpt.DeepAnalyze(tender, documentsText);
+        if (analysis != null) DeepAnalysisAggregator.FillAggregates(analysis);
 
         return Ok(new
         {

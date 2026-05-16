@@ -15,12 +15,19 @@ namespace TenderAI.Infrastructure.Repositories
 
         public Tender? GetById(Guid id)
         {
-            return _db.Tenders.Include(t => t.TenderScore).FirstOrDefault( t=> t.Id == id);
+            return _db.Tenders
+                .Include(t => t.TenderScore)
+                .Include(t => t.Lots.OrderBy(l => l.LotNumber))
+                .Include(t => t.FinancialAssurance)
+                .FirstOrDefault(t => t.Id == id);
         }
 
         public IQueryable<Tender> Query()
         {
-            return _db.Tenders.Include(t => t.TenderScore);
+            return _db.Tenders
+                .Include(t => t.TenderScore)
+                .Include(t => t.Lots.OrderBy(l => l.LotNumber))
+                .Include(t => t.FinancialAssurance);
         }
     }
 }

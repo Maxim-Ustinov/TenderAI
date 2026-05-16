@@ -20,6 +20,9 @@ namespace TenderAI.Infrastructure.Database
         public DbSet<PersonalTenderScore> PersonalTenderScores { get; set; }
         public DbSet<EmailVerificationCode> EmailVerificationCodes { get; set; }
         public DbSet<TenderAttachment> TenderAttachments { get; set; }
+        public DbSet<DailyTokenUsage> DailyTokenUsages { get; set; }
+        public DbSet<TenderLot> TenderLots { get; set; }
+        public DbSet<FinancialAssuranceItem> FinancialAssuranceItems { get; set; }
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -57,6 +60,23 @@ namespace TenderAI.Infrastructure.Database
             .OwnsOne(t => t.TenderProcedure);
             modelBuilder.Entity<Tender>()
             .OwnsOne(t => t.ContractPrice);
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.ElectronicPlatform);
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.ContractExecution);
+
+            modelBuilder.Entity<FinancialAssuranceItem>()
+                .HasOne(f => f.Tender)
+                .WithMany(t => t.FinancialAssurance)
+                .HasForeignKey(f => f.TenderId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<FinancialAssuranceItem>()
+                .HasIndex(f => f.TenderId);
+
+            modelBuilder.Entity<FinancialAssuranceItem>()
+                .Property(f => f.Amount)
+                .HasColumnType("numeric(20,2)");
 
             modelBuilder.Entity<PersonalTenderScore>()
                 .HasIndex(p => new { p.ProfileId, p.TenderId })
@@ -81,6 +101,20 @@ namespace TenderAI.Infrastructure.Database
                 .HasOne(a => a.Tender)
                 .WithMany()
                 .HasForeignKey(a => a.TenderId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<DailyTokenUsage>()
+                .HasKey(d => d.Date);
+
+            modelBuilder.Entity<TenderLot>()
+                .HasIndex(l => new { l.TenderId, l.LotNumber })
+                .IsUnique();
+            modelBuilder.Entity<TenderLot>()
+                .HasIndex(l => l.OkpdCode);
+            modelBuilder.Entity<TenderLot>()
+                .HasOne(l => l.Tender)
+                .WithMany(t => t.Lots)
+                .HasForeignKey(l => l.TenderId)
                 .OnDelete(DeleteBehavior.Cascade);
 
 

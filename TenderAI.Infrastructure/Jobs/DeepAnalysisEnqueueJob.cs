@@ -37,10 +37,10 @@ namespace TenderAI.Infrastructure.Jobs
 
             // Тендеры готовые к глубокому анализу:
             //  - есть TenderScore с Profitability >= MinProfitability
-            //  - DeepStatus ещё не выставлен (null)
+            //  - DeepStatus ещё не выставлен (null), либо был отложен по бюджету (failed_budget)
             //  - тендер не старше N дней
             var ids = await _db.TenderScores
-                .Where(s => s.DeepStatus == null
+                .Where(s => (s.DeepStatus == null || s.DeepStatus == "failed_budget")
                             && s.Profitability >= _minProfitability
                             && s.Tender!.PublishedAt > ageCutoff)
                 .OrderByDescending(s => s.Tender!.PublishedAt)

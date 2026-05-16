@@ -5,11 +5,19 @@ import 'package:go_router/go_router.dart';
 
 class ApiClient
 {
+  // Базовый URL переопределяется через --dart-define=API_URL=...
+  // По умолчанию — постоянный named-туннель dev.smarttenderai.ru.
+  // Для продакшна:  flutter run --dart-define=API_URL=https://api.smarttenderai.ru
+  static const String _baseUrl = String.fromEnvironment(
+    'API_URL',
+    defaultValue: 'https://dev.smarttenderai.ru',
+  );
+
   final TokenStorage tokenStorage = TokenStorage();
   final Dio dio = Dio();
 
   ApiClient() {
-  dio.options.baseUrl = "https://cake-from-population-natural.trycloudflare.com/";
+  dio.options.baseUrl = _baseUrl;
   dio.options.connectTimeout = const Duration(seconds: 30);
   dio.options.receiveTimeout = const Duration(seconds: 60);
   dio.options.sendTimeout = const Duration(seconds: 30);

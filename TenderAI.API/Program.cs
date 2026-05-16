@@ -76,7 +76,8 @@ builder.Services.AddScoped<NotificationJob>();
 builder.Services.AddScoped<ScoringJob>();
 builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
-builder.Services.AddScoped<HtmlParser>(); // Дубликация
+builder.Services.AddScoped<HtmlParser>();
+builder.Services.AddScoped<SearchCardParser>();
 builder.Services.AddScoped<ISavedRepository, SavedRepository>();
 builder.Services.AddScoped<SavedService>();
 builder.Services.AddScoped<IPersonalScoreRepository, PersonalScoreRepository>();
@@ -84,6 +85,7 @@ builder.Services.AddScoped<IEmailVerificationCodeRepository, EmailVerificationCo
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 builder.Services.AddSingleton<IAttachmentStorage, S3AttachmentStorage>();
 builder.Services.AddSingleton<IDocumentTextExtractor, DocumentTextExtractor>();
+builder.Services.AddScoped<ITokenUsageTracker, TokenUsageTracker>();
 builder.Services.AddHttpClient<IDocumentDownloader, DocumentDownloader>(client =>
 {
     client.Timeout = TimeSpan.FromMinutes(2);
@@ -96,7 +98,7 @@ builder.Services.AddHttpClient<ICaptchaValidator, CloudflareTurnstileValidator>(
 {
     c.Timeout = TimeSpan.FromSeconds(10);
 });
-builder.Services.AddHttpClient<Parser>(client =>
+builder.Services.AddHttpClient<SearchPagesJob>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
     client.DefaultRequestHeaders.Add("User-Agent",
@@ -120,6 +122,19 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
+    // 5 принудительных переанализов в сутки на юзера — защита от спама дорогими GPT-вызовами.
+    // Партиция по userId из JWT (фолбэк на IP для незалогиненных, хотя endpoint защищён [Authorize]).
+    options.AddPolicy("reanalysis", httpContext =>
+    RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                     ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                     ?? "anon",
+        factory: _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromDays(1),
+            QueueLimit = 0
+        }));
     options.RejectionStatusCode = 429;
 });
 
@@ -130,6 +145,18 @@ builder.Services.AddHttpClient<HtmlParseJob>(client =>
          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
 });
 builder.Services.AddHttpClient<DeepAnalysisJob>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.Add("User-Agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+});
+builder.Services.AddHttpClient<UpdateCheckJob>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.Add("User-Agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+});
+builder.Services.AddHttpClient<LotsParseJob>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
     client.DefaultRequestHeaders.Add("User-Agent",
@@ -164,12 +191,15 @@ using (var scope = app.Services.CreateScope())
     db.Database.Migrate();
 }
 app.MapHangfireDashboard();
-RecurringJob.AddOrUpdate<Parser>("rss-parser", parser => parser.UnParse(), "*/3 * * * *");
+RecurringJob.RemoveIfExists("rss-parser");
+RecurringJob.AddOrUpdate<SearchPagesJob>("search-pages", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<NotificationJob>("notifications", alerts => alerts.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<ScoringJob>("scoring", score => score.Run(), "*/10 * * * *");
 RecurringJob.AddOrUpdate<HtmlParseJob>("html-parse", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<EmailCodeCleanupJob>("email-code-cleanup", j => j.Run(), "*/10 * * * *");
 RecurringJob.AddOrUpdate<DeepAnalysisEnqueueJob>("deep-analysis-enqueue", j => j.Run(), "*/30 * * * *");
+RecurringJob.AddOrUpdate<UpdateCheckJob>("update-check", j => j.Run(), "0 * * * *");
+RecurringJob.AddOrUpdate<LotsParseJob>("lots-parse", j => j.Run(), "*/10 * * * *");
 
 
 app.UseAuthentication();

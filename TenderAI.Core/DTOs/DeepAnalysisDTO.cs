@@ -11,6 +11,8 @@ namespace TenderAI.Core.DTOs
         public List<string>? TechnicalRequirements { get; set; }
         public List<RiskItemDTO>? Risks { get; set; }
         public List<BidderRequirementDTO>? RequirementsForBidder { get; set; }
+        public int? TokensIn { get; set; }
+        public int? TokensOut { get; set; }
         public int? TokensUsed { get; set; }
     }
 
