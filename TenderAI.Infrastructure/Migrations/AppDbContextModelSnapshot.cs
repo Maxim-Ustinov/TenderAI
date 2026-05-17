@@ -256,11 +256,17 @@ namespace TenderAI.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("BankingSupport")
+                        .HasColumnType("text");
+
                     b.Property<string>("ExternalId")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("LawType")
+                        .HasColumnType("text");
+
+                    b.Property<string>("NationalRegime")
                         .HasColumnType("text");
 
                     b.Property<string>("PlanGraphPosition")
@@ -604,6 +610,25 @@ namespace TenderAI.Infrastructure.Migrations
 
             modelBuilder.Entity("TenderAI.Core.Entities.Tender", b =>
                 {
+                    b.OwnsOne("TenderAI.Core.Entities.ContractConditions", "ContractConditions", b1 =>
+                        {
+                            b1.Property<Guid>("TenderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<string>("DeliveryPlace")
+                                .HasColumnType("text");
+
+                            b1.Property<bool?>("UnilateralRefusal")
+                                .HasColumnType("boolean");
+
+                            b1.HasKey("TenderId");
+
+                            b1.ToTable("Tenders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("TenderId");
+                        });
+
                     b.OwnsOne("TenderAI.Core.Entities.ContractExecution", "ContractExecution", b1 =>
                         {
                             b1.Property<Guid>("TenderId")
@@ -666,6 +691,9 @@ namespace TenderAI.Infrastructure.Migrations
                             b1.Property<string>("Email")
                                 .HasColumnType("text");
 
+                            b1.Property<string>("Fax")
+                                .HasColumnType("text");
+
                             b1.Property<string>("Inn")
                                 .HasColumnType("text");
 
@@ -720,6 +748,78 @@ namespace TenderAI.Infrastructure.Migrations
                                 .HasForeignKey("TenderId");
                         });
 
+                    b.OwnsOne("TenderAI.Core.Entities.ExecutionAssurance", "ExecutionAssurance", b1 =>
+                        {
+                            b1.Property<Guid>("TenderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<string>("BankDetails")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Order")
+                                .HasColumnType("text");
+
+                            b1.Property<decimal?>("Percent")
+                                .HasColumnType("numeric");
+
+                            b1.Property<bool?>("Required")
+                                .HasColumnType("boolean");
+
+                            b1.HasKey("TenderId");
+
+                            b1.ToTable("Tenders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("TenderId");
+                        });
+
+                    b.OwnsOne("TenderAI.Core.Entities.ParticipantRequirements", "ParticipantRequirements", b1 =>
+                        {
+                            b1.Property<Guid>("TenderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<string>("AdditionalInfo")
+                                .HasColumnType("text");
+
+                            b1.PrimitiveCollection<string[]>("Privileges")
+                                .HasColumnType("text[]");
+
+                            b1.PrimitiveCollection<string[]>("Requirements")
+                                .HasColumnType("text[]");
+
+                            b1.HasKey("TenderId");
+
+                            b1.ToTable("Tenders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("TenderId");
+                        });
+
+                    b.OwnsOne("TenderAI.Core.Entities.QualityWarranty", "QualityWarranty", b1 =>
+                        {
+                            b1.Property<Guid>("TenderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<string>("Period")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("ProducerRequirements")
+                                .HasColumnType("text");
+
+                            b1.Property<bool?>("Required")
+                                .HasColumnType("boolean");
+
+                            b1.Property<string>("ServiceInfo")
+                                .HasColumnType("text");
+
+                            b1.HasKey("TenderId");
+
+                            b1.ToTable("Tenders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("TenderId");
+                        });
+
                     b.OwnsOne("TenderAI.Core.Entities.TenderProcedure", "TenderProcedure", b1 =>
                         {
                             b1.Property<Guid>("TenderId")
@@ -745,6 +845,8 @@ namespace TenderAI.Infrastructure.Migrations
                                 .HasForeignKey("TenderId");
                         });
 
+                    b.Navigation("ContractConditions");
+
                     b.Navigation("ContractExecution");
 
                     b.Navigation("ContractPrice");
@@ -752,6 +854,12 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Navigation("Customer");
 
                     b.Navigation("ElectronicPlatform");
+
+                    b.Navigation("ExecutionAssurance");
+
+                    b.Navigation("ParticipantRequirements");
+
+                    b.Navigation("QualityWarranty");
 
                     b.Navigation("TenderProcedure");
                 });

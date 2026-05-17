@@ -26,6 +26,7 @@ class _TendersScreenState extends State<TendersScreen> {
   int totalCount = 0;
   bool isLoadingMore = false;
   bool isInitialLoading = true;
+  String? lastError;     // DEBUG: показываем ошибку на экране, чтобы увидеть в release-сборке
   DateTime? lastUpdated;
   int _loadSeq = 0;
 
@@ -115,8 +116,15 @@ class _TendersScreenState extends State<TendersScreen> {
         isInitialLoading = false;
         lastUpdated = DateTime.now();
       });
-    } catch (_) {
-      if (mounted && seq == _loadSeq) setState(() => isInitialLoading = false);
+    } catch (e, st) {
+      // ignore: avoid_print
+      print('[tenders_screen] _loadTenders failed: $e\n$st');
+      if (mounted && seq == _loadSeq) {
+        setState(() {
+          isInitialLoading = false;
+          lastError = 'TENDERS: $e';
+        });
+      }
     }
   }
 
@@ -198,11 +206,14 @@ class _TendersScreenState extends State<TendersScreen> {
         }
       });
       _loadTenders();
-    } catch (e) {
+    } catch (e, st) {
+      // ignore: avoid_print
+      print('[tenders_screen] _loadProfiles failed: $e\n$st');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Не удалось загрузить профили: $e')),
-      );
+      setState(() {
+        isInitialLoading = false;
+        lastError = 'PROFILES: $e';
+      });
     }
   }
 
@@ -884,6 +895,20 @@ class _TendersScreenState extends State<TendersScreen> {
                 child: isInitialLoading
                     ? Center(
                         child: CircularProgressIndicator(color: context.pal.accent),
+                      )
+                    : lastError != null
+                    ? Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: SingleChildScrollView(
+                          child: SelectableText(
+                            'DEBUG ERROR:\n$lastError',
+                            style: TextStyle(
+                              color: context.pal.red,
+                              fontSize: 12,
+                              fontFamily: 'JetBrains Mono',
+                            ),
+                          ),
+                        ),
                       )
                     : tenders.isEmpty
                         ? _EmptyState(

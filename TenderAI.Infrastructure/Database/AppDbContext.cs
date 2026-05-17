@@ -64,6 +64,14 @@ namespace TenderAI.Infrastructure.Database
             .OwnsOne(t => t.ElectronicPlatform);
             modelBuilder.Entity<Tender>()
             .OwnsOne(t => t.ContractExecution);
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.ParticipantRequirements);
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.ContractConditions);
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.ExecutionAssurance);
+            modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.QualityWarranty);
 
             modelBuilder.Entity<FinancialAssuranceItem>()
                 .HasOne(f => f.Tender)

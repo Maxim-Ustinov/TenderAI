@@ -24,6 +24,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.Customer.ResponsiblePerson = sections.GetValueOrDefault("Ответственное должностное лицо");
             tender.Customer.Email = sections.GetValueOrDefault("Адрес электронной почты");
             tender.Customer.PhoneNumber = sections.GetValueOrDefault("Номер контактного телефона");
+            tender.Customer.Fax = sections.GetValueOrDefault("Факс");
             tender.Customer.Region = sections.GetValueOrDefault("Регион");
             tender.Customer.AdditionalInformation = sections.GetValueOrDefault("Дополнительная информация");
             tender.RegionCode = RegionMap.GetCode(tender.Customer.Region);
@@ -66,6 +67,214 @@ namespace TenderAI.Infrastructure.ExternalServices
 
             EnrichContractExecution44(tender, sections);
             EnrichFinancialAssurance44(tender, doc);
+            EnrichParticipantRequirements44(tender, doc);
+            EnrichContractConditions44(tender, sections);
+            EnrichNationalRegime44(tender, doc);
+            EnrichExecutionAssurance44(tender, sections);
+            EnrichQualityWarranty44(tender, sections);
+            EnrichBankingSupport44(tender, doc);
+        }
+
+        // Обеспечение исполнения контракта (44-ФЗ).
+        private static void EnrichExecutionAssurance44(Tender tender, Dictionary<string, string> sections)
+        {
+            var required = sections.GetValueOrDefault("Требуется обеспечение исполнения контракта");
+            var percentRaw = sections.GetValueOrDefault("Размер обеспечения исполнения контракта");
+            var order = FindSectionValueContaining(sections, "Порядок предоставления обеспечения исполнения контракта");
+            var bankDetails = sections.GetValueOrDefault("Платежные реквизиты для обеспечения исполнения контракта");
+
+            if (string.IsNullOrEmpty(required)
+                && string.IsNullOrEmpty(percentRaw)
+                && string.IsNullOrEmpty(order)
+                && string.IsNullOrEmpty(bankDetails))
+                return;
+
+            tender.ExecutionAssurance ??= new ExecutionAssurance();
+            tender.ExecutionAssurance.Required ??= required switch
+            {
+                "Да" => true,
+                "Нет" => false,
+                _ => null
+            };
+            tender.ExecutionAssurance.Percent ??= ParseDecimal(percentRaw);
+            tender.ExecutionAssurance.Order ??= order;
+            tender.ExecutionAssurance.BankDetails ??= bankDetails;
+        }
+
+        // Требования к гарантии качества товара, работы, услуги (44-ФЗ).
+        private static void EnrichQualityWarranty44(Tender tender, Dictionary<string, string> sections)
+        {
+            var required = sections.GetValueOrDefault("Требуется гарантия качества товара, работы, услуги");
+            var period = FindSectionValueContaining(sections, "Срок, на который предоставляется гарантия");
+            var serviceInfo = FindSectionValueContaining(sections, "Информация о требованиях к гарантийному обслуживанию");
+            var producer = sections.GetValueOrDefault("Требования к гарантии производителя товара");
+
+            if (string.IsNullOrEmpty(required)
+                && string.IsNullOrEmpty(period)
+                && string.IsNullOrEmpty(serviceInfo)
+                && string.IsNullOrEmpty(producer))
+                return;
+
+            tender.QualityWarranty ??= new QualityWarranty();
+            tender.QualityWarranty.Required ??= required switch
+            {
+                "Да" => true,
+                "Нет" => false,
+                _ => null
+            };
+            tender.QualityWarranty.Period ??= period;
+            tender.QualityWarranty.ServiceInfo ??= serviceInfo;
+            tender.QualityWarranty.ProducerRequirements ??= producer;
+        }
+
+        // Банковское/казначейское сопровождение (44-ФЗ).
+        // Особенность: секция без section__title, только section__info с одним предложением.
+        // Якоримся на h2 заголовок блока.
+        private static void EnrichBankingSupport44(Tender tender, HtmlDocument doc)
+        {
+            var section = doc.DocumentNode.SelectSingleNode(
+                "//h2[contains(@class,'blockInfo__title') and contains(normalize-space(.),'банковском и (или) казначейском сопровождении')]"
+                + "/following::section[contains(@class,'blockInfo__section')][1]");
+            if (section == null) return;
+            var info = section.SelectSingleNode(".//span[contains(@class,'section__info')]");
+            if (info == null) return;
+            var text = CleanText(info.InnerText);
+            if (!string.IsNullOrWhiteSpace(text))
+                tender.BankingSupport ??= text;
+        }
+
+        // Преимущества + требования к участникам + доп. информация (44-ФЗ).
+        // Берём не из sections-словаря, потому что нужна структура (списки, numbered-section).
+        private static void EnrichParticipantRequirements44(Tender tender, HtmlDocument doc)
+        {
+            var privilegesSection = FindSectionByTitle44(doc, "Преимущества");
+            var requirementsSection = FindSectionByTitle44(doc, "Требования к участникам");
+            // "Дополнительная информация" встречается в нескольких блоках на странице (Customer и Requirements).
+            // Берём ту, что после "Требования к участникам", через followsBy XPath.
+            var additionalSection = doc.DocumentNode.SelectSingleNode(
+                "//section[contains(@class,'blockInfo__section')]"
+                + "[.//span[contains(@class,'section__title') and contains(normalize-space(.),'Требования к участникам')]]"
+                + "/following-sibling::section[contains(@class,'blockInfo__section')]"
+                + "[.//span[contains(@class,'section__title') and contains(normalize-space(.),'Дополнительная информация')]][1]");
+
+            string[]? privileges = null;
+            string[]? requirements = null;
+            string? additionalInfo = null;
+
+            if (privilegesSection != null)
+            {
+                var info = privilegesSection.SelectSingleNode(".//span[contains(@class,'section__info')]");
+                if (info != null)
+                    privileges = SplitByLineBreaks(info)
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .ToArray();
+            }
+
+            if (requirementsSection != null)
+            {
+                // numbered-section блоки внутри requirements_participants
+                var blocks = requirementsSection.SelectNodes(".//div[contains(@class,'numbered-section')]");
+                if (blocks != null)
+                {
+                    requirements = blocks
+                        .Select(b => b.SelectSingleNode(
+                            ".//div[contains(@class,'numbered-section__text')]/span[contains(@class,'section__info')][1]"))
+                        .Where(n => n != null)
+                        .Select(n => CleanText(n!.InnerText))
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .ToArray();
+                }
+            }
+
+            if (additionalSection != null)
+            {
+                var info = additionalSection.SelectSingleNode(".//span[contains(@class,'section__info')]");
+                if (info != null)
+                {
+                    var text = CleanText(info.InnerText);
+                    if (!string.IsNullOrWhiteSpace(text)) additionalInfo = text;
+                }
+            }
+
+            if ((privileges?.Length ?? 0) == 0
+                && (requirements?.Length ?? 0) == 0
+                && string.IsNullOrEmpty(additionalInfo))
+                return;
+
+            tender.ParticipantRequirements ??= new ParticipantRequirements();
+            tender.ParticipantRequirements.Privileges ??= privileges;
+            tender.ParticipantRequirements.Requirements ??= requirements;
+            tender.ParticipantRequirements.AdditionalInfo ??= additionalInfo;
+        }
+
+        // Условия контракта (44-ФЗ): место поставки + односторонний отказ.
+        // Заголовки секций длинные → используем sections-словарь с substring-матчингом.
+        private static void EnrichContractConditions44(Tender tender, Dictionary<string, string> sections)
+        {
+            // Места поставки и отказ имеют длинные многословные заголовки. Ищем по подстроке.
+            var deliveryPlace = FindSectionValueContaining(sections, "Место поставки товара");
+            var refusalRaw = FindSectionValueContaining(sections, "одностороннего отказа от исполнения контракта");
+
+            if (string.IsNullOrEmpty(deliveryPlace) && string.IsNullOrEmpty(refusalRaw))
+                return;
+
+            tender.ContractConditions ??= new ContractConditions();
+            tender.ContractConditions.DeliveryPlace ??= deliveryPlace;
+            tender.ContractConditions.UnilateralRefusal ??= refusalRaw switch
+            {
+                "Да" => true,
+                "Нет" => false,
+                _ => null
+            };
+        }
+
+        // Применение национального режима по ст. 14 (44-ФЗ) — длинный текст.
+        private static void EnrichNationalRegime44(Tender tender, HtmlDocument doc)
+        {
+            var section = FindSectionByTitle44(doc, "Применение национального режима");
+            if (section == null) return;
+            var info = section.SelectSingleNode(".//span[contains(@class,'section__info')]");
+            if (info == null) return;
+            var text = CleanText(info.InnerText);
+            if (!string.IsNullOrWhiteSpace(text))
+                tender.NationalRegime ??= text;
+        }
+
+        private static HtmlNode? FindSectionByTitle44(HtmlDocument doc, string titleSubstring) =>
+            doc.DocumentNode.SelectSingleNode(
+                "//section[contains(@class,'blockInfo__section')]"
+                + $"[.//span[contains(@class,'section__title') and contains(normalize-space(.),'{titleSubstring}')]]");
+
+        // sections-словарь ключ — полный заголовок секции, иногда длинный.
+        // Этот helper ищет первый ключ, содержащий подстроку.
+        private static string? FindSectionValueContaining(Dictionary<string, string> sections, string substring)
+        {
+            foreach (var kv in sections)
+                if (kv.Key.Contains(substring, StringComparison.OrdinalIgnoreCase))
+                    return kv.Value;
+            return null;
+        }
+
+        // Делит содержимое <span> по тегам <br>. Возвращает массив очищенных строк.
+        // Альтернатива InnerText.Split() — она склеивает <br> в пробел и теряет разделитель.
+        private static IEnumerable<string> SplitByLineBreaks(HtmlNode node)
+        {
+            var sb = new StringBuilder();
+            foreach (var child in node.DescendantsAndSelf())
+            {
+                if (child.Name == "br")
+                {
+                    var s = CleanText(sb.ToString());
+                    if (!string.IsNullOrWhiteSpace(s)) yield return s;
+                    sb.Clear();
+                }
+                else if (child.NodeType == HtmlNodeType.Text)
+                {
+                    sb.Append(child.InnerText);
+                }
+            }
+            var tail = CleanText(sb.ToString());
+            if (!string.IsNullOrWhiteSpace(tail)) yield return tail;
         }
 
         // Сроки исполнения контракта (44-ФЗ).

@@ -6,6 +6,10 @@ import 'package:tender_ai/core/models/tender_lot.dart';
 import 'package:tender_ai/core/models/electronic_platform.dart';
 import 'package:tender_ai/core/models/contract_execution.dart';
 import 'package:tender_ai/core/models/financial_assurance_item.dart';
+import 'package:tender_ai/core/models/participant_requirements.dart';
+import 'package:tender_ai/core/models/contract_conditions.dart';
+import 'package:tender_ai/core/models/execution_assurance.dart';
+import 'package:tender_ai/core/models/quality_warranty.dart';
 
 class Tender {
   String id;
@@ -26,6 +30,12 @@ class Tender {
   ElectronicPlatform? electronicPlatform;
   String? planGraphPosition;
   ContractExecution? contractExecution;
+  ParticipantRequirements? participantRequirements;
+  ContractConditions? contractConditions;
+  String? nationalRegime;
+  ExecutionAssurance? executionAssurance;
+  QualityWarranty? qualityWarranty;
+  String? bankingSupport;
   List<TenderLot> lots;
   List<FinancialAssuranceItem> financialAssurance;
 
@@ -47,6 +57,12 @@ class Tender {
     this.electronicPlatform,
     this.planGraphPosition,
     this.contractExecution,
+    this.participantRequirements,
+    this.contractConditions,
+    this.nationalRegime,
+    this.executionAssurance,
+    this.qualityWarranty,
+    this.bankingSupport,
     this.lots = const [],
     this.financialAssurance = const [],
   });
@@ -86,6 +102,20 @@ class Tender {
       contractExecution: json['contractExecution'] != null
           ? ContractExecution.fromJson(json['contractExecution'])
           : null,
+      participantRequirements: json['participantRequirements'] != null
+          ? ParticipantRequirements.fromJson(json['participantRequirements'])
+          : null,
+      contractConditions: json['contractConditions'] != null
+          ? ContractConditions.fromJson(json['contractConditions'])
+          : null,
+      nationalRegime: json['nationalRegime'],
+      executionAssurance: json['executionAssurance'] != null
+          ? ExecutionAssurance.fromJson(json['executionAssurance'])
+          : null,
+      qualityWarranty: json['qualityWarranty'] != null
+          ? QualityWarranty.fromJson(json['qualityWarranty'])
+          : null,
+      bankingSupport: json['bankingSupport'],
       lots: json['lots'] != null
           ? (json['lots'] as List)
               .map((e) => TenderLot.fromJson(e as Map<String, dynamic>))

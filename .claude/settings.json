@@ -62,7 +62,24 @@
       "Bash(curl -s -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0319300045726000054 -o /tmp/tender_44.html)",
       "Bash(curl -s -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' https://zakupki.gov.ru/223/purchase/public/purchase/info/common-info.html?regNumber=32616013948 -o /tmp/tender_223.html)",
       "Bash(curl -sL -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' https://zakupki.gov.ru/223/purchase/public/purchase/info/common-info.html?regNumber=32616013948 -o /tmp/tender_223.html)",
-      "Bash(curl -sL -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' https://zakupki.gov.ru/223/purchase/public/purchase/info/lot-list.html?regNumber=32616013948 -o /tmp/tender_223_lots.html)"
+      "Bash(curl -sL -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' https://zakupki.gov.ru/223/purchase/public/purchase/info/lot-list.html?regNumber=32616013948 -o /tmp/tender_223_lots.html)",
+      "Bash(curl -sL -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0319300045726000054 -o /tmp/tender_44.html)",
+      "Bash(curl -s -o /tmp/test_resp.json -w \"HTTP %{http_code} in %{time_total}s\\\\n\" \"http://localhost:5033/api/tenders/TendersFeed?profileId=00000000-0000-0000-0000-000000000000&page=1&pageSize=5\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT \\\\\"MigrationId\\\\\" FROM \\\\\"__EFMigrationsHistory\\\\\" ORDER BY \\\\\"MigrationId\\\\\" DESC LIMIT 5;\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT COUNT\\(*\\) AS total FROM \\\\\"Tenders\\\\\";\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT \\\\\"ExternalId\\\\\", \\\\\"ContractExecution_EndDate\\\\\", \\\\\"ParticipantRequirements_Privileges\\\\\", \\\\\"BankingSupport\\\\\" FROM \\\\\"Tenders\\\\\" LIMIT 3;\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -t -c \"SELECT \\\\\"Id\\\\\", \\\\\"Email\\\\\" FROM \\\\\"Users\\\\\" LIMIT 1;\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -t -c \"SELECT \\\\\"Id\\\\\" FROM \\\\\"SearchProfiles\\\\\" WHERE \\\\\"UserId\\\\\" = '3fb14832-61f5-4803-b3e5-e8410d977579' LIMIT 1;\")",
+      "Bash(curl -s -o /dev/null -w \"Direct: HTTP %{http_code} in %{time_total}s\\\\n\" http://localhost:5033/api/auth/login -X POST -H \"Content-Type: application/json\" -d '{\"email\":\"x@x\",\"password\":\"x\"}')",
+      "Bash(curl -s -o /dev/null -w \"Tunnel: HTTP %{http_code} in %{time_total}s\\\\n\" https://dev.smarttenderai.ru/api/auth/login -X POST -H \"Content-Type: application/json\" -d '{\"email\":\"x@x\",\"password\":\"x\"}')",
+      "Bash(git -C /home/Maxim_Ustinov/SmartTender log --oneline -10 -- tender_ai/lib/)",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"\\\\d \\\\\"Tenders\\\\\"\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT COUNT\\(*\\) FROM \\\\\"Tenders\\\\\";\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT COUNT\\(*\\) FROM \\\\\"TenderLots\\\\\";\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT COUNT\\(*\\) FROM \\\\\"FinancialAssuranceItems\\\\\";\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c ' *)",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT u.\\\\\"Id\\\\\", u.\\\\\"Email\\\\\", p.\\\\\"Id\\\\\" AS profile_id FROM \\\\\"Users\\\\\" u LEFT JOIN \\\\\"SearchProfiles\\\\\" p ON p.\\\\\"UserId\\\\\" = u.\\\\\"Id\\\\\" ORDER BY u.\\\\\"CreatedAt\\\\\" DESC LIMIT 5;\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -t -c \"SELECT \\\\\"ParsedParams\\\\\" FROM \\\\\"SearchProfiles\\\\\" WHERE \\\\\"Id\\\\\" = '1b23d32e-9f4e-4f99-8301-ed5c6306791c';\")"
     ]
   }
 }

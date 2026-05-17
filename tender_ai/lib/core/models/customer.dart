@@ -5,6 +5,7 @@ class Customer {
   String? responsiblePerson;
   String? email;
   String? phoneNumber;
+  String? fax;
   String? additionalInformation;
   String? region;
   String? inn;
@@ -18,6 +19,7 @@ class Customer {
     this.responsiblePerson,
     this.email,
     this.phoneNumber,
+    this.fax,
     this.additionalInformation,
     this.region,
     this.inn,
@@ -33,6 +35,7 @@ class Customer {
       responsiblePerson: json['responsiblePerson'],
       email: json['email'],
       phoneNumber: json['phoneNumber'],
+      fax: json['fax'],
       additionalInformation: json['additionalInformation'],
       region: json['region'],
       inn: json['inn'],

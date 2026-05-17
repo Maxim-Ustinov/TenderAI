@@ -555,6 +555,7 @@ SmartTender/
 **1. Покупка домена**
 - [x] Купить домен — **`smarttenderai.ru` куплен** (reg.ru, ~199 ₽/год). `smarttender.ru` был занят, `.online` отбросили (плохой TLD для российского B2B).
 - [x] Привязать NS-серверы к Cloudflare — DNS управляется через Cloudflare. **Named Tunnel настроен:** `dev.smarttenderai.ru` → локальный `localhost:5033` через `cloudflared`. Туннель `tenderai-dev` (UUID `bec22477-...`), конфиг в `~/.cloudflared/config.yml`, автозапуск через user-сервис `systemd --user`. Это убирает геморрой Quick Tunnel (менявшийся URL при каждом запуске) и даёт HTTPS из коробки. Production endpoint (`api.smarttenderai.ru`) пропишется когда поедем на VPS.
+  - **⚠️ Известная проблема (17.05.2026):** с РФ-телефонов БЕЗ VPN запросы на `dev.smarttenderai.ru` иногда висят до timeout. Cloudflare использует QUIC/UDP, который у российских мобильных операторов фильтруется, fallback на TCP-TLS бывает медленным до 60+ секунд. Симптом: `DioException [receive timeout]`. Лечится включением любого VPN. На проде это уйдёт — российский VPS под `api.smarttenderai.ru` отвечает напрямую без Cloudflare. На dev — терпим, для тестирования с мобильника держать VPN включённым.
 - [ ] Все upsell-услуги при покупке домена (платная почта, DomainSSL, переадресация, «электронное свидетельство», хостинг-пакеты) — **не брать**. Почта через Yandex 360, SSL через Let's Encrypt/Cloudflare, DNS-менеджмент через Cloudflare — всё бесплатно и лучше регистраторских поделок.
 
 **2. Email-инфраструктура — два варианта на выбор**

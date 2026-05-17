@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("TenderAI.Infrastructure")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+7a1b251b2c8d02865e8b77742c093543119c9063")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+1a4561e6a8ae1a1a944b6183985764359196c1d9")]
 [assembly: System.Reflection.AssemblyProductAttribute("TenderAI.Infrastructure")]
 [assembly: System.Reflection.AssemblyTitleAttribute("TenderAI.Infrastructure")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -19,6 +19,12 @@ namespace TenderAI.Core.Entities
     public ElectronicPlatform? ElectronicPlatform { get; set; }
     public string? PlanGraphPosition { get; set; }    // "202603193000457002000015" — номер позиции плана-графика
     public ContractExecution? ContractExecution { get; set; }
+    public ParticipantRequirements? ParticipantRequirements { get; set; }
+    public ContractConditions? ContractConditions { get; set; }
+    public string? NationalRegime { get; set; }       // Применение нац. режима по ст. 14 — текст ПП РФ
+    public ExecutionAssurance? ExecutionAssurance { get; set; }
+    public QualityWarranty? QualityWarranty { get; set; }
+    public string? BankingSupport { get; set; }       // "Банковское или казначейское сопровождение..."
     public List<TenderLot> Lots { get; set; } = [];
     public List<FinancialAssuranceItem> FinancialAssurance { get; set; } = [];
     }
