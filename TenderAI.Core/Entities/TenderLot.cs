@@ -34,6 +34,12 @@ namespace TenderAI.Core.Entities
         public decimal? PricePerUnit { get; set; }     // 16016.00
         public string? DetailedDescription { get; set; } // КТРУ-характеристики ("эффективность не менее 99,9%, ...")
 
+        // true — к позиции применён нац. режим (запрет/ограничение закупки импортных товаров).
+        // Признак: help-icon с tooltip про запрет/ограничение в ячейке кода позиции.
+        public bool? HasNationalRegime { get; set; }
+
+        public List<TenderPurchaseObject> PurchaseObjects { get; set; } = [];
+
         public DateTime CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }
     }

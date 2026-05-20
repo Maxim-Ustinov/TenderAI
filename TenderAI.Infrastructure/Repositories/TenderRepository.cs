@@ -18,7 +18,9 @@ namespace TenderAI.Infrastructure.Repositories
             return _db.Tenders
                 .Include(t => t.TenderScore)
                 .Include(t => t.Lots.OrderBy(l => l.LotNumber))
+                    .ThenInclude(l => l.PurchaseObjects.OrderBy(o => o.PositionNumber))
                 .Include(t => t.FinancialAssurance)
+                .Include(t => t.Documents.OrderBy(d => d.Section).ThenBy(d => d.FileName))
                 .FirstOrDefault(t => t.Id == id);
         }
 
@@ -27,7 +29,8 @@ namespace TenderAI.Infrastructure.Repositories
             return _db.Tenders
                 .Include(t => t.TenderScore)
                 .Include(t => t.Lots.OrderBy(l => l.LotNumber))
-                .Include(t => t.FinancialAssurance);
+                .Include(t => t.FinancialAssurance)
+                .Include(t => t.Documents.OrderBy(d => d.Section).ThenBy(d => d.FileName));
         }
     }
 }

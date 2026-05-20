@@ -74,7 +74,23 @@ class AppPalette extends ThemeExtension<AppPalette> {
   @override
   AppPalette lerp(ThemeExtension<AppPalette>? other, double t) {
     if (other is! AppPalette) return this;
-    return t < 0.5 ? this : other;
+    Color mix(Color a, Color b) => Color.lerp(a, b, t) ?? b;
+    return AppPalette(
+      bg: mix(bg, other.bg),
+      surface: mix(surface, other.surface),
+      surface2: mix(surface2, other.surface2),
+      border: mix(border, other.border),
+      borderSoft: mix(borderSoft, other.borderSoft),
+      ink: mix(ink, other.ink),
+      inkDim: mix(inkDim, other.inkDim),
+      inkMute: mix(inkMute, other.inkMute),
+      accent: mix(accent, other.accent),
+      accent2: mix(accent2, other.accent2),
+      gold: mix(gold, other.gold),
+      green: mix(green, other.green),
+      orange: mix(orange, other.orange),
+      red: mix(red, other.red),
+    );
   }
 }
 

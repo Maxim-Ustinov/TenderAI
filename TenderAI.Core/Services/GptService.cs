@@ -116,6 +116,7 @@ namespace TenderAI.Core.Services
             };
 
             var lotsBlock = BuildLotsBlock(tender);
+            var factsBlock = BuildTenderFactsBlock(tender);
 
             var userMessage = $"""
             Тендер для глубокого анализа:
@@ -132,6 +133,8 @@ namespace TenderAI.Core.Services
             Email заказчика: {tender.Customer?.Email}
             Срок подачи заявок: {tender.TenderProcedure?.ApplicationDeadline}
             Дата подведения итогов: {tender.TenderProcedure?.DeterminingSupplierTime}
+
+            {factsBlock}
 
             {lotsBlock}
 
@@ -446,10 +449,104 @@ namespace TenderAI.Core.Services
                     parts.Add($"ОКПД2: {lot.OkpdCode}{(string.IsNullOrEmpty(lot.OkpdDescription) ? "" : " " + lot.OkpdDescription)}");
                 if (!string.IsNullOrEmpty(lot.OkvedCode))
                     parts.Add($"ОКВЭД2: {lot.OkvedCode}{(string.IsNullOrEmpty(lot.OkvedDescription) ? "" : " " + lot.OkvedDescription)}");
+                if (lot.Quantity.HasValue)
+                    parts.Add($"Количество: {lot.Quantity.Value:0.##}{(string.IsNullOrEmpty(lot.Unit) ? "" : " " + lot.Unit)}");
+                if (lot.PricePerUnit.HasValue)
+                    parts.Add($"Цена за ед.: {lot.PricePerUnit.Value:N0} ₽");
+                if (lot.HasNationalRegime == true)
+                    parts.Add("применён нацрежим (ограничение импорта)");
+                if (!string.IsNullOrEmpty(lot.DetailedDescription))
+                    parts.Add($"Характеристики: {lot.DetailedDescription}");
 
                 sb.AppendLine($"{lot.LotNumber}. {string.Join("; ", parts)}");
             }
             return sb.ToString().TrimEnd();
+        }
+
+        // Собирает официальные метаданные тендера (поля Фаз 1-5) в текстовый блок
+        // для user-message DeepAnalyze. Пустые поля пропускаются — экономия токенов.
+        private static string BuildTenderFactsBlock(Tender tender)
+        {
+            var lines = new List<string>();
+
+            var ba = tender.BidAssurance;
+            if (ba != null && (ba.Required != null || ba.Amount != null || ba.Percent != null))
+            {
+                var v = ba.Required == false ? "не требуется"
+                    : ba.Amount.HasValue ? $"{ba.Amount.Value:N0} ₽"
+                    : ba.Percent.HasValue ? $"{ba.Percent.Value:0.##}% от НМЦК"
+                    : "требуется (размер не указан)";
+                lines.Add($"Обеспечение заявки: {v}");
+            }
+
+            var ea = tender.ExecutionAssurance;
+            if (ea != null && (ea.Required != null || ea.Percent != null))
+            {
+                var v = ea.Required == false ? "не требуется"
+                    : ea.Percent.HasValue ? $"{ea.Percent.Value:0.##}% от цены контракта"
+                    : "требуется (размер не указан)";
+                lines.Add($"Обеспечение исполнения контракта: {v}");
+            }
+
+            var ce = tender.ContractExecution;
+            if (ce != null)
+            {
+                if (ce.EndDate.HasValue || ce.StartDate.HasValue || !string.IsNullOrEmpty(ce.StartDescription))
+                {
+                    var start = ce.StartDate?.ToString("dd.MM.yyyy")
+                        ?? ce.StartDescription ?? "не указано";
+                    var end = ce.EndDate?.ToString("dd.MM.yyyy") ?? "не указано";
+                    lines.Add($"Срок исполнения контракта: с «{start}» по «{end}»");
+                }
+                if (ce.IsOwnFunds == true)
+                    lines.Add("Закупка за счёт собственных средств заказчика (не бюджетные деньги)");
+            }
+
+            if (!string.IsNullOrEmpty(tender.NationalRegime))
+                lines.Add("Применяется национальный режим по ст. 14 (запрет/ограничение импортных товаров)");
+
+            var cc = tender.ContractConditions;
+            if (cc != null)
+            {
+                if (!string.IsNullOrEmpty(cc.DeliveryPlace))
+                    lines.Add($"Место поставки: {cc.DeliveryPlace}");
+                if (cc.UnilateralRefusal == true)
+                    lines.Add("Предусмотрен односторонний отказ заказчика от контракта (ст. 95)");
+            }
+
+            var pr = tender.ParticipantRequirements;
+            if (pr != null)
+            {
+                if (pr.Privileges is { Length: > 0 })
+                    lines.Add($"Преимущества: {string.Join("; ", pr.Privileges)}");
+                if (pr.Requirements is { Length: > 0 })
+                    lines.Add($"Требования к участникам (из извещения): {string.Join("; ", pr.Requirements)}");
+            }
+
+            var qw = tender.QualityWarranty;
+            if (qw != null && (!string.IsNullOrEmpty(qw.Period) || qw.Required == true))
+            {
+                var v = !string.IsNullOrEmpty(qw.Period) ? qw.Period : "требуется";
+                lines.Add($"Гарантия качества: {v}");
+            }
+
+            if (tender.FinancialAssurance is { Count: > 0 })
+            {
+                var byYear = tender.FinancialAssurance
+                    .Where(f => f.Category == "total")
+                    .OrderBy(f => f.Year ?? 9999)
+                    .Select(f => $"{(f.Year?.ToString() ?? "далее")}: {f.Amount:N0} ₽")
+                    .ToList();
+                if (byYear.Count > 0)
+                    lines.Add($"Финансирование по годам: {string.Join("; ", byYear)}");
+            }
+
+            if (lines.Count == 0)
+                return "ОФИЦИАЛЬНЫЕ МЕТАДАННЫЕ ТЕНДЕРА: детальные поля ещё не загружены";
+
+            return "ОФИЦИАЛЬНЫЕ МЕТАДАННЫЕ ТЕНДЕРА (с карточки zakupki — точные данные, "
+                + "при противоречии с документами верь этим полям):\n"
+                + string.Join("\n", lines.Select(l => "- " + l));
         }
 
         private static string BuildDeepAnalysisSystemPrompt()
@@ -518,6 +615,67 @@ namespace TenderAI.Core.Services
 коды (например медицинские реагенты, точные приборы) обычно дают
 низкий expectedBidders и высокий marginPotential. Массовые коды
 (канцелярия, продукты, общестрой) — наоборот.
+
+═══════════════════════════════════════════════════════
+ОФИЦИАЛЬНЫЕ МЕТАДАННЫЕ — КАК ИХ ИСПОЛЬЗОВАТЬ:
+═══════════════════════════════════════════════════════
+В user-message есть блок "ОФИЦИАЛЬНЫЕ МЕТАДАННЫЕ ТЕНДЕРА" — это поля,
+взятые напрямую с карточки тендера на zakupki. Они ТОЧНЕЕ, чем то же
+самое, извлечённое из текста документов. При противоречии — верь
+метаданным. Каждое поле влияет на скоринг СТРОГО так:
+
+▶ Обеспечение заявки — деньги, которые участник замораживает на время
+  торгов (вернутся проигравшим после торгов):
+  - сумма крупная или процент ≥3% → понижай marginPotential (оборотные
+    средства заморожены — для малого бизнеса это реальная нагрузка)
+    И понижай expectedBidders (мелкие игроки отсеиваются — конкуренция ниже).
+  - если обеспечение очень велико относительно НМЦК → добавь risk commercial.
+  - "не требуется" → нейтрально, риск не добавляй.
+
+▶ Обеспечение исполнения контракта:
+  - процент ≥15% → risk commercial + понижай marginPotential.
+  - 5-15% → норма, влияние лёгкое.
+  - "не требуется" → плюс к executionSimplicity.
+
+▶ Срок исполнения контракта:
+  - сопоставь срок с объёмом работ из документов. Если времени мало для
+    такого объёма → risk deadlines (severity по жёсткости) + понижай
+    executionSimplicity.
+
+▶ Закупка за счёт собственных средств заказчика:
+  - деньги НЕ бюджетные (обычно коммерческие/автономные заказчики).
+    Слегка понижай customerReliability — нет гарантии бюджетного
+    финансирования.
+
+▶ Национальный режим (ст. 14):
+  - запрет/ограничение импортных товаров. Понижает expectedBidders
+    (импортёры и перепродавцы импорта отсеиваются) → конкуренция НИЖЕ.
+    Обязательно упомяни в summary: подрядчику нужен товар российского
+    производства или из ЕАЭС.
+
+▶ Односторонний отказ заказчика от контракта:
+  - "предусмотрен" → risk legal (заказчик может разорвать контракт
+    в одностороннем порядке), severity не ниже medium.
+
+▶ Преимущества (для СМП, организаций инвалидов):
+  - закупка только для СМП → крупные игроки не участвуют, expectedBidders
+    ниже. Для самого малого бизнеса это плюс — отметь в summary.
+
+▶ Требования к участникам (из извещения):
+  - дополняют requirementsForBidder. Чем жёстче (лицензии, СРО, реестры,
+    опыт) — тем выше requirementsStrictness.
+
+▶ Гарантия качества:
+  - длительный срок (>12 мес) → доп. обязательства подрядчика, лёгкое
+    понижение executionSimplicity.
+
+▶ Финансирование по годам:
+  - деньги растянуты на 2-3 года → длинный контракт, оплата придёт не
+    сразу. Учитывай в customerReliability и marginPotential (ресурсы
+    заморожены надолго).
+
+НЕ дублируй метаданные в risks, если поле нейтрально. Риск добавляй
+только когда поле реально создаёт проблему для подрядчика.
 
 ═══════════════════════════════════════════════════════
 КРИТИЧЕСКИ ВАЖНОЕ ПРАВИЛО ПО ЧИСЛАМ:

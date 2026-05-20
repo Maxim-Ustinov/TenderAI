@@ -186,14 +186,20 @@ class _AccountScreenState extends State<AccountScreen> {
     );
   }
 
-  void _setTheme(ThemeMode mode) {
-    themeNotifier.value = mode;
+  void _setTheme(ThemeMode mode, Offset? origin) {
+    if (themeNotifier.value == mode) return;
+
+    setAppTheme(mode, origin: origin);
     final str = mode == ThemeMode.dark
         ? 'dark'
         : mode == ThemeMode.light
-            ? 'light'
-            : 'system';
-    TokenStorage().saveTheme(str);
+        ? 'light'
+        : 'system';
+    Future<void>.delayed(const Duration(milliseconds: 700), () {
+      if (themeNotifier.value == mode) {
+        TokenStorage().saveTheme(str);
+      }
+    });
   }
 
   @override
@@ -253,9 +259,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 ),
                 const SizedBox(height: 14),
 
-                _ProBanner(
-                  onTap: () {},
-                ),
+                _ProBanner(onTap: () {}),
 
                 const _SectionLabel('Главное'),
                 _ListGroup(
@@ -288,8 +292,9 @@ class _AccountScreenState extends State<AccountScreen> {
                       subtitle: 'Push о лучших тендерах',
                       trailing: Switch(
                         value: _notificationsEnabled,
-                        onChanged:
-                            _notificationsSaving ? null : _toggleNotifications,
+                        onChanged: _notificationsSaving
+                            ? null
+                            : _toggleNotifications,
                         activeThumbColor: Colors.white,
                         activeTrackColor: p.accent,
                         inactiveThumbColor: p.inkMute,
@@ -531,8 +536,11 @@ class _ProBanner extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: p.gold.withValues(alpha: 0.35)),
                 ),
-                child: Icon(Icons.workspace_premium_rounded,
-                    color: p.gold, size: 22),
+                child: Icon(
+                  Icons.workspace_premium_rounded,
+                  color: p.gold,
+                  size: 22,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -631,10 +639,10 @@ class _Divider extends StatelessWidget {
   const _Divider();
   @override
   Widget build(BuildContext context) => Container(
-        height: 1,
-        color: context.pal.borderSoft,
-        margin: const EdgeInsets.only(left: 64),
-      );
+    height: 1,
+    color: context.pal.borderSoft,
+    margin: const EdgeInsets.only(left: 64),
+  );
 }
 
 enum _Tone { neutral, accent, gold, green }
@@ -719,8 +727,11 @@ class _Row extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               spec.trailing ??
-                  Icon(Icons.arrow_forward_ios_rounded,
-                      size: 14, color: p.inkMute),
+                  Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 14,
+                    color: p.inkMute,
+                  ),
             ],
           ),
         ),
@@ -732,13 +743,13 @@ class _Row extends StatelessWidget {
 class _ThemeRow extends StatelessWidget {
   const _ThemeRow({required this.mode, required this.onChange});
   final ThemeMode mode;
-  final ValueChanged<ThemeMode> onChange;
+  final void Function(ThemeMode mode, Offset? origin) onChange;
 
   String _label(ThemeMode m) => switch (m) {
-        ThemeMode.light => 'Светлая',
-        ThemeMode.dark => 'Тёмная',
-        ThemeMode.system => 'Системная',
-      };
+    ThemeMode.light => 'Светлая',
+    ThemeMode.dark => 'Тёмная',
+    ThemeMode.system => 'Системная',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -791,18 +802,31 @@ class _ThemeRow extends StatelessWidget {
   }
 }
 
-class _ThemeToggle extends StatelessWidget {
+class _ThemeToggle extends StatefulWidget {
   const _ThemeToggle({required this.mode, required this.onChange});
   final ThemeMode mode;
-  final ValueChanged<ThemeMode> onChange;
+  final void Function(ThemeMode mode, Offset? origin) onChange;
+
+  @override
+  State<_ThemeToggle> createState() => _ThemeToggleState();
+}
+
+class _ThemeToggleState extends State<_ThemeToggle> {
+  // Последняя позиция тапа в глобальных координатах — её прокидываем
+  // в setAppTheme как origin для кругового раскрытия.
+  Offset? _lastTap;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+
     Widget seg(ThemeMode m, IconData icon) {
-      final selected = mode == m;
+      final selected = widget.mode == m;
       return GestureDetector(
-        onTap: () => onChange(m),
+        // onTapDown срабатывает раньше onTap и даёт точку касания.
+        onTapDown: (d) => _lastTap = d.globalPosition,
+        onTap: () => widget.onChange(m, _lastTap),
+        behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,

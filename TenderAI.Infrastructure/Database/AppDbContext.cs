@@ -22,7 +22,9 @@ namespace TenderAI.Infrastructure.Database
         public DbSet<TenderAttachment> TenderAttachments { get; set; }
         public DbSet<DailyTokenUsage> DailyTokenUsages { get; set; }
         public DbSet<TenderLot> TenderLots { get; set; }
+        public DbSet<TenderPurchaseObject> TenderPurchaseObjects { get; set; }
         public DbSet<FinancialAssuranceItem> FinancialAssuranceItems { get; set; }
+        public DbSet<TenderDocument> TenderDocuments { get; set; }
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -35,6 +37,9 @@ namespace TenderAI.Infrastructure.Database
             modelBuilder.Entity<Tender>()
                .HasIndex(t => t.ExternalId)
                .IsUnique();
+            // LotsParseJob выбирает тендеры по условию LotsParsedAt == null.
+            modelBuilder.Entity<Tender>()
+               .HasIndex(t => t.LotsParsedAt);
             modelBuilder.Entity<Alert>()
         .HasIndex(a => a.UserId);
             modelBuilder.Entity<Alert>()
@@ -69,6 +74,8 @@ namespace TenderAI.Infrastructure.Database
             modelBuilder.Entity<Tender>()
             .OwnsOne(t => t.ContractConditions);
             modelBuilder.Entity<Tender>()
+            .OwnsOne(t => t.BidAssurance);
+            modelBuilder.Entity<Tender>()
             .OwnsOne(t => t.ExecutionAssurance);
             modelBuilder.Entity<Tender>()
             .OwnsOne(t => t.QualityWarranty);
@@ -85,6 +92,15 @@ namespace TenderAI.Infrastructure.Database
             modelBuilder.Entity<FinancialAssuranceItem>()
                 .Property(f => f.Amount)
                 .HasColumnType("numeric(20,2)");
+
+            modelBuilder.Entity<TenderDocument>()
+                .HasOne(d => d.Tender)
+                .WithMany(t => t.Documents)
+                .HasForeignKey(d => d.TenderId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<TenderDocument>()
+                .HasIndex(d => d.TenderId);
 
             modelBuilder.Entity<PersonalTenderScore>()
                 .HasIndex(p => new { p.ProfileId, p.TenderId })
@@ -125,6 +141,29 @@ namespace TenderAI.Infrastructure.Database
                 .HasForeignKey(l => l.TenderId)
                 .OnDelete(DeleteBehavior.Cascade);
 
+            modelBuilder.Entity<TenderPurchaseObject>()
+                .HasOne(o => o.TenderLot)
+                .WithMany(l => l.PurchaseObjects)
+                .HasForeignKey(o => o.TenderLotId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<TenderPurchaseObject>()
+                .HasIndex(o => o.TenderId);
+            modelBuilder.Entity<TenderPurchaseObject>()
+                .HasIndex(o => new { o.TenderLotId, o.PositionNumber })
+                .IsUnique();
+            modelBuilder.Entity<TenderPurchaseObject>()
+                .HasIndex(o => o.OkpdCode);
+
+            modelBuilder.Entity<TenderPurchaseObject>()
+                .Property(o => o.Quantity)
+                .HasColumnType("numeric(20,4)");
+            modelBuilder.Entity<TenderPurchaseObject>()
+                .Property(o => o.PricePerUnit)
+                .HasColumnType("numeric(20,2)");
+            modelBuilder.Entity<TenderPurchaseObject>()
+                .Property(o => o.Cost)
+                .HasColumnType("numeric(20,2)");
 
             base.OnModelCreating(modelBuilder);
         }

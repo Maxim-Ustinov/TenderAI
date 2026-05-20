@@ -54,6 +54,10 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.TenderProcedure.DeterminingSupplierTime = ParseDate(
                 sections.GetValueOrDefault("Дата подведения итогов определения поставщика (подрядчика, исполнителя)"));
 
+            // На 44-ФЗ "Место подведения итогов" обычно не указывается, оставляем null.
+            // На 223-ФЗ парсится в EnrichFrom223 (тот же ключ через sections-словарь).
+            tender.TenderProcedure.ResultsLocation ??= sections.GetValueOrDefault("Место подведения итогов");
+
             // --- Электронная площадка + план-график ---
             var platformName = sections.GetValueOrDefault("Наименование электронной площадки в информационно-телекоммуникационной сети «Интернет»");
             var platformUrl = sections.GetValueOrDefault("Адрес электронной площадки в информационно-телекоммуникационной сети «Интернет»");
@@ -70,9 +74,53 @@ namespace TenderAI.Infrastructure.ExternalServices
             EnrichParticipantRequirements44(tender, doc);
             EnrichContractConditions44(tender, sections);
             EnrichNationalRegime44(tender, doc);
+            EnrichBidAssurance44(tender, sections);
             EnrichExecutionAssurance44(tender, sections);
             EnrichQualityWarranty44(tender, sections);
             EnrichBankingSupport44(tender, doc);
+        }
+
+        // Обеспечение заявки (44-ФЗ).
+        // НЕ путать с обеспечением исполнения контракта — разные секции, разный смысл.
+        // "Размер обеспечения заявки" может быть указан суммой ("217 000,00 РОССИЙСКИЙ РУБЛЬ")
+        // или процентом ("2 %"). Различаем по наличию символа '%' в исходной строке.
+        private static void EnrichBidAssurance44(Tender tender, Dictionary<string, string> sections)
+        {
+            var required = sections.GetValueOrDefault("Требуется обеспечение заявки");
+            var amountRaw = sections.GetValueOrDefault("Размер обеспечения заявки");
+            var order = FindSectionValueContaining(sections, "Порядок внесения денежных средств в качестве обеспечения заявки");
+            var bankDetails = FindSectionValueContaining(sections, "Реквизиты счета для учета операций со средствами");
+
+            if (string.IsNullOrEmpty(required)
+                && string.IsNullOrEmpty(amountRaw)
+                && string.IsNullOrEmpty(order)
+                && string.IsNullOrEmpty(bankDetails))
+                return;
+
+            tender.BidAssurance ??= new BidAssurance();
+            tender.BidAssurance.Required ??= required switch
+            {
+                "Да" => true,
+                "Нет" => false,
+                _ => null
+            };
+
+            // Если в строке есть '%' — это процент, иначе — сумма.
+            // ParseDecimal извлечёт число в обоих случаях.
+            if (!string.IsNullOrEmpty(amountRaw))
+            {
+                var parsed = ParseDecimal(amountRaw);
+                if (parsed.HasValue)
+                {
+                    if (amountRaw.Contains('%'))
+                        tender.BidAssurance.Percent ??= parsed;
+                    else
+                        tender.BidAssurance.Amount ??= parsed;
+                }
+            }
+
+            tender.BidAssurance.Order ??= order;
+            tender.BidAssurance.BankDetails ??= bankDetails;
         }
 
         // Обеспечение исполнения контракта (44-ФЗ).
@@ -488,11 +536,13 @@ namespace TenderAI.Infrastructure.ExternalServices
 
             tender.TenderProcedure.DeterminingSupplierTime = ParseDate(
                 sections.GetValueOrDefault("Дата подведения итогов"));
+            tender.TenderProcedure.ResultsLocation = sections.GetValueOrDefault("Место подведения итогов");
             // ProposalDate → null (нет в 223-ФЗ)
             if (tender.TenderProcedure.ApplicationStartAt == null
             && tender.TenderProcedure.ApplicationDeadline == null
             && tender.TenderProcedure.DeterminingSupplierTime == null
-            && tender.TenderProcedure.ProposalDate == null)
+            && tender.TenderProcedure.ProposalDate == null
+            && string.IsNullOrEmpty(tender.TenderProcedure.ResultsLocation))
             {
                 tender.TenderProcedure = null;
             }
@@ -607,8 +657,9 @@ namespace TenderAI.Infrastructure.ExternalServices
         {
             // У 44-ФЗ ea20 нет отдельной страницы лотов — синтезируем 1 лот.
             // Базовые поля берём из метаданных тендера; детали (ОКПД, Unit, Quantity,
-            // PricePerUnit, DetailedDescription) — из первой строки таблицы
-            // purchaseObjectTruTable на common-info.
+            // PricePerUnit, DetailedDescription) дублируем из первой строки объекта закупки
+            // для совместимости со старым UI. Все строки объекта закупки кладём в
+            // TenderLot.PurchaseObjects.
             var lot = new TenderLot
             {
                 Id = Guid.NewGuid(),
@@ -628,32 +679,67 @@ namespace TenderAI.Infrastructure.ExternalServices
 
             // На странице несколько таблиц с blockInfo__table+tableBlock (финансовое обеспечение и др.).
             // Отличаем "Объект закупки" по уникальному заголовку "Код позиции" в thead.
-            var firstRow = doc.DocumentNode.SelectSingleNode(
+            var rows = doc.DocumentNode.SelectNodes(
                 "//table[contains(@class,'blockInfo__table') and contains(@class,'tableBlock')"
                 + " and .//th[contains(normalize-space(.),'Код позиции')]]"
                 + "/tbody[contains(@class,'tableBlock__body')]"
-                + "/tr[not(contains(@class,'hidden-tr'))][1]");
-            if (firstRow == null) return lot;
+                + "/tr[not(contains(@class,'hidden-tr'))]");
+            if (rows == null) return lot;
 
-            var cells = firstRow.SelectNodes("./td");
-            // Ожидаемая структура: [chevron, код, наименование, ед.изм, кол-во, цена, стоимость]
-            if (cells == null || cells.Count < 6) return lot;
+            var position = 1;
+            foreach (var row in rows)
+            {
+                var purchaseObject = ExtractPurchaseObject44(lot, row, position++);
+                if (purchaseObject == null) continue;
 
-            // Код позиции — первая текстовая нода (ОКПД2), внутри также ссылка на КТРУ
-            var okpd = ExtractOkpdFromCodeCell(cells[1]);
-            if (!string.IsNullOrEmpty(okpd)) lot.OkpdCode = okpd;
-
-            // Наименование + характеристики
-            var nameCell = cells[2];
-            var (mainTitle, characteristics) = ExtractNameAndCharacteristics(nameCell);
-            if (!string.IsNullOrEmpty(mainTitle)) lot.Title = mainTitle;
-            if (!string.IsNullOrEmpty(characteristics)) lot.DetailedDescription = characteristics;
-
-            lot.Unit = NullIfEmpty(CleanText(cells[3].InnerText));
-            lot.Quantity = ParseDecimal(cells[4].InnerText);
-            lot.PricePerUnit = ParseDecimal(cells[5].InnerText);
+                lot.PurchaseObjects.Add(purchaseObject);
+                if (lot.PurchaseObjects.Count == 1)
+                    CopyPurchaseObjectToLegacyLotFields(lot, purchaseObject);
+            }
 
             return lot;
+        }
+
+        private static TenderPurchaseObject? ExtractPurchaseObject44(TenderLot lot, HtmlNode row, int positionNumber)
+        {
+            var cells = row.SelectNodes("./td");
+            // Ожидаемая структура: [chevron, код, наименование, ед.изм, кол-во, цена, стоимость]
+            if (cells == null || cells.Count < 6) return null;
+
+            var nameCell = cells[2];
+            var (mainTitle, characteristics) = ExtractNameAndCharacteristics(nameCell);
+
+            return new TenderPurchaseObject
+            {
+                Id = Guid.NewGuid(),
+                TenderId = lot.TenderId,
+                TenderLotId = lot.Id,
+                PositionNumber = positionNumber,
+                OkpdCode = ExtractOkpdFromCodeCell(cells[1]),
+                KtruCode = ExtractKtruFromCodeCell(cells[1]),
+                Name = NullIfEmpty(mainTitle),
+                Unit = NullIfEmpty(CleanText(cells[3].InnerText)),
+                Quantity = ParseDecimal(cells[4].InnerText),
+                PricePerUnit = ParseDecimal(cells[5].InnerText),
+                Cost = cells.Count > 6 ? ParseDecimal(cells[6].InnerText) : null,
+                DetailedDescription = NullIfEmpty(characteristics),
+                HasNationalRegime = HasNationalRegimeIcon(cells[1]),
+                CreatedAt = DateTime.UtcNow
+            };
+        }
+
+        private static void CopyPurchaseObjectToLegacyLotFields(TenderLot lot, TenderPurchaseObject purchaseObject)
+        {
+            if (!string.IsNullOrEmpty(purchaseObject.Name))
+                lot.Title = purchaseObject.Name;
+
+            lot.OkpdCode = purchaseObject.OkpdCode;
+            lot.OkpdDescription = purchaseObject.OkpdDescription;
+            lot.Unit = purchaseObject.Unit;
+            lot.Quantity = purchaseObject.Quantity;
+            lot.PricePerUnit = purchaseObject.PricePerUnit;
+            lot.DetailedDescription = purchaseObject.DetailedDescription;
+            lot.HasNationalRegime = purchaseObject.HasNationalRegime;
         }
 
         // "32.50.50.190 <br> <a>32.50.50.190-00002876</a>" → "32.50.50.190" (ОКПД2 без КТРУ-суффикса)
@@ -667,6 +753,42 @@ namespace TenderAI.Infrastructure.ExternalServices
                     return t;
             }
             return null;
+        }
+
+        // В той же ячейке часто есть ссылка на КТРУ:
+        // "32.50.50.190-00002876". Это уже не ОКПД2, но полезно сохранить отдельно.
+        private static string? ExtractKtruFromCodeCell(HtmlNode cell)
+        {
+            var links = cell.SelectNodes(".//a");
+            if (links == null) return null;
+
+            foreach (var link in links)
+            {
+                var t = CleanText(link.InnerText);
+                if (Regex.IsMatch(t, @"^\d+\.\d+(\.\d+)*-\d+$"))
+                    return t;
+            }
+            return null;
+        }
+
+        // Нац. режим: в ячейке кода позиции есть div.help-icon, у которого в data-tooltip
+        // текст про запрет/ограничение закупки импортных товаров.
+        private static bool HasNationalRegimeIcon(HtmlNode codeCell)
+        {
+            var icons = codeCell.SelectNodes(".//div[contains(@class,'help-icon')]");
+            if (icons == null) return false;
+            foreach (var icon in icons)
+            {
+                var tooltip = HtmlEntity.DeEntitize(icon.GetAttributeValue("data-tooltip", ""));
+                // Только запрет/ограничение допуска иностранных товаров (нац. режим, ст. 14).
+                // «Преимущества» (УИС, организациям инвалидов, СМП) сюда НЕ относятся —
+                // это льготы категориям поставщиков, не ограничение импорта; раньше
+                // давали ложные срабатывания.
+                if (tooltip.Contains("запрет", StringComparison.OrdinalIgnoreCase)
+                    || tooltip.Contains("ограничен", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         // Делит ячейку с названием на (main title, characteristics).
@@ -848,6 +970,15 @@ namespace TenderAI.Infrastructure.ExternalServices
                 ? ExtractDocumentLinks223(doc, baseUrl)
                 : ExtractDocumentLinks44(doc, baseUrl);
         }
+
+        // Конвертирует URL common-info тендера в URL вкладки "Документы".
+        // Examples:
+        //  .../notice223/view/common-info.html?noticeInfoId=X → .../notice223/view/documents.html?...
+        //  .../ea20/view/common-info.html?regNumber=Y         → .../ea20/view/documents.html?...
+        //  .../notice223/common-info.html?noticeInfoId=X      → .../notice223/documents.html?...
+        // Если segment уже documents.html — не меняется.
+        public static string BuildDocumentsUrl(string baseUrl) =>
+            Regex.Replace(baseUrl, @"/[\w-]+\.html(?=(\?|$))", "/documents.html");
 
         private static List<DocumentLink> ExtractDocumentLinks44(HtmlDocument doc, string baseUrl)
         {

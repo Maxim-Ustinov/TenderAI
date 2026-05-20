@@ -168,7 +168,7 @@ namespace TenderAI.Infrastructure.Jobs
                 _log.LogWarning("Tender {Id}: no Url, skipping", tender.Id);
                 return;
             }
-            var docsUrl = BuildDocumentsUrl(tender.Url);
+            var docsUrl = HtmlParser.BuildDocumentsUrl(tender.Url);
 
             // 7. Скачать HTML вкладки документов и извлечь ссылки
             string docsHtml;
@@ -416,15 +416,5 @@ namespace TenderAI.Infrastructure.Jobs
             await _db.SaveChangesAsync();
         }
 
-        private static string BuildDocumentsUrl(string baseUrl)
-        {
-            // Заменяет последний *.html перед query string на documents.html, оставляя query.
-            // Examples:
-            //  .../notice223/view/common-info.html?noticeInfoId=X → .../notice223/view/documents.html?...
-            //  .../ea20/view/common-info.html?regNumber=Y       → .../ea20/view/documents.html?...
-            //  .../notice223/common-info.html?noticeInfoId=X    → .../notice223/documents.html?...
-            // Если segment уже documents.html — не меняем.
-            return Regex.Replace(baseUrl, @"/[\w-]+\.html(?=(\?|$))", "/documents.html");
-        }
     }
 }

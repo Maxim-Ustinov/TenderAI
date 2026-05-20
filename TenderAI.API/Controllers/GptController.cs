@@ -71,8 +71,7 @@ namespace TenderAI.API.Controllers
                     result.NoResults = true;
                     result.ProfileUpdated = false;
                     result.NewFilters = null;
-                    if (string.IsNullOrWhiteSpace(result.Reply))
-                        result.Reply = "По таким параметрам тендеров не найдено. Попробуйте расширить регион, поднять диапазон цен или смягчить фильтр рентабельности.";
+                    result.Reply = "По таким параметрам тендеров не найдено. Попробуйте расширить регион, поднять диапазон цен или смягчить фильтр рентабельности.";
                 }
                 else
                 {

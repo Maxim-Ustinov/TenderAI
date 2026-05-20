@@ -5,13 +5,9 @@ import 'package:tender_ai/features/tenders/tenders_screen.dart';
 import 'package:tender_ai/features/profile/profile_screen.dart';
 import 'package:tender_ai/main.dart';
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
-  @override
-  State<HomeScreen> createState() => _HomeScreenState();
-}
 
-class _HomeScreenState extends State<HomeScreen> {
   static const _items = [
     (icon: Icons.format_list_bulleted_rounded, label: 'Тендеры'),
     (icon: Icons.search_rounded, label: 'Профили'),
@@ -26,6 +22,9 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, currentIndex, child) {
         return Scaffold(
           backgroundColor: p.bg,
+          // Вкладки держим в IndexedStack — состояние каждой сохраняется.
+          // Тему берут обычным путём от MaterialApp; смена темы пересобирает
+          // все три, но это скрыто оверлеем _ThemeSwitchCover (см. main.dart).
           body: IndexedStack(
             index: currentIndex,
             children: const [

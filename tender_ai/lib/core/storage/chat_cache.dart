@@ -25,6 +25,14 @@ class ChatCache {
     return loaded;
   }
 
+  /// Фоновый прогрев кэша. После него getCached() вернёт историю синхронно —
+  /// экран чата откроется сразу с диалогом, без задержки на чтение с диска.
+  /// Безопасно вызывать многократно: для уже прогретого профиля — no-op.
+  void prewarm(String profileId) {
+    if (_memory.containsKey(profileId)) return;
+    load(profileId).catchError((_) => <ChatMessage>[]);
+  }
+
   /// Память — синхронно. Диск — fire-and-forget. Ошибки записи проглатываем
   /// (чат продолжает работать, в худшем случае история не доживёт до перезапуска).
   void save(String profileId, List<ChatMessage> history) {

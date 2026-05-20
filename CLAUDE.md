@@ -5,6 +5,7 @@
 **Аудитория:** ИП/малые ООО без тендерного отдела. Не для крупняка (у них Контур).
 **MVP scope:** 44-ФЗ + 223-ФЗ через `zakupki.gov.ru`. Коммерческие площадки — после релиза.
 **Pro:** 699 руб/мес.
+**Статус на 20.05.2026:** MVP-пайплайн уже собран end-to-end (поиск → профиль/чат → лента → сохранённые → deep analysis). Основной фокус до релиза: безопасность/деплой, Pro/paywall, платежи, push и полировка UX.
 
 ---
 
@@ -12,7 +13,7 @@
 
 **Гибридный двухступенчатый парсинг.** `SearchPagesJob` парсит HTML-страницу поиска `extendedsearch/results.html` через HtmlAgilityPack и извлекает базовые поля (Title, Stage, TenderType, Customer.Organization, ContractPrice.StartPrice, Currency, PublishedAt, UpdatedAt) прямо с карточек результатов — этого достаточно для отображения тендера в ленте и AI-скоринга. `HtmlParser` запускается фоновым `HtmlParseJob` и **догоняет детальные поля** (Email, Phone, PostalAddress, Location, ResponsiblePerson, TenderProcedure-даты, Region/RegionCode) когда zakupki публикует детальную HTML-страницу. Ключевые особенности:
 - **Почему не RSS:** zakupki RSS отдаёт максимум 10 записей независимо от `recordsPerPage`, плюс игнорирует комбинацию `fz44+fz223` (отдаёт только 223). HTML-поиск нормально работает с `recordsPerPage=_100` и фильтрами стадий.
-- Парсер дёргает search-страницу дважды за тик: `?fz44=on&af=on&ca=on&pc=on&pa=on&recordsPerPage=_100&sortBy=UPDATE_DATE` и аналогично для `fz223`. Все 4 стадии (Подача заявок / Работа комиссии / Завершена / Отменена) включены.
+- Парсер дёргает search-страницу дважды за тик: `?fz44=on&af=on&ca=on&pc=on&pa=on&recordsPerPage=_10&sortBy=UPDATE_DATE` и аналогично для `fz223` в dev-режиме; перед продом поднять до `_100`. Все 4 стадии (Подача заявок / Работа комиссии / Завершена / Отменена) включены.
 - Селекторы: `//div[contains(@class, 'search-registry-entry-block')]` → карточка, внутри `registry-entry__header-top__title` (закон+тип), `registry-entry__header-mid__number/a` (regNumber+URL), `registry-entry__header-mid__title` (стадия), `registry-entry__body-block` пары title/value (Объект закупки, Заказчик), `price-block__value`, `data-block__title`+`data-block__value` (даты).
 - При совпадении `ExternalId` — обновляем `UpdatedAt`/`Stage` если на странице поиска свежее (это сигнал для `UpdateCheckJob` про переанализ).
 - HTML-страница свежего тендера может быть **недоступна часами** после появления в поиске — это нормально. `HtmlParseJob` ретраит каждые 5 минут.
@@ -71,13 +72,27 @@ SmartTender/
     Entities/
       User.cs                             ← + DailyChatCount, ChatCountResetAt, IsPro, ProExpiresAt, NotificationsEnabled
       Tender.cs                           ← Id, ExternalId, Title, TenderType, RegionCode, Url, LawType, Stage,
-                                            PublishedAt, UpdatedAt, nav: Customer, TenderProcedure, ContractPrice, TenderScore
+                                            PublishedAt, UpdatedAt, NationalRegime, BankingSupport, nav:
+                                            Customer, TenderProcedure, ContractPrice, TenderScore, Lots,
+                                            FinancialAssurance, Documents
       Customer.cs                         ← OWNED. Organization, PostalAddress, Location, ResponsiblePerson,
                                             Email, PhoneNumber, AdditionalInformation, Region, Inn, Ogrn, Kpp
-      TenderProcedure.cs                  ← OWNED. ApplicationStartAt, ApplicationDeadline, ProposalDate, DeterminingSupplierTime
+      TenderProcedure.cs                  ← OWNED. ApplicationStartAt, ApplicationDeadline, ProposalDate,
+                                            DeterminingSupplierTime, ResultsLocation
       ContractPrice.cs                    ← OWNED. StartPrice (decimal?), Currency, IKZ
+      BidAssurance.cs                     ← OWNED. Обеспечение заявки: Required, Amount, Percent, Order, BankDetails
+      ExecutionAssurance.cs               ← OWNED. Обеспечение исполнения контракта
+      QualityWarranty.cs                  ← OWNED. Гарантия качества
+      FinancialAssuranceItem.cs           ← 1:N финансирование по годам/КВР
+      TenderDocument.cs                   ← 1:N список документов закупки для UI (без скачивания в S3)
+      TenderLot.cs                        ← 1:N лоты/объекты закупки, ОКПД2/ОКВЭД2, количество, цена за ед.,
+                                            HasNationalRegime
+      TenderPurchaseObject.cs             ← 1:N строки "Информация об объекте закупки" внутри лота:
+                                            ОКПД2/КТРУ, наименование, ед., количество, цена за ед., стоимость
       SearchProfile.cs                    ← + Name, NotificationsEnabled (per-profile)
-      TenderScore.cs                      ← Profitability (int 0-100), Competition (int 0-100), Description. UNIVERSAL.
+      TenderScore.cs                      ← Profitability, Competition, Description + deep-поля:
+                                            Summary, OverallScore, Recommendation, Confidence, ScoreBreakdown,
+                                            Risks, RequirementsForBidder, DeepStatus, AttachmentsFingerprint
       PersonalTenderScore.cs              ← Id, ProfileId (FK), TenderId (FK), WinChance (int 0-100), Reasoning, CreatedAt.
                                             PER-PROFILE. Уникальный индекс (ProfileId, TenderId), каскад от SearchProfile/Tender.
       Alert, Payment, SavedTender         ← стандартные
@@ -96,13 +111,15 @@ SmartTender/
       ITenderRepository                   ← GetById, Query() → IQueryable<Tender>
       IAlertRepository, IScoreRepository
       ISavedRepository                    ← AddTender, Delete(userId, tenderId), GetByUserId, Exists
-      IPersonalScoreRepository (TODO)     ← ReplaceForProfile(profileId, scores), GetByProfileAndTender, GetByProfile
+      IPersonalScoreRepository            ← ReplaceForProfile(profileId, scores), GetByProfileAndTender, GetByProfile
+      ITenderDocumentRepository           ← ReplaceForTenderAsync, HasAnyAsync
     Services/
       AuthService                         ← Register (создаёт default "Все тендеры" профиль), Login. JWT 7 дней (костыль)
       SearchProfileService                ← CRUD + auto-recreate default при удалении последнего.
                                             CreateProfile создаёт с пустыми фильтрами, настройка через чат.
       TenderService                       ← GetTendersForUser → PagedResult. ApplyFilters static
-                                            (Keywords, LawType, Stage, RegionCodes, MinProfitability >=, PriceFrom/To).
+                                            (Keywords, LawType, Stage, RegionCodes, MinProfitability >=,
+                                            MaxCompetition <=, PriceFrom/To).
       GptService                          ← ScoreTender (числа 0-100, JsonObject ResponseFormat),
                                             ChatReply (структурный JSON {reply, action, newFilters}),
                                             ScorePersonalBatch (батч-оценка топ-20 для Pro). SemaphoreSlim(20).
@@ -113,7 +130,11 @@ SmartTender/
 
   TenderAI.Infrastructure/
     Database/
-      AppDbContext.cs                     ← OwnsOne (Customer, TenderProcedure, ContractPrice).
+      AppDbContext.cs                     ← OwnsOne (Customer, TenderProcedure, ContractPrice, ElectronicPlatform,
+                                            ContractExecution, ParticipantRequirements, ContractConditions,
+                                            BidAssurance, ExecutionAssurance, QualityWarranty).
+                                            DbSet: TenderLots, TenderPurchaseObjects, FinancialAssuranceItems, TenderDocuments,
+                                            TenderAttachments, DailyTokenUsages.
                                             Unique index ExternalId. FK indexes (Alert, SavedTender, SearchProfile, TenderScore).
                                             Unique composite index PersonalTenderScores (ProfileId, TenderId).
                                             Cascade User → SearchProfile, SearchProfile → PersonalTenderScore,
@@ -129,6 +150,9 @@ SmartTender/
                                             Early return при пустом sections.
                                             ExtractSections44 (`section__info`/`blockInfo__section`),
                                             ExtractSections223 (`common-text__title/value`).
+                                            Доп. парсинг 44-ФЗ: финансовое обеспечение, требования/преимущества,
+                                            условия контракта, нацрежим, обеспечение заявки/исполнения,
+                                            гарантия, банковское сопровождение. ExtractLots + ExtractDocumentLinks.
                                             Хелперы ParseDecimal (с HtmlEntity.DeEntitize для `&#8381;`), ParseDate.
                                             Использует RegionMap.GetCode().
     Jobs/
@@ -157,6 +181,18 @@ SmartTender/
                                             персональный скоринг считается per-chat-turn, не job'ом.
       NotificationJob                     ← Активные профили + alerts в HashSet, ApplyFilters per-profile,
                                             batch newAlerts → SaveChanges
+      DeepAnalysisEnqueueJob              ← recurring */30 мин. DeepStatus null/failed_budget + Profitability >= min,
+                                            помечает pending и enqueue'ит DeepAnalysisJob.
+      DeepAnalysisJob                     ← скачивает документы, кладёт во временный S3, извлекает текст,
+                                            вызывает GPT DeepAnalyze, сохраняет deep-поля TenderScore.
+      UpdateCheckJob                      ← recurring 0 * * * *. Проверяет "Обновлено" и forceReanalyze при изменениях.
+      LotsParseJob                        ← recurring */10 мин. Парсит 223-ФЗ lot-list, для 44-ФЗ синтезирует лот.
+                                            Выборка по `Tender.LotsParsedAt == null`; после обработки тендер
+                                            помечается `LotsParsedAt` (даже если лоты не извлеклись) — защита
+                                            от бесконечного перепарсинга непарсящихся шаблонов.
+      DocumentLinksParseJob               ← recurring */10 мин. Заполняет TenderDocuments для UI; если документы
+                                            появились у DeepStatus=skipped тендера, requeue'ит DeepAnalysisJob(force).
+      EmailCodeCleanupJob                 ← recurring */10 мин. Чистит просроченные email-коды.
 ```
 
 **Hangfire recurring jobs** (Program.cs):
@@ -164,6 +200,11 @@ SmartTender/
 - `notifications` — */5 мин
 - `scoring` — */10 мин
 - `html-parse` — */5 мин
+- `email-code-cleanup` — */10 мин
+- `deep-analysis-enqueue` — */30 мин
+- `update-check` — 0 * * * *
+- `lots-parse` — */10 мин
+- `document-links` — */10 мин
 
 ---
 
@@ -175,8 +216,10 @@ SmartTender/
 **Notifications:** `POST /toggle` (мастер-свитч).
 **GPT chat:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 3/день). **Протестировано вживую через proxyapi.ru** — GPT корректно различает `action=answer` (просто отвечает, спрашивает уточнения) и `action=updateFilters` (обновляет ParsedParams). На примере "Покажи тендеры на ремонт зданий в Москве до 5 миллионов" → `keywords=["ремонт зданий"], regionCodes=["77"], priceTo=5000000`.
 **Saved:** `POST /Save/{id}`, `DELETE /{id}`, `GET /GetSaved` (с Include Tender).
-**Search pipeline:** `SearchPagesJob` тащит реальные данные с zakupki.gov.ru (HTML-страница поиска, раз в 5 минут, top-100 на каждый закон со всеми стадиями), сразу заполняет основные поля. `HtmlParseJob` догоняет детали (Email, телефон, адрес, даты) когда детальная страница тендера становится доступна.
+**Search pipeline:** `SearchPagesJob` тащит реальные данные с zakupki.gov.ru (HTML-страница поиска, раз в 5 минут, сейчас dev-режим `recordsPerPage=_10` на каждый закон со всеми стадиями; перед продом поднять до `_100`), сразу заполняет основные поля. `HtmlParseJob` догоняет детали (Email, телефон, адрес, даты, метаданные 44/223-ФЗ) когда детальная страница тендера становится доступна.
 **Универсальный AI-скоринг:** `ScoringJob` оценивает тендеры через `gpt-4o-mini`. Стоимость ~0.027 коп / тендер. Оценки разнообразные (Profitability 30-80, Competition 10-80), описания осмысленные.
+**Deep Analysis:** `DeepAnalysisEnqueueJob` + `DeepAnalysisJob` + S3 + `DocumentTextExtractor` + `TokenUsageTracker` работают как отдельный pipeline. `DocumentLinksParseJob` отдельно наполняет вкладку "Документы" в UI и requeue'ит deep analysis для тендеров, которые раньше были `skipped` из-за отсутствия документов.
+**Flutter:** `TendersScreen`, `TenderScreen`, `SavedTendersScreen`, `ChatScreen`, `ProfileScreen`, `AccountScreen`, `LoginScreen`, `RegisterScreen`, `SplashScreen`, нижняя навигация через `HomeScreen`. Чат хранит историю в `flutter_secure_storage` через `ChatCache`, умеет обновлять профиль и перезагружать ленту.
 **Hangfire dashboard:** `/hangfire` (TODO: закрыть авторизацией).
 
 ---
@@ -186,19 +229,17 @@ SmartTender/
 **Бэкенд:**
 - Middleware для ошибок (единый формат 500)
 - Refresh tokens / logout / revoke (JWT 7 дней — костыль)
-- reCAPTCHA на /register
-- Rate limit на /login (политика `"auth"` зарегистрирована, но не привязана)
+- Централизованный helper/фильтр `IsUserPro` / `[ProOnly]` (сейчас проверки разбросаны точечно)
 - ForwardedHeaders middleware (для реального IP за прокси)
 - Endpoint `POST /api/search/{id}/toggle-notifications` (per-profile)
-- Free/Pro проверки в endpoints (поля есть, логика не везде)
+- Free/Pro проверки в endpoints (чат-лимит и request-reanalysis уже есть, остальные места ещё нет)
 - 44-ФЗ ea615 шаблон (`/epz/order/notice/ea615/...`) парсится частично — нужна отдельная ветка в HtmlParser
 - ЮKassa, Firebase push
 
 **Фронтенд:**
-- Готово: TendersScreen с пагинацией и фильтрами, TenderScreen, TenderCard, SavedTendersScreen, swipe-to-save через Dismissible, AppBar bookmark-кнопка.
-- Не начат: **ChatScreen (главный экран чата с GPT — следующая большая задача)**, OnboardingScreen, SettingsScreen, PaywallScreen, SearchProfilesScreen (CRUD профилей).
-- Auth (Login/Register) — частично, статус не финальный, нужно проверить.
-- Финальный дизайн (цвета, шрифты, тёмная тема) — не делали.
+- Готово: TendersScreen с пагинацией/фильтрами/профилями, TenderScreen, TenderCard, SavedTendersScreen, ChatScreen, ProfileScreen, AccountScreen, Login/Register/Splash, swipe-to-save через Dismissible, AppBar bookmark-кнопка.
+- Частично: Settings закрыт через AccountScreen (тема, logout, глобальные уведомления), но отдельного полноценного SettingsScreen нет.
+- Не начато/не завершено: OnboardingScreen, PaywallScreen, полноценный billing/paywall UX, push-permissions/onboarding, финальная полировка дизайна и текстов.
 
 ---
 
@@ -262,7 +303,10 @@ SmartTender/
      - [x] Удалены `/apply` endpoint, `ApplyChatToProfile`, `BuildApplySystemPrompt`, `ChatHistoryDTO`.
      - [x] Free vs Pro: `Scores = null` для Free.
 
-   - [ ] **Этап 5 — фронт-интеграция Flutter** (см. ниже отдельным блоком)
+   - [x] **Этап 5 — фронт-интеграция Flutter**
+     - [x] `ChatScreen`: UI чата, `ChatCache`/`flutter_secure_storage`, отправка `POST /api/gpt/chat/{profileId}` с `{message, history}`.
+     - [x] Парсинг `ChatActionResult`: `profileUpdated` → `feedReloadNotifier`, `scores[]` → `personalScoresNotifier`, `filtersSummary`/`noResults` показываются в чате.
+     - [x] `TendersScreen` передаёт `initialProfile` в чат и prewarm'ит историю.
 
 2. **Frontend — модели и базовые экраны** (✅ в основном готово)
    - [x] Модели: `Customer`, `TenderProcedure`, `ContractPrice`, `PersonalScore`, `PagedResult<T>`.
@@ -278,13 +322,13 @@ SmartTender/
    - [x] `Dismissible` слева направо в ленте → save + Snackbar с Undo.
 
 3. **Frontend — оставшиеся экраны**
-   - [ ] **ChatScreen** (основной): UI чата, история в `flutter_secure_storage`, отправка `POST /api/gpt/chat/{profileId}` с `{message, history}`. Парсинг `ChatActionResult`: если `profileUpdated` → обновить ленту в global state; показать `tenders[]` + сопоставить со `scores[]` через Map<tenderId, PersonalScore>.
-   - [ ] **LoginScreen / RegisterScreen** — проверить что есть, доделать что нет.
+   - [x] **ChatScreen** (основной): UI чата, история в `flutter_secure_storage`, отправка `POST /api/gpt/chat/{profileId}` с `{message, history}`. Парсинг `ChatActionResult`: если `profileUpdated` → обновить ленту в global state; `scores[]` сопоставляются через `Map<tenderId, PersonalScore>`.
+   - [x] **LoginScreen / RegisterScreen** — базовые экраны авторизации есть, включая email-code flow.
    - [ ] **OnboardingScreen** — первый запуск, объяснение приложения.
-   - [ ] **SearchProfilesScreen** — CRUD профилей (создать/удалить, выбрать активный).
-   - [ ] **SettingsScreen** — глобальный toggle уведомлений + per-profile toggle.
+   - [x] **SearchProfilesScreen / ProfileScreen** — CRUD профилей (создать/удалить, выбрать активный) реализован как `ProfileScreen`.
+   - [ ] **SettingsScreen / AccountScreen** — частично: глобальный toggle уведомлений, тема и logout есть в `AccountScreen`; отдельного SettingsScreen и всех будущих настроек пока нет.
    - [ ] **PaywallScreen** — окно оплаты Pro подписки (после YuKassa).
-   - [ ] Полировка дизайна: цвета, шрифты, отступы, светлая/тёмная тема.
+   - [ ] Полировка дизайна: базовая светлая/тёмная тема есть, но финальная дизайн-полировка и тексты перед релизом ещё нужны.
 
 4. **Тестирование**
    - [ ] E2E: register → создать профиль → лента → чат меняет фильтры → сохранить тендер.
@@ -308,12 +352,17 @@ SmartTender/
 
    `SearchPagesJob → HtmlParseJob → ScoringJob → DeepAnalysisEnqueueJob (раз в 30 мин) → DeepAnalysisJob → S3 → текст → GPT → TenderScore.* (deep-поля)`
 
+   Параллельный UI-pipeline документов: `DocumentLinksParseJob → documents.html → HtmlParser.ExtractDocumentLinks → TenderDocuments`. Если `DeepAnalysisJob` раньше поставил `DeepStatus=skipped` из-за отсутствия документов, а `DocumentLinksParseJob` позже нашёл ссылки, он requeue'ит `DeepAnalysisJob(forceReanalyze=true)` и переводит score в `pending`.
+
    ### Что в БД
 
    - **`TenderScore`** расширена deep-полями: `Summary, OverallScore (Metacritic 0-100), Recommendation (participate|skip|review), Confidence, ScoreBreakdown (JSON), TechnicalRequirements (JSON), Risks (JSON), RequirementsForBidder (JSON), DeepStatus, DeepAnalyzedAt, AttachmentsFingerprint, TokensUsed`.
    - **`TenderAttachment`** — таблица скачанных файлов: `Id, TenderId (FK), FileName, OriginalUrl, S3Key (nullable после удаления), FileHash (SHA-256), FileSize, ContentType, DownloadedAt, DeletedAt`. Каскад от Tender. Индекс `(TenderId, DeletedAt)`. Soft-delete после анализа.
    - **`DailyTokenUsage`** — счётчик расходов: `Date (PK), TokensIn, TokensOut, EstimatedCostRub, DeepAnalysisCount, UpdatedAt`. Атомарный UPSERT через PG `ON CONFLICT ... DO UPDATE`.
-   - **`TenderLot`** — лоты тендера (1:N): `Id, TenderId (FK), LotNumber, LotExternalId, Title, StartPrice, Currency, IsCentralized, OkpdCode+Description, OkvedCode+Description, CreatedAt, UpdatedAt`. Каскад. Индексы `(TenderId, LotNumber) unique`, `OkpdCode`. Навигация `Tender.Lots`.
+   - **`TenderLot`** — лоты тендера (1:N): `Id, TenderId (FK), LotNumber, LotExternalId, Title, StartPrice, Currency, IsCentralized, OkpdCode+Description, OkvedCode+Description, CreatedAt, UpdatedAt`. Legacy-поля объекта закупки пока остаются для совместимости с UI/DeepAnalysis. Каскад. Индексы `(TenderId, LotNumber) unique`, `OkpdCode`. Навигация `Tender.Lots`.
+   - **`TenderPurchaseObject`** — строки таблицы "Информация об объекте закупки" внутри лота: `PositionNumber, OkpdCode, KtruCode, Name, Unit, Quantity, PricePerUnit, Cost, DetailedDescription, HasNationalRegime`. Для 44-ФЗ заполняется из `common-info.html`; первый объект дублируется в legacy-поля `TenderLot`.
+   - **`TenderDocument`** — список документов закупки для отображения в UI: `FileName, OriginalUrl, ContentType, Section, Description, FetchedAt`. Не скачивается в S3 и не заменяет `TenderAttachment`.
+   - **Официальные метаданные**: `BidAssurance`, `ExecutionAssurance`, `QualityWarranty`, `ContractConditions`, `ContractExecution`, `ParticipantRequirements`, `NationalRegime`, `BankingSupport`, `FinancialAssurance`, `TenderProcedure.ResultsLocation`, `TenderLot.HasNationalRegime`.
 
    ### Хранилище файлов
 
@@ -341,7 +390,9 @@ SmartTender/
 
    8. **`forceReanalyze=true`** параметр для UpdateCheckJob. При совпадении нового fingerprint со старым — GPT не вызываем, обновляем только `DeepAnalyzedAt`.
 
-   9. **Парсер lot-list 223-ФЗ:** таблица `table.table.mb-0 > tbody > tr:not(.hidden-tr)`. Для 44-ФЗ ea20 синтезируем 1 лот из метаданных тендера (отдельной страницы lot-list нет).
+   9. **Парсер lot-list 223-ФЗ:** таблица `table.table.mb-0 > tbody > tr:not(.hidden-tr)`. Для 44-ФЗ ea20 синтезируем 1 лот из таблицы объекта закупки на `common-info.html`: ОКПД2, единица, количество, цена за единицу, характеристики, признак нацрежима.
+
+   10. **Официальные метаданные в DeepAnalyze.** `GptService.BuildTenderFactsBlock` добавляет в user-message поля с карточки zakupki (обеспечения, сроки, нацрежим, требования, финансирование). В промпте указано, что эти данные точнее документов при противоречии.
 
    ### Сервисы и Hangfire jobs
 
@@ -357,7 +408,9 @@ SmartTender/
    - `DeepAnalysisJob` — on-demand, через `BackgroundJob.Enqueue<>`. 5 ретраев с задержкой 5/15/30/60/120 мин
    - `DeepAnalysisEnqueueJob` — recurring `*/30 * * * *`, подбирает тендеры `DeepStatus IN (null, 'failed_budget')` + `Profitability >= MinProfitability`, помечает `pending`, enqueue'ит DeepAnalysisJob
    - `UpdateCheckJob` — recurring `0 * * * *`, проверяет «Обновлено» с common-info, при изменении enqueue'ит `DeepAnalysisJob(force: true)`
-   - `LotsParseJob` — recurring `*/10 * * * *`, парсит lot-list для тендеров без лотов
+   - `LotsParseJob` — recurring `*/10 * * * *`, парсит лоты для тендеров с `LotsParsedAt == null`,
+     по завершении проставляет `Tender.LotsParsedAt` (one-shot на тендер, без зацикливания)
+   - `DocumentLinksParseJob` — recurring `*/10 * * * *`, парсит вкладку documents.html для UI и requeue'ит deep analysis, когда документы появились после `skipped`
 
    ### API endpoints
 
@@ -367,7 +420,7 @@ SmartTender/
 
    ### Frontend (Flutter)
 
-   Модели расширены: `TenderScore` парсит JSON-строки бэка (`scoreBreakdown, risks, requirementsForBidder, technicalRequirements`) в типизированные подмодели (`ScoreBreakdown, ScoreDetail, ComponentScore, RiskItem, BidderRequirement`). Новая модель `TenderLot` + `Tender.lots`.
+   Модели расширены: `TenderScore` парсит JSON-строки бэка (`scoreBreakdown, risks, requirementsForBidder, technicalRequirements`) в типизированные подмодели (`ScoreBreakdown, ScoreDetail, ComponentScore, RiskItem, BidderRequirement`). Новые модели: `TenderLot`, `TenderDocument`, `BidAssurance`, `ExecutionAssurance`, `QualityWarranty`, `FinancialAssuranceItem`; `Tender` содержит `lots`, `documents`, `financialAssurance`.
 
    `TenderScreen` секции (сверху вниз):
    1. Customer + Price
@@ -379,8 +432,10 @@ SmartTender/
    7. **РИСКИ** — список с цветной иконкой severity + label категории
    8. **ТРЕБОВАНИЯ К УЧАСТНИКУ** — чек-лист с пометкой «критично»
    9. **ТЕХНИЧЕСКИЕ ТРЕБОВАНИЯ** — буллет-список
-   10. **ЛОТЫ ТЕНДЕРА** — карточки с бейджем «Лот N», ценой, ОКПД2/ОКВЭД2
-   11. Детали закупки
+   10. **МЕТАДАННЫЕ ЗАКУПКИ** — финансирование, нацрежим, обеспечение заявки/контракта, гарантия
+   11. **ДОКУМЕНТЫ ЗАКУПКИ** — список ссылок с открытием через `url_launcher`
+   12. **ЛОТЫ ТЕНДЕРА** — карточки с бейджем «Лот N», ценой, ОКПД2/ОКВЭД2, количеством, ценой за единицу, нацрежимом
+   13. Детали закупки
 
    Все deep-секции показываются условно (`hasDeepAnalysis`, `risks != null`, и т.д.).
 
@@ -416,7 +471,7 @@ SmartTender/
 
    Эти задачи стоят в очереди ПОСЛЕ того как Deep Analysis pipeline (DeepAnalysisJob → данные в TenderScore) полностью отработан на проде. Они дополняют, а не блокируют core-функциональность.
 
-   - [x] **Расширить `tender_screen` на фронте — детальная карточка тендера.** ✅ Сделано 16.05.2026. Все deep-секции (Recommendation/Summary/ScoreBreakdown/Risks/Requirements/TechRequirements) + Лоты добавлены. **Что ещё впереди:** разделение Free vs Pro (сейчас всем доступно), плюс расширение метаданных HtmlParser (обеспечение заявки/контракта, способ закупки, объекты закупки с количеством — см. пункт про "Расширить HtmlParser" в техдолге).
+   - [x] **Расширить `tender_screen` на фронте — детальная карточка тендера.** ✅ Сделано 16-20.05.2026. Все deep-секции (Recommendation/Summary/ScoreBreakdown/Risks/Requirements/TechRequirements) + Лоты + документы + ключевые официальные метаданные (финансирование, нацрежим, обеспечения, гарантия) добавлены. **Что ещё впереди:** разделение Free vs Pro (сейчас deep-поля в основном доступны всем), расширение редких шаблонов zakupki и оставшиеся поля вроде критериев оценки/истории изменений/реестрового номера договора.
    - [ ] **AI-фильтрация тендеров с учётом Deep Analysis результатов.** Сейчас в чате GPT может фильтровать по `minProfitability`, `maxCompetition` — но это **быстрый scoring** до глубокого анализа. После раскатки Deep Analysis нужно добавить фильтры: `minOverallScore`, `recommendation in [participate, review]`, `noHighRisks` (отбросить тендеры с risks severity=high category=legal|commercial). Промпт чата надо обновить — пусть GPT знает что эти поля доступны. Также `TenderService.ApplyFilters` — расширить чтобы поддерживал эти поля в SQL. Делать ПОСЛЕ того как Deep Analysis наберёт стабильную выборку (1000+ done) — иначе фильтр будет отсекать почти всё.
 
 8. **🏬 Подключение коммерческих площадок (после MVP, ~3 дня)**
@@ -438,9 +493,10 @@ SmartTender/
    - [ ] Атрибут/фильтр `[ProOnly]` для эндпоинтов и в API возвращать 403 `{error: "pro_only"}` если юзер не Pro.
    - [ ] **Deep Analysis — только для Pro.** `GET /api/tenders/{id}` для Free должен возвращать только базовые поля (Title, Customer, Price, Profitability, Competition, Description). Для Pro — полный TenderScore с Summary, OverallScore, ScoreBreakdown, Risks, RequirementsForBidder.
    - [ ] **Лимиты профилей.** Free = 1 профиль, Pro = 10. Проверка в `SearchProfileService.CreateProfile`.
-   - [ ] **Чат-лимит.** Free = 3 сообщения/день (`DailyChatCount` + `ChatCountResetAt` уже есть в БД). Pro — без лимита.
+   - [x] **Чат-лимит.** Free = 3 сообщения/день (`DailyChatCount` + `ChatCountResetAt`), Pro — без лимита. Реализовано в `GptController`.
    - [ ] **Регионы.** Free = только 1 регион в `regionCodes`. Pro — без лимита.
-   - [ ] **Персональный scoring (`PersonalTenderScore`)** — только для Pro.
+   - [x] **Персональный scoring (`PersonalTenderScore`)** — только для Pro. Free получает `Scores = null`.
+   - [x] **Принудительный reanalysis** — `POST /api/tenders/{id}/request-reanalysis` доступен только Pro + rate-limit 5/день.
    - [ ] На фронте: paywall-плашки в местах где Free упирается в лимит, с CTA «Оформить Pro».
 
 10. **🔐 Single-device session — защита от abuse подписки**
@@ -492,11 +548,11 @@ SmartTender/
 - [x] `OpenAI:ApiKey` из `appsettings.json` → user-secrets для локалки (для прода — env-переменные на VPS)
 - [x] `Jwt:Key` в user-secrets (минимум 32 символа для HS256)
 - [x] `ConnectionStrings:DefaultConnection` в user-secrets
-- [ ] `appsettings.json` без секретов (сейчас "SET_IN_USER_SECRETS" placeholder'ы — на прод нужны env-переменные с двойным подчёркиванием: `Jwt__Key`, `OpenAI__ApiKey`, `ConnectionStrings__DefaultConnection`)
+- [x] `appsettings.json` без реальных секретов (`SET_IN_USER_SECRETS` placeholder'ы). На прод нужны env-переменные с двойным подчёркиванием: `Jwt__Key`, `OpenAI__ApiKey`, `ConnectionStrings__DefaultConnection`.
 - [x] Капча на `/auth/send-code` — Cloudflare Turnstile (invisible). На `/login` пока нет
-- [ ] Привязать политику `"auth"` к `/login` через `[EnableRateLimiting("auth")]` (на `/send-code` уже привязана)
+- [x] Привязать политику `"auth"` к `/login` через `[EnableRateLimiting("auth")]`
 - [ ] ForwardedHeaders middleware для реального IP за прокси
-- [ ] Newtonsoft.Json 11.0.1 → ≥13.0.1 (CVE)
+- [x] Newtonsoft.Json 11.0.1 → ≥13.0.1 (CVE) — пакет больше не используется в csproj
 - [ ] Refresh tokens + logout + revoke
 
 **Функциональность:**
@@ -508,8 +564,7 @@ SmartTender/
 - [ ] Endpoint `POST /api/search/{id}/toggle-notifications`
 - [ ] `IsUserPro(user)` хелпер + проверки в endpoints
 - [ ] 44-ФЗ ea615 шаблон страницы (`EnrichFrom44_ea615` или универсализация селекторов)
-- [ ] **Промпт `DeepAnalyze` — финальная вычитка перед запуском DeepAnalysisJob в продакшне.** В первом тесте (14.05.2026, тендер на реагенты ИФА для ЦРБ Ноглики, gpt-4o-mini, 15.6k токенов) GPT выдал семантически противоречивый результат: `regionalAvailability=90` («много поставщиков») при одновременном risk «отсутствие аналогов на российском рынке → ограничение конкуренции». Похоже модель путает «общая доступность медицинских поставщиков» с «поставщиков именно этого специфического товара». Скорее всего нужно: (1) явно прописать в промпте что components Competition оценивают конкуренцию ПО ЭТОЙ КОНКРЕТНОЙ закупке/ОКПД2, а не общую плотность поставщиков в регионе; (2) добавить cross-check: если есть risk о монополии/уникальном товаре — Competition.total должна быть ≤50; (3) возможно показывать GPT 1-2 примера правильных ответов (few-shot) в промпте. План: прогнать DeepAnalyze на ~20 реальных тендерах разных типов (мелкая поставка, крупная стройка, услуги, узкая ниша), собрать выборку результатов, найти повторяющиеся семантические косяки, точечно подкрутить промпт. Делать ПЕРЕД запуском DeepAnalysisJob в проде — после релиза любая правка промпта = переанализ всех тендеров = деньги.
-    - **Дополнительный сигнал (14.05.2026, первый прогон DeepAnalysisJob на проде):** все 4 успешно проанализированных тендера получили `OverallScore=75` и `Recommendation="participate"`. Это либо тендеры реально похожи (маловероятно), либо GPT тянется к "безопасной" середине нашей шкалы Metacritic. Возможные правки: (1) убрать из промпта явное упоминание "75" в примере шкалы; (2) более жёстко описать дифференциаторы — что должно быть конкретно чтобы получить 90 vs 60; (3) проверить распределение OverallScore по выборке 20+ тендеров — должно быть нормальное, не точка-в-75.
+- [ ] **Промпт `DeepAnalyze` — финальная вычитка перед продакшн-масштабированием.** Часть проблем уже закрыта: агрегаты считаются в C# через `DeepAnalysisAggregator`, official metadata добавлены в user-message, промпт уточнён про конкуренцию/нацрежим/обеспечения. Исторический сигнал 14.05.2026: первые 4 анализа сходились к `OverallScore=75`; это стало причиной переноса формулы из GPT в код. Всё равно нужен прогон на ~20 реальных тендерах разных типов (мелкая поставка, крупная стройка, услуги, узкая ниша), сбор повторяющихся семантических косяков и точечная правка промпта до широкого запуска. После релиза любая правка промпта = переанализ тендеров = деньги.
 
 ### 🟡 Технический долг
 
@@ -523,7 +578,7 @@ SmartTender/
 - [ ] HtmlParser таймзоны: учитывать `(МСК+N)` в `ParseDate`
 - [ ] Семафор таймаут: `WaitAsync(TimeSpan.FromSeconds(30))`
 - [ ] "Иной способ" 223-ФЗ тендеры приходят с ценой 0.00 — следует хранить null чтобы не путать с реальной нулевой ценой (ParsePrice возвращает 0 если RSS дал "0", лучше возвращать null если значение явно отсутствует)
-- [ ] **🔥 СЛЕДУЮЩАЯ ЦЕЛЬ: Расширить HtmlParser — недостающие метаданные тендера.** Сейчас тащим ~30% полезной информации с детальной страницы (Customer, дедлайны, цена). Уже есть после Deep Analysis: ОКПД2/ОКВЭД через TenderLot. **Что ещё нужно парсить:** способ закупки, обеспечение заявки и обеспечение исполнения контракта (суммы и тип), объекты закупки (товары/услуги с количеством, ценой за единицу, артикулом), требования к участнику из самого извещения (лицензии, СРО, опыт), критерии оценки заявок, история изменений тендера, реестровый номер договора (после заключения). Пройтись по реальным страницам 44-ФЗ и 223-ФЗ (сравнить мобильное приложение с сайтом — что показывает zakupki и не показывает приложение). Дописать `EnrichFrom44` / `EnrichFrom223`, при необходимости добавить новые поля в `Tender` / `Customer` / `TenderProcedure` / `ContractPrice` / `TenderProcedure` или создать новые owned entities. Также добавить отображение этих полей в `tender_screen` Flutter.
+- [ ] **🔥 СЛЕДУЮЩАЯ ЦЕЛЬ: Расширить HtmlParser — оставшиеся метаданные и шаблоны.** Уже сделано: ОКПД2/ОКВЭД, количество/цена за единицу/характеристики для 44-ФЗ, нацрежим, финансовое обеспечение, обеспечение заявки/контракта, гарантия, требования/преимущества, документы закупки. **Что ещё нужно парсить:** критерии оценки заявок, история изменений тендера, реестровый номер договора после заключения, больше 223-ФЗ-специфики, организация-заказчик как отдельный профиль, редкие шаблоны 44-ФЗ (`ea615`, `ok20`, `zk20`, `epo20`). Пройтись по реальным страницам 44-ФЗ и 223-ФЗ (сравнить мобильное приложение с сайтом — что показывает zakupki и не показывает приложение).
 - [ ] **Расширить `DocumentTextExtractor` — старые форматы.** Сейчас поддержаны `.pdf`, `.docx`, `.xlsx`. Не поддержаны: `.doc`/`.xls` (старые бинарные форматы Office — нужен NPOI), `.odt`/`.ods` (OpenDocument — нужен AODL или подобное), `.rtf`. На MVP помечаем `Skipped`. Добавлять когда выявим что эти форматы реально встречаются на zakupki в значимой доле тендеров.
 - [ ] **OCR для сканированных PDF.** Сейчас PDF без текстового слоя помечается `OcrNeeded=true` и пропускается. Часть тендеров (особенно старых заказчиков) выкладывает документы как сканы. Решения: (а) Tesseract в Docker-контейнере (+500MB на runtime, надо подбирать языки), (б) платный OCR-API (Yandex Vision, Azure Computer Vision). Стоимость OCR может быть значимой → добавить отдельный бюджет-гайд для OCR-вызовов.
 - [ ] **HtmlParser: 44-ФЗ другие типы процедур.** `ExtractDocumentLinks` сейчас тестирован на `ea20` (электронный аукцион). Другие типы 44-ФЗ — `ea615`, `ok20` (открытый конкурс), `zk20` (запрос котировок), `epo20` (запрос предложений) — могут иметь другую вёрстку. Когда DeepAnalysisJob начнёт ловить тендеры этих типов и валиться на пустом списке документов — добавить ветки в `ExtractDocumentLinks44` под каждый шаблон.
@@ -533,11 +588,11 @@ SmartTender/
 - [x] Flutter проект + зависимости (dio, go_router, flutter_secure_storage, url_launcher).
 - [x] Feature-based структура `lib/features/{auth, tenders, saved, profiles, chat}/`.
 - [x] `lib/core/api/api_client.dart` (dio + JWT interceptors).
-- [ ] `firebase_messaging` подключение (когда дойдёт до push).
+- [ ] `firebase_messaging` подключение: зависимость добавлена, но нет полноценной инициализации Firebase, permission flow, регистрации FCM token на бэке и отправки push.
 - [ ] Модель `Tender` с полем `source` (опц., готовность к мульти-источнику).
 - [ ] `TenderCard` принимает `showSourceBadge: bool` (на MVP false).
 - [ ] Тексты универсальные ("госзакупки и тендеры", не "zakupki.gov.ru").
-- [ ] `<queries>` в `AndroidManifest.xml` для url_launcher (Android 11+).
+- [x] `<queries>` в `AndroidManifest.xml` для url_launcher/Android package visibility.
 
 ### 💳 Оплата (этап 6) — базовая ЮKassa-интеграция
 

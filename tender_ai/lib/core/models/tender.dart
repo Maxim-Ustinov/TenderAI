@@ -8,8 +8,10 @@ import 'package:tender_ai/core/models/contract_execution.dart';
 import 'package:tender_ai/core/models/financial_assurance_item.dart';
 import 'package:tender_ai/core/models/participant_requirements.dart';
 import 'package:tender_ai/core/models/contract_conditions.dart';
+import 'package:tender_ai/core/models/bid_assurance.dart';
 import 'package:tender_ai/core/models/execution_assurance.dart';
 import 'package:tender_ai/core/models/quality_warranty.dart';
+import 'package:tender_ai/core/models/tender_document.dart';
 
 class Tender {
   String id;
@@ -33,11 +35,13 @@ class Tender {
   ParticipantRequirements? participantRequirements;
   ContractConditions? contractConditions;
   String? nationalRegime;
+  BidAssurance? bidAssurance;
   ExecutionAssurance? executionAssurance;
   QualityWarranty? qualityWarranty;
   String? bankingSupport;
   List<TenderLot> lots;
   List<FinancialAssuranceItem> financialAssurance;
+  List<TenderDocument> documents;
 
   Tender({
     required this.id,
@@ -60,11 +64,13 @@ class Tender {
     this.participantRequirements,
     this.contractConditions,
     this.nationalRegime,
+    this.bidAssurance,
     this.executionAssurance,
     this.qualityWarranty,
     this.bankingSupport,
     this.lots = const [],
     this.financialAssurance = const [],
+    this.documents = const [],
   });
 
   factory Tender.fromJson(Map<String, dynamic> json) {
@@ -109,6 +115,9 @@ class Tender {
           ? ContractConditions.fromJson(json['contractConditions'])
           : null,
       nationalRegime: json['nationalRegime'],
+      bidAssurance: json['bidAssurance'] != null
+          ? BidAssurance.fromJson(json['bidAssurance'])
+          : null,
       executionAssurance: json['executionAssurance'] != null
           ? ExecutionAssurance.fromJson(json['executionAssurance'])
           : null,
@@ -124,6 +133,11 @@ class Tender {
       financialAssurance: json['financialAssurance'] != null
           ? (json['financialAssurance'] as List)
               .map((e) => FinancialAssuranceItem.fromJson(e as Map<String, dynamic>))
+              .toList()
+          : const [],
+      documents: json['documents'] != null
+          ? (json['documents'] as List)
+              .map((e) => TenderDocument.fromJson(e as Map<String, dynamic>))
               .toList()
           : const [],
     );

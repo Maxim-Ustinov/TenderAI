@@ -15,6 +15,7 @@ class TenderLot {
   double? quantity;
   double? pricePerUnit;
   String? detailedDescription;
+  bool? hasNationalRegime;
   DateTime? createdAt;
   DateTime? updatedAt;
 
@@ -35,6 +36,7 @@ class TenderLot {
     this.quantity,
     this.pricePerUnit,
     this.detailedDescription,
+    this.hasNationalRegime,
     this.createdAt,
     this.updatedAt,
   });
@@ -57,6 +59,7 @@ class TenderLot {
       quantity: (json['quantity'] as num?)?.toDouble(),
       pricePerUnit: (json['pricePerUnit'] as num?)?.toDouble(),
       detailedDescription: json['detailedDescription'],
+      hasNationalRegime: json['hasNationalRegime'],
       createdAt: json['createdAt'] != null
           ? DateTime.parse(json['createdAt'])
           : null,

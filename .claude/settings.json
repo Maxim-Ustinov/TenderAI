@@ -79,7 +79,16 @@
       "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT COUNT\\(*\\) FROM \\\\\"FinancialAssuranceItems\\\\\";\")",
       "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c ' *)",
       "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -c \"SELECT u.\\\\\"Id\\\\\", u.\\\\\"Email\\\\\", p.\\\\\"Id\\\\\" AS profile_id FROM \\\\\"Users\\\\\" u LEFT JOIN \\\\\"SearchProfiles\\\\\" p ON p.\\\\\"UserId\\\\\" = u.\\\\\"Id\\\\\" ORDER BY u.\\\\\"CreatedAt\\\\\" DESC LIMIT 5;\")",
-      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -t -c \"SELECT \\\\\"ParsedParams\\\\\" FROM \\\\\"SearchProfiles\\\\\" WHERE \\\\\"Id\\\\\" = '1b23d32e-9f4e-4f99-8301-ed5c6306791c';\")"
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -t -c \"SELECT \\\\\"ParsedParams\\\\\" FROM \\\\\"SearchProfiles\\\\\" WHERE \\\\\"Id\\\\\" = '1b23d32e-9f4e-4f99-8301-ed5c6306791c';\")",
+      "Bash(PGPASSWORD=postgres psql -h localhost -U postgres -d tenderai -t -c ' *)",
+      "Bash(curl -sL -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' 'https://zakupki.gov.ru/epz/order/extendedsearch/results.html?fz44=on&af=on&priceFromGeneral=10000000&recordsPerPage=_10&sortBy=UPDATE_DATE&sortDirection=false' -o /tmp/big_search.html)",
+      "Bash(curl -sL -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0303200025126000415 -o /tmp/big_tender.html)",
+      "Bash(curl -sL --max-time 60 -A 'Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36' https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0319300045726000054 -o /tmp/tender_44.html)",
+      "Bash(echo \"exit: $?\")",
+      "Bash(echo \"exit: $?  size: $\\(wc -c < /tmp/tender_44.html 2>/dev/null\\)\")",
+      "Bash(grep -n \"class _LotCard\\\\|'Лот \\\\${lot.lotNumber}'\\\\|if \\(hasPrice\\)\" /home/Maxim_Ustinov/SmartTender/tender_ai/lib/features/tenders/tender_screen.dart)",
+      "Read(//home/Maxim_Ustinov/.codex/**)",
+      "Bash(codex --version)"
     ]
   }
 }

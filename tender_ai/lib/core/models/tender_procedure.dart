@@ -3,12 +3,14 @@ class TenderProcedure {
   DateTime? applicationDeadline;
   DateTime? proposalDate;
   DateTime? determiningSupplierTime;
+  String? resultsLocation;
 
   TenderProcedure({
     this.applicationStartAt,
     this.applicationDeadline,
     this.proposalDate,
     this.determiningSupplierTime,
+    this.resultsLocation,
   });
 
   factory TenderProcedure.fromJson(Map<String, dynamic> json) {
@@ -25,6 +27,7 @@ class TenderProcedure {
       determiningSupplierTime: json['determiningSupplierTime'] != null
           ? DateTime.parse(json['determiningSupplierTime'])
           : null,
+      resultsLocation: json['resultsLocation'],
     );
   }
 }

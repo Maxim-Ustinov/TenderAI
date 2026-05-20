@@ -162,6 +162,13 @@ builder.Services.AddHttpClient<LotsParseJob>(client =>
     client.DefaultRequestHeaders.Add("User-Agent",
          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
 });
+builder.Services.AddHttpClient<DocumentLinksParseJob>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.Add("User-Agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+});
+builder.Services.AddScoped<ITenderDocumentRepository, TenderDocumentRepository>();
 builder.Services.AddScoped<DeepAnalysisEnqueueJob>();
 
 builder.Services.AddAuthentication("Bearer")
@@ -200,6 +207,7 @@ RecurringJob.AddOrUpdate<EmailCodeCleanupJob>("email-code-cleanup", j => j.Run()
 RecurringJob.AddOrUpdate<DeepAnalysisEnqueueJob>("deep-analysis-enqueue", j => j.Run(), "*/30 * * * *");
 RecurringJob.AddOrUpdate<UpdateCheckJob>("update-check", j => j.Run(), "0 * * * *");
 RecurringJob.AddOrUpdate<LotsParseJob>("lots-parse", j => j.Run(), "*/10 * * * *");
+RecurringJob.AddOrUpdate<DocumentLinksParseJob>("document-links", j => j.Run(), "*/10 * * * *");
 
 
 app.UseAuthentication();

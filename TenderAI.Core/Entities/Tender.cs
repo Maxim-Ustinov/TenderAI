@@ -13,6 +13,13 @@ namespace TenderAI.Core.Entities
     public TenderScore? TenderScore { get; set ;}
     public DateTime? PublishedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+
+    // Время, когда LotsParseJob обработал тендер (создал/догрузил лоты).
+    // null — ещё не обрабатывался. Тендер с непустым LotsParsedAt джоб больше
+    // не берёт — даже если лоты не извлеклись (непарсящийся шаблон страницы).
+    // Это снимает бесконечный перепарсинг таких тендеров.
+    public DateTime? LotsParsedAt { get; set; }
+
     public Customer? Customer { get; set; }
     public TenderProcedure? TenderProcedure { get; set; }
     public ContractPrice? ContractPrice { get; set; }
@@ -22,10 +29,12 @@ namespace TenderAI.Core.Entities
     public ParticipantRequirements? ParticipantRequirements { get; set; }
     public ContractConditions? ContractConditions { get; set; }
     public string? NationalRegime { get; set; }       // Применение нац. режима по ст. 14 — текст ПП РФ
+    public BidAssurance? BidAssurance { get; set; }
     public ExecutionAssurance? ExecutionAssurance { get; set; }
     public QualityWarranty? QualityWarranty { get; set; }
     public string? BankingSupport { get; set; }       // "Банковское или казначейское сопровождение..."
     public List<TenderLot> Lots { get; set; } = [];
     public List<FinancialAssuranceItem> FinancialAssurance { get; set; } = [];
+    public List<TenderDocument> Documents { get; set; } = [];
     }
 }

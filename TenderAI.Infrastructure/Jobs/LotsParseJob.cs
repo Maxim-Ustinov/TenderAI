@@ -11,7 +11,7 @@ namespace TenderAI.Infrastructure.Jobs
     // Recurring job (раз в 10 минут): обходит тендеры у которых ещё нет ни одного лота
     // и парсит их.
     //  - 223-ФЗ: качает lot-list.html → HtmlParser.ExtractLots
-    //  - 44-ФЗ:  синтезирует один лот из метаданных Tender (без HTTP-запроса)
+    //  - 44-ФЗ:  качает common-info.html → синтезирует один лот + строки объекта закупки
     public class LotsParseJob
     {
         private readonly ILogger<LotsParseJob> _log;
@@ -43,12 +43,17 @@ namespace TenderAI.Infrastructure.Jobs
         {
             var ageCutoff = DateTime.UtcNow.AddDays(-_maxTenderAgeDays);
 
-            // Тендеры без лотов, со свежей датой и URL.
-            // Используем !TenderLots.Any(...) — EF транслирует в NOT EXISTS.
+            // Берём тендеры, которые джоб ещё ни разу не обрабатывал
+            // (LotsParsedAt == null), со свежей датой и URL.
+            // После обработки тендер получает LotsParsedAt — даже если лоты не
+            // извлеклись (непарсящийся шаблон) — поэтому он больше не попадёт
+            // в выборку и не будет перепарситься бесконечно.
+            // Backfill старых синтетических 44-ФЗ лотов без PurchaseObjects
+            // покрывается тем же условием: до первой обработки LotsParsedAt у них null.
             var candidates = await _db.Tenders
                 .Where(t => t.Url != null
                             && t.PublishedAt > ageCutoff
-                            && !_db.TenderLots.Any(l => l.TenderId == t.Id))
+                            && t.LotsParsedAt == null)
                 .OrderByDescending(t => t.PublishedAt)
                 .Take(_batchSize)
                 .Select(t => new
@@ -68,10 +73,17 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
-            int parsed223 = 0, synth44 = 0, fetchFailed = 0, noLots = 0;
+            int parsed223 = 0, synth44 = 0, fetchFailed = 0, noLots = 0, failed = 0;
 
             foreach (var c in candidates)
             {
+                var fetchedRemotePage = false;
+
+                // Каждый тендер обрабатываем независимо. Сбрасываем трекер
+                // изменений: если на прошлом тендере SaveChanges упал, его
+                // незавершённые сущности не должны утянуть за собой следующий.
+                _db.ChangeTracker.Clear();
+
                 try
                 {
                     // Собираем минимальный Tender чтобы передать в HtmlParser.ExtractLots.
@@ -98,6 +110,7 @@ namespace TenderAI.Infrastructure.Jobs
                         {
                             var lotListUrl = BuildLotListUrl(c.Url!);
                             html = await _http.GetStringAsync(lotListUrl);
+                            fetchedRemotePage = true;
                         }
                         catch (Exception ex)
                         {
@@ -112,24 +125,72 @@ namespace TenderAI.Infrastructure.Jobs
                     }
                     else
                     {
-                        // 44-ФЗ: синтезируем один лот без HTTP-запроса
-                        lots = _parser.ExtractLots(stub, html: string.Empty);
+                        string html;
+                        try
+                        {
+                            var commonInfoUrl = BuildCommonInfoUrl(c.Url!);
+                            html = await _http.GetStringAsync(commonInfoUrl);
+                            fetchedRemotePage = true;
+                        }
+                        catch (Exception ex)
+                        {
+                            fetchFailed++;
+                            _log.LogWarning(ex, "LotsParseJob: common-info fetch failed for {Url}", c.Url);
+                            continue;
+                        }
+
+                        // 44-ФЗ: синтезируем один лот и наполняем PurchaseObjects из common-info.
+                        lots = _parser.ExtractLots(stub, html);
                         synth44++;
                     }
 
-                    _db.TenderLots.AddRange(lots);
+                    var existingLots = await _db.TenderLots
+                        .Include(l => l.PurchaseObjects)
+                        .Where(l => l.TenderId == c.Id)
+                        .OrderBy(l => l.LotNumber)
+                        .ToListAsync();
+
+                    if (existingLots.Count == 0)
+                    {
+                        _db.TenderLots.AddRange(lots);
+                    }
+                    else if (c.LawType != "223-ФЗ")
+                    {
+                        MergePurchaseObjectsIntoExisting44Lot(existingLots[0], lots.FirstOrDefault());
+                    }
+
                     await _db.SaveChangesAsync();
+
+                    // Помечаем тендер обработанным. Ставим LotsParsedAt всегда,
+                    // когда дошли сюда — в т.ч. если лоты/объекты не извлеклись:
+                    // непарсящийся шаблон не должен перечитываться вечно.
+                    // Fetch-ошибки и пустой lot-list 223-ФЗ сюда не доходят
+                    // (continue выше) — они корректно ретраятся на след. тике.
+                    await _db.Tenders
+                        .Where(t => t.Id == c.Id)
+                        .ExecuteUpdateAsync(s =>
+                            s.SetProperty(x => x.LotsParsedAt, DateTime.UtcNow));
+                }
+                catch (Exception ex)
+                {
+                    // Ошибка парсинга/чтения/записи одного тендера не должна
+                    // ронять весь батч. Логируем и идём дальше. LotsParsedAt
+                    // не проставлен — тендер попадёт в выборку на след. тике.
+                    failed++;
+                    _log.LogWarning(ex,
+                        "LotsParseJob: failed to process tender {Id} ({Url})",
+                        c.Id, c.Url);
                 }
                 finally
                 {
-                    if (c.LawType == "223-ФЗ" && _delayBetweenRequestsMs > 0)
+                    if (fetchedRemotePage && _delayBetweenRequestsMs > 0)
                         await Task.Delay(_delayBetweenRequestsMs);
                 }
             }
 
             _log.LogInformation(
-                "LotsParseJob: scanned {N} — parsed223={P}, synth44={S}, fetchFailed={Fail}, noLots={NoLots}",
-                candidates.Count, parsed223, synth44, fetchFailed, noLots);
+                "LotsParseJob: scanned {N} — parsed223={P}, synth44={S}, fetchFailed={Fail}, noLots={NoLots}, failed={Failed}",
+                candidates.Count, parsed223, synth44, fetchFailed, noLots, failed);
         }
 
         // Tender.Url типично: /epz/order/notice/notice223/view/common-info.html?noticeInfoId=X
@@ -139,6 +200,40 @@ namespace TenderAI.Infrastructure.Jobs
         {
             var withLotList = Regex.Replace(baseUrl, @"/[\w-]+\.html(?=(\?|$))", "/lot-list.html");
             return withLotList.Replace("/view/", "/");
+        }
+
+        // Tender.Url обычно уже common-info.html. Но если когда-нибудь попадёт ссылка
+        // на documents.html / notice.html / другой tab, нормализуем её к common-info.
+        private static string BuildCommonInfoUrl(string baseUrl)
+        {
+            return Regex.Replace(baseUrl, @"/[\w-]+\.html(?=(\?|$))", "/common-info.html");
+        }
+
+        private static void MergePurchaseObjectsIntoExisting44Lot(
+            Core.Entities.TenderLot existing,
+            Core.Entities.TenderLot? parsed)
+        {
+            if (parsed == null || parsed.PurchaseObjects.Count == 0) return;
+            if (existing.PurchaseObjects.Count > 0) return;
+
+            existing.OkpdCode = parsed.OkpdCode ?? existing.OkpdCode;
+            existing.OkpdDescription = parsed.OkpdDescription ?? existing.OkpdDescription;
+            existing.Unit = parsed.Unit ?? existing.Unit;
+            existing.Quantity = parsed.Quantity ?? existing.Quantity;
+            existing.PricePerUnit = parsed.PricePerUnit ?? existing.PricePerUnit;
+            existing.DetailedDescription = parsed.DetailedDescription ?? existing.DetailedDescription;
+            existing.HasNationalRegime = parsed.HasNationalRegime ?? existing.HasNationalRegime;
+            existing.UpdatedAt = DateTime.UtcNow;
+
+            if (!string.IsNullOrEmpty(parsed.Title))
+                existing.Title = parsed.Title;
+
+            foreach (var purchaseObject in parsed.PurchaseObjects)
+            {
+                purchaseObject.TenderId = existing.TenderId;
+                purchaseObject.TenderLotId = existing.Id;
+                existing.PurchaseObjects.Add(purchaseObject);
+            }
         }
     }
 }

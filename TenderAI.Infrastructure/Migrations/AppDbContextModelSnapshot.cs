@@ -266,6 +266,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("LawType")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("LotsParsedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("NationalRegime")
                         .HasColumnType("text");
 
@@ -297,6 +300,8 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.HasIndex("ExternalId")
                         .IsUnique();
+
+                    b.HasIndex("LotsParsedAt");
 
                     b.ToTable("Tenders");
                 });
@@ -345,6 +350,42 @@ namespace TenderAI.Infrastructure.Migrations
                     b.ToTable("TenderAttachments");
                 });
 
+            modelBuilder.Entity("TenderAI.Core.Entities.TenderDocument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ContentType")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("FetchedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("OriginalUrl")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Section")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("TenderId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenderId");
+
+                    b.ToTable("TenderDocuments");
+                });
+
             modelBuilder.Entity("TenderAI.Core.Entities.TenderLot", b =>
                 {
                     b.Property<Guid>("Id")
@@ -359,6 +400,9 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.Property<string>("DetailedDescription")
                         .HasColumnType("text");
+
+                    b.Property<bool?>("HasNationalRegime")
+                        .HasColumnType("boolean");
 
                     b.Property<bool?>("IsCentralized")
                         .HasColumnType("boolean");
@@ -410,6 +454,69 @@ namespace TenderAI.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("TenderLots");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.TenderPurchaseObject", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("Cost")
+                        .HasColumnType("numeric(20,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DetailedDescription")
+                        .HasColumnType("text");
+
+                    b.Property<bool?>("HasNationalRegime")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("KtruCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OkpdCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OkpdDescription")
+                        .HasColumnType("text");
+
+                    b.Property<int>("PositionNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("PricePerUnit")
+                        .HasColumnType("numeric(20,2)");
+
+                    b.Property<decimal?>("Quantity")
+                        .HasColumnType("numeric(20,4)");
+
+                    b.Property<Guid>("TenderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TenderLotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Unit")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OkpdCode");
+
+                    b.HasIndex("TenderId");
+
+                    b.HasIndex("TenderLotId", "PositionNumber")
+                        .IsUnique();
+
+                    b.ToTable("TenderPurchaseObjects");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.TenderScore", b =>
@@ -610,6 +717,34 @@ namespace TenderAI.Infrastructure.Migrations
 
             modelBuilder.Entity("TenderAI.Core.Entities.Tender", b =>
                 {
+                    b.OwnsOne("TenderAI.Core.Entities.BidAssurance", "BidAssurance", b1 =>
+                        {
+                            b1.Property<Guid>("TenderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<decimal?>("Amount")
+                                .HasColumnType("numeric");
+
+                            b1.Property<string>("BankDetails")
+                                .HasColumnType("text");
+
+                            b1.Property<string>("Order")
+                                .HasColumnType("text");
+
+                            b1.Property<decimal?>("Percent")
+                                .HasColumnType("numeric");
+
+                            b1.Property<bool?>("Required")
+                                .HasColumnType("boolean");
+
+                            b1.HasKey("TenderId");
+
+                            b1.ToTable("Tenders");
+
+                            b1.WithOwner()
+                                .HasForeignKey("TenderId");
+                        });
+
                     b.OwnsOne("TenderAI.Core.Entities.ContractConditions", "ContractConditions", b1 =>
                         {
                             b1.Property<Guid>("TenderId")
@@ -837,6 +972,9 @@ namespace TenderAI.Infrastructure.Migrations
                             b1.Property<DateTime?>("ProposalDate")
                                 .HasColumnType("timestamp with time zone");
 
+                            b1.Property<string>("ResultsLocation")
+                                .HasColumnType("text");
+
                             b1.HasKey("TenderId");
 
                             b1.ToTable("Tenders");
@@ -844,6 +982,8 @@ namespace TenderAI.Infrastructure.Migrations
                             b1.WithOwner()
                                 .HasForeignKey("TenderId");
                         });
+
+                    b.Navigation("BidAssurance");
 
                     b.Navigation("ContractConditions");
 
@@ -875,6 +1015,17 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Navigation("Tender");
                 });
 
+            modelBuilder.Entity("TenderAI.Core.Entities.TenderDocument", b =>
+                {
+                    b.HasOne("TenderAI.Core.Entities.Tender", "Tender")
+                        .WithMany("Documents")
+                        .HasForeignKey("TenderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Tender");
+                });
+
             modelBuilder.Entity("TenderAI.Core.Entities.TenderLot", b =>
                 {
                     b.HasOne("TenderAI.Core.Entities.Tender", "Tender")
@@ -884,6 +1035,17 @@ namespace TenderAI.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Tender");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.TenderPurchaseObject", b =>
+                {
+                    b.HasOne("TenderAI.Core.Entities.TenderLot", "TenderLot")
+                        .WithMany("PurchaseObjects")
+                        .HasForeignKey("TenderLotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TenderLot");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.TenderScore", b =>
@@ -899,11 +1061,18 @@ namespace TenderAI.Infrastructure.Migrations
 
             modelBuilder.Entity("TenderAI.Core.Entities.Tender", b =>
                 {
+                    b.Navigation("Documents");
+
                     b.Navigation("FinancialAssurance");
 
                     b.Navigation("Lots");
 
                     b.Navigation("TenderScore");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.TenderLot", b =>
+                {
+                    b.Navigation("PurchaseObjects");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.User", b =>

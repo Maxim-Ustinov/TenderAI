@@ -8,8 +8,10 @@ import 'package:tender_ai/core/models/contract_execution.dart';
 import 'package:tender_ai/core/models/financial_assurance_item.dart';
 import 'package:tender_ai/core/models/participant_requirements.dart';
 import 'package:tender_ai/core/models/contract_conditions.dart';
+import 'package:tender_ai/core/models/bid_assurance.dart';
 import 'package:tender_ai/core/models/execution_assurance.dart';
 import 'package:tender_ai/core/models/quality_warranty.dart';
+import 'package:tender_ai/core/models/tender_document.dart';
 import 'package:tender_ai/core/models/personal_score.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -301,6 +303,20 @@ class TenderScreen extends StatelessWidget {
                     _NationalRegimeCard(text: tender.nationalRegime!),
                     const SizedBox(height: 18),
                   ],
+                  if (tender.bidAssurance != null &&
+                      _hasBidAssuranceData(tender.bidAssurance!)) ...[
+                    _SectionHead(
+                      icon: Icons.lock_clock_rounded,
+                      iconColor: p.accent,
+                      title: 'ОБЕСПЕЧЕНИЕ ЗАЯВКИ',
+                    ),
+                    const SizedBox(height: 10),
+                    _BidAssuranceCard(
+                      assurance: tender.bidAssurance!,
+                      formatPrice: _formatPrice,
+                    ),
+                    const SizedBox(height: 18),
+                  ],
                   if (tender.executionAssurance != null &&
                       _hasExecutionAssuranceData(tender.executionAssurance!)) ...[
                     _SectionHead(
@@ -343,6 +359,16 @@ class TenderScreen extends StatelessWidget {
                     _ContactsCard(customer: customer),
                     const SizedBox(height: 18),
                   ],
+                  if (tender.documents.isNotEmpty) ...[
+                    _SectionHead(
+                      icon: Icons.folder_rounded,
+                      iconColor: p.accent,
+                      title: 'ДОКУМЕНТЫ ЗАКУПКИ (${tender.documents.length})',
+                    ),
+                    const SizedBox(height: 10),
+                    _DocumentsCard(documents: tender.documents),
+                    const SizedBox(height: 18),
+                  ],
                   _SectionHead(
                     icon: Icons.list_alt_rounded,
                     iconColor: p.inkDim,
@@ -366,6 +392,7 @@ class TenderScreen extends StatelessWidget {
                             ? _formatDate(procedure!.proposalDate)
                             : null,
                       ),
+                      ('Место подведения итогов', procedure?.resultsLocation),
                     ],
                   ),
                 ],
@@ -1527,11 +1554,96 @@ class _NationalRegimeCard extends StatelessWidget {
   }
 }
 
+bool _hasBidAssuranceData(BidAssurance b) =>
+    b.required != null ||
+    b.amount != null ||
+    b.percent != null ||
+    (b.order != null && b.order!.isNotEmpty) ||
+    (b.bankDetails != null && b.bankDetails!.isNotEmpty);
+
 bool _hasExecutionAssuranceData(ExecutionAssurance e) =>
     e.required != null ||
     e.percent != null ||
     (e.order != null && e.order!.isNotEmpty) ||
     (e.bankDetails != null && e.bankDetails!.isNotEmpty);
+
+class _BidAssuranceCard extends StatelessWidget {
+  const _BidAssuranceCard({required this.assurance, required this.formatPrice});
+  final BidAssurance assurance;
+  final String Function(double?) formatPrice;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (assurance.required != null)
+            _YesNoRow(label: 'Требуется', value: assurance.required!),
+          if (assurance.amount != null)
+            _LabelValueRow(
+              label: 'Сумма',
+              value: '${formatPrice(assurance.amount)} ₽',
+              accent: true,
+            ),
+          if (assurance.percent != null)
+            _LabelValueRow(
+              label: 'Размер (% от НМЦК)',
+              value: '${_formatPercent(assurance.percent!)} %',
+              accent: true,
+            ),
+          if (assurance.order != null && assurance.order!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _StackedRow(label: 'Порядок внесения', value: assurance.order!),
+          ],
+          if (assurance.bankDetails != null && assurance.bankDetails!.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Реквизиты счёта',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: p.inkDim,
+                letterSpacing: 0.3,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: p.surface2,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                assurance.bankDetails!,
+                style: TextStyle(
+                  fontFamily: 'JetBrains Mono',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: p.ink,
+                  height: 1.55,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static String _formatPercent(double p) {
+    if (p == p.truncateToDouble()) return p.toInt().toString();
+    return p.toString().replaceAll('.', ',');
+  }
+}
 
 bool _hasQualityWarrantyData(QualityWarranty w) =>
     w.required != null ||
@@ -1645,6 +1757,146 @@ class _QualityWarrantyCard extends StatelessWidget {
             _StackedRow(label: 'Гарантия производителя', value: warranty.producerRequirements!),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _DocumentsCard extends StatelessWidget {
+  const _DocumentsCard({required this.documents});
+  final List<TenderDocument> documents;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < documents.length; i++)
+            _DocumentRow(
+              doc: documents[i],
+              isLast: i == documents.length - 1,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DocumentRow extends StatelessWidget {
+  const _DocumentRow({required this.doc, required this.isLast});
+  final TenderDocument doc;
+  final bool isLast;
+
+  Future<void> _open(BuildContext context) async {
+    final uri = Uri.tryParse(doc.originalUrl);
+    if (uri == null) return;
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось открыть документ')),
+      );
+    }
+  }
+
+  IconData _iconForType(String? contentType, String fileName) {
+    final lower = (contentType ?? fileName).toLowerCase();
+    if (lower.contains('pdf')) return Icons.picture_as_pdf_rounded;
+    if (lower.contains('xls') || lower.contains('sheet')) return Icons.grid_on_rounded;
+    if (lower.contains('doc') || lower.contains('word')) return Icons.description_rounded;
+    if (lower.contains('zip') || lower.contains('rar') || lower.contains('archive')) {
+      return Icons.folder_zip_rounded;
+    }
+    if (lower.contains('image') || lower.contains('png') || lower.contains('jpg')) {
+      return Icons.image_rounded;
+    }
+    return Icons.insert_drive_file_rounded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return InkWell(
+      onTap: () => _open(context),
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: isLast ? BorderSide.none : BorderSide(color: p.borderSoft),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: p.accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                _iconForType(doc.contentType, doc.fileName),
+                color: p.accent,
+                size: 18,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (doc.section != null && doc.section!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(
+                        doc.section!,
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: p.inkDim,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                  Text(
+                    doc.fileName,
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: p.ink,
+                      height: 1.35,
+                    ),
+                  ),
+                  if (doc.description != null && doc.description!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        doc.description!,
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: p.inkMute,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(Icons.open_in_new_rounded, color: p.inkDim, size: 16),
+          ],
+        ),
       ),
     );
   }
@@ -2166,6 +2418,33 @@ class _LotCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (lot.hasNationalRegime == true) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: p.orange.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.public_off_rounded, size: 11, color: p.orange),
+                      const SizedBox(width: 3),
+                      Text(
+                        'Нацрежим',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: p.orange,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (hasPrice) ...[
                 const Spacer(),
                 Text(
