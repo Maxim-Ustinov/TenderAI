@@ -28,11 +28,16 @@ namespace TenderAI.Infrastructure.Jobs
         [DisableConcurrentExecution(timeoutInSeconds: 600)]
         public async Task Run()
         {
+            var cutoff = DateTime.UtcNow.AddDays(-2);
             var tenders = await _db.Tenders
-                .Where(t => t.Customer.Email == null 
-                     && t.Customer.Organization != null
-                     && t.PublishedAt > DateTime.UtcNow.AddDays(-2)
-                     && t.Url != null)
+                .Where(t => t.Url != null
+                     && t.PublishedAt > cutoff
+                     && (t.Customer == null
+                         || t.Customer.Email == null
+                         || t.Customer.PhoneNumber == null
+                         || t.RegionCode == null
+                         || t.TenderProcedure == null
+                         || t.TenderProcedure.ApplicationDeadline == null))
                 .Take(30)
                 .ToListAsync();
 

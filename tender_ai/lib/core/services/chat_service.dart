@@ -13,16 +13,14 @@ class ChatService {
     required List<ChatMessage> history,
   }) async {
     try {
-      final response = await apiClient.post(
-        '/api/gpt/chat/$profileId',
-        {
-          'message': message,
-          'history': history.map((m) => m.toJson()).toList(),
-        },
-      );
+      final response = await apiClient.post('/api/gpt/chat/$profileId', {
+        'message': message,
+        'history': history.map((m) => m.toJson()).toList(),
+      });
       return ChatResult.success(ChatActionResult.fromJson(response.data));
     } on DioException catch (e) {
       final status = e.response?.statusCode;
+      final data = e.response?.data;
       final serverMessage = _extractServerMessage(e.response?.data);
       switch (status) {
         case 401:
@@ -31,12 +29,20 @@ class ChatService {
             serverMessage ?? 'Войдите заново',
           );
         case 429:
-          if (serverMessage != null) {
-            return ChatResult.error(ChatErrorKind.dailyLimit, serverMessage);
-          }
+          final isDailyLimit = data is Map && data['error'] == 'daily_limit';
           return ChatResult.error(
-            ChatErrorKind.rateLimit,
-            'Слишком частые запросы, подожди немного',
+            isDailyLimit || serverMessage != null
+                ? ChatErrorKind.dailyLimit
+                : ChatErrorKind.rateLimit,
+            isDailyLimit
+                ? (serverMessage ??
+                      'Дневной лимит чата исчерпан. Чат без ограничений доступен для PRO-статуса.')
+                : serverMessage != null
+                ? 'Дневной лимит чата исчерпан. Чат без ограничений доступен для PRO-статуса.'
+                : 'Слишком частые запросы, подожди немного',
+            resetAt: isDailyLimit ? _extractResetAt(data) : null,
+            limit: isDailyLimit ? _extractInt(data['limit']) : null,
+            used: isDailyLimit ? _extractInt(data['used']) : null,
           );
         case 502:
         case 503:
@@ -57,10 +63,7 @@ class ChatService {
           );
       }
     } catch (_) {
-      return ChatResult.error(
-        ChatErrorKind.unknown,
-        'Что-то пошло не так',
-      );
+      return ChatResult.error(ChatErrorKind.unknown, 'Что-то пошло не так');
     }
   }
 
@@ -69,6 +72,19 @@ class ChatService {
       final v = data['error'] ?? data['message'];
       if (v is String && v.isNotEmpty) return v;
     }
+    return null;
+  }
+
+  DateTime? _extractResetAt(dynamic data) {
+    if (data is! Map) return null;
+    final raw = data['resetAt']?.toString();
+    if (raw == null || raw.isEmpty) return null;
+    return DateTime.tryParse(raw);
+  }
+
+  int? _extractInt(dynamic value) {
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
     return null;
   }
 }

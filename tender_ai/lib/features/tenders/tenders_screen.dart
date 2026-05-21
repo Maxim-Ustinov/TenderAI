@@ -12,6 +12,7 @@ import 'package:tender_ai/features/chat/chat_screen.dart';
 import 'package:tender_ai/core/storage/chat_cache.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:tender_ai/core/constants/region_map.dart';
+import 'package:tender_ai/features/tenders/region_picker.dart';
 import 'dart:convert';
 
 import 'package:tender_ai/main.dart';
@@ -149,7 +150,10 @@ class _TendersScreenState extends State<TendersScreen> {
     if (!mounted) return;
     if (!ok) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не удалось сохранить тендер')),
+        const SnackBar(
+          content: Text('Не удалось сохранить тендер'),
+          duration: Duration(seconds: 2),
+        ),
       );
       return;
     }
@@ -562,6 +566,51 @@ class _TendersScreenState extends State<TendersScreen> {
                       )
                       .toList(),
                 ),
+                const SizedBox(height: 10),
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () async {
+                    final result = await showRegionPicker(
+                      ctx,
+                      _selectedRegions,
+                    );
+                    if (result != null) {
+                      setModalState(() => _selectedRegions = result);
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ctx.pal.surface2,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: ctx.pal.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.public, size: 16, color: ctx.pal.accent2),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Все регионы · поиск',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: ctx.pal.ink,
+                          ),
+                        ),
+                        const Spacer(),
+                        Icon(
+                          Icons.chevron_right,
+                          size: 18,
+                          color: ctx.pal.inkMute,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 if (_selectedRegions.any(
                   (c) => !RegionMap.popularCodes.contains(c),
                 )) ...[
@@ -790,6 +839,7 @@ class _TendersScreenState extends State<TendersScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Не удалось сохранить фильтры. Попробуйте снова'),
+          duration: Duration(seconds: 2),
         ),
       );
       return;

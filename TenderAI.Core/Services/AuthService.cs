@@ -45,7 +45,7 @@ namespace TenderAI.Core.Services
                 Id = Guid.NewGuid(),
                 Email = email,
                 Name = name,
-                NotificationsEnabled = true,
+                NotificationsEnabled = false,
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
                 CreatedAt = DateTime.UtcNow
             };

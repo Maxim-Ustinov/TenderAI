@@ -22,7 +22,21 @@ public class SearchController : ControllerBase
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         var name = string.IsNullOrWhiteSpace(dto.Name) ? "Новый профиль" : dto.Name.Trim();
-        var createProfile = _searchProfileService.CreateProfile(userId, name);
+        SearchProfile createProfile;
+        try
+        {
+            createProfile = _searchProfileService.CreateProfile(userId, name);
+        }
+        catch (SearchProfileLimitException ex)
+        {
+            return StatusCode(403, new
+            {
+                error = "profile_limit",
+                message = ex.Message,
+                limit = ex.Limit,
+                isPro = ex.IsPro
+            });
+        }
         return Ok(new SearchProfileDTO
         {
             Name = createProfile.Name,
@@ -67,7 +81,15 @@ public class SearchController : ControllerBase
     public IActionResult UpdateProfile(Guid id, [FromBody] UpdateSearchProfileDTO profileDTO)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var updated = _searchProfileService.UpdateProfile(id, profileDTO, userId);
+        SearchProfile? updated;
+        try
+        {
+            updated = _searchProfileService.UpdateProfile(id, profileDTO, userId);
+        }
+        catch (ProFeatureRequiredException ex)
+        {
+            return StatusCode(403, new { error = "pro_required", message = ex.Message });
+        }
         if (updated == null) return NotFound();
         return Ok(updated);
     }

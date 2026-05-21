@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 class ProfileCard extends StatefulWidget {
   final SearchProfile searchProfile;
   final SearchService searchService;
+  final bool hasActivePro;
   final VoidCallback? onTap;
   final VoidCallback? onDeleted;
   final ValueChanged<bool>? onNotificationsChanged;
@@ -13,6 +14,7 @@ class ProfileCard extends StatefulWidget {
     super.key,
     required this.searchProfile,
     required this.searchService,
+    required this.hasActivePro,
     this.onTap,
     this.onDeleted,
     this.onNotificationsChanged,
@@ -29,7 +31,21 @@ class _ProfileCardState extends State<ProfileCard> {
   @override
   void initState() {
     super.initState();
-    _notificationsEnabled = widget.searchProfile.notificationsEnabled;
+    _notificationsEnabled = widget.hasActivePro
+        ? widget.searchProfile.notificationsEnabled
+        : false;
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfileCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hasActivePro != widget.hasActivePro ||
+        oldWidget.searchProfile.notificationsEnabled !=
+            widget.searchProfile.notificationsEnabled) {
+      _notificationsEnabled = widget.hasActivePro
+          ? widget.searchProfile.notificationsEnabled
+          : false;
+    }
   }
 
   String _formatDate(DateTime? dt) {
@@ -41,18 +57,20 @@ class _ProfileCardState extends State<ProfileCard> {
 
   Future<void> _toggleNotifications(bool value) async {
     if (_saving) return;
+    if (value && !widget.hasActivePro) {
+      _showProSnack();
+      return;
+    }
     setState(() {
       _notificationsEnabled = value;
       _saving = true;
     });
-    final updated = await widget.searchService.updateProfile(
-      widget.searchProfile.id!,
-      {
-        'name': widget.searchProfile.name,
-        'parsedParams': widget.searchProfile.parsedParams,
-        'notificationsEnabled': value,
-      },
-    );
+    final updated = await widget.searchService
+        .updateProfile(widget.searchProfile.id!, {
+          'name': widget.searchProfile.name,
+          'parsedParams': widget.searchProfile.parsedParams,
+          'notificationsEnabled': value,
+        });
     if (!mounted) return;
     if (updated == null) {
       setState(() {
@@ -60,12 +78,24 @@ class _ProfileCardState extends State<ProfileCard> {
         _saving = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не удалось изменить уведомления')),
+        const SnackBar(
+          content: Text('Не удалось изменить уведомления'),
+          duration: Duration(seconds: 2),
+        ),
       );
     } else {
       setState(() => _saving = false);
       widget.onNotificationsChanged?.call(value);
     }
+  }
+
+  void _showProSnack() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Уведомления доступны только для PRO-статуса.'),
+        duration: Duration(seconds: 2),
+      ),
+    );
   }
 
   void _confirmDelete() {
@@ -148,8 +178,9 @@ class _ProfileCardState extends State<ProfileCard> {
                   Expanded(
                     child: ElevatedButton(
                       onPressed: () async {
-                        final ok = await widget.searchService
-                            .deleteProfile(widget.searchProfile.id!);
+                        final ok = await widget.searchService.deleteProfile(
+                          widget.searchProfile.id!,
+                        );
                         if (!dialogContext.mounted) return;
                         Navigator.pop(dialogContext);
                         if (ok) {
@@ -158,6 +189,7 @@ class _ProfileCardState extends State<ProfileCard> {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
                               content: Text('Не удалось удалить профиль'),
+                              duration: Duration(seconds: 2),
                             ),
                           );
                         }
@@ -309,7 +341,7 @@ class _ProfileCardState extends State<ProfileCard> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Уведомления',
+                    widget.hasActivePro ? 'Уведомления' : 'Уведомления · PRO',
                     style: TextStyle(
                       fontFamily: 'Manrope',
                       fontSize: 13,
@@ -318,19 +350,26 @@ class _ProfileCardState extends State<ProfileCard> {
                     ),
                   ),
                 ),
-                Switch(
-                  value: _notificationsEnabled,
-                  onChanged: _saving ? null : _toggleNotifications,
-                  activeThumbColor: Colors.white,
-                  activeTrackColor: p.accent,
-                  inactiveThumbColor: p.inkMute,
-                  inactiveTrackColor: p.surface2,
-                  trackOutlineColor: WidgetStateProperty.resolveWith(
-                    (states) => states.contains(WidgetState.selected)
-                        ? p.accent
-                        : p.border,
+                if (widget.hasActivePro)
+                  Switch(
+                    value: _notificationsEnabled,
+                    onChanged: _saving ? null : _toggleNotifications,
+                    activeThumbColor: Colors.white,
+                    activeTrackColor: p.accent,
+                    inactiveThumbColor: p.inkMute,
+                    inactiveTrackColor: p.surface2,
+                    trackOutlineColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected)
+                          ? p.accent
+                          : p.border,
+                    ),
+                  )
+                else
+                  IconButton(
+                    tooltip: 'PRO-статус',
+                    onPressed: _showProSnack,
+                    icon: Icon(Icons.lock_rounded, color: p.gold, size: 19),
                   ),
-                ),
               ],
             ),
           ),

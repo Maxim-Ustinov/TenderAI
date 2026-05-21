@@ -6,11 +6,18 @@ class SendCodeResult {
   final bool success;
   final int? retryAfterSeconds;
   final String? message;
-  SendCodeResult._({required this.success, this.retryAfterSeconds, this.message});
+  SendCodeResult._({
+    required this.success,
+    this.retryAfterSeconds,
+    this.message,
+  });
 
   factory SendCodeResult.ok() => SendCodeResult._(success: true);
-  factory SendCodeResult.tooSoon(int seconds, String? msg) =>
-      SendCodeResult._(success: false, retryAfterSeconds: seconds, message: msg);
+  factory SendCodeResult.tooSoon(int seconds, String? msg) => SendCodeResult._(
+    success: false,
+    retryAfterSeconds: seconds,
+    message: msg,
+  );
   factory SendCodeResult.error(String msg) =>
       SendCodeResult._(success: false, message: msg);
 }
@@ -31,6 +38,8 @@ class AuthService {
       await tokenStorage.saveNotificationsEnabled(
         user?['notificationsEnabled'] ?? true,
       );
+      await tokenStorage.saveIsPro(user?['isPro'] ?? false);
+      await tokenStorage.saveProExpiresAt(user?['proExpiresAt']?.toString());
       return response.data['token'];
     } catch (_) {
       return null;
@@ -52,13 +61,17 @@ class AuthService {
         return SendCodeResult.tooSoon(retry, data['message']?.toString());
       }
       if (code == 403 && data is Map && data['error'] == 'captcha_failed') {
-        return SendCodeResult.error('Не удалось пройти проверку. Попробуйте снова');
+        return SendCodeResult.error(
+          'Не удалось пройти проверку. Попробуйте снова',
+        );
       }
       if (code == 400 && data is Map && data['errors'] != null) {
         return SendCodeResult.error('Введите корректный email');
       }
       if (code == 502) {
-        return SendCodeResult.error('Не удалось отправить письмо. Попробуйте позже');
+        return SendCodeResult.error(
+          'Не удалось отправить письмо. Попробуйте позже',
+        );
       }
       return SendCodeResult.error('Ошибка сети');
     } catch (_) {

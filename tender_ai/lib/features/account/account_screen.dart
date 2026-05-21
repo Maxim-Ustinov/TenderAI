@@ -19,6 +19,7 @@ class _AccountScreenState extends State<AccountScreen> {
   String? userEmail;
   bool _notificationsEnabled = true;
   bool _notificationsSaving = false;
+  bool _hasActivePro = false;
   final TokenStorage tokenStorage = TokenStorage();
   final NotificationService notificationService = NotificationService();
 
@@ -32,16 +33,22 @@ class _AccountScreenState extends State<AccountScreen> {
     final name = await tokenStorage.getName();
     final email = await tokenStorage.getEmail();
     final notif = await tokenStorage.getNotificationsEnabled();
+    final hasActivePro = await tokenStorage.getHasActivePro();
     if (!mounted) return;
     setState(() {
       userName = name;
       userEmail = email;
-      _notificationsEnabled = notif;
+      _hasActivePro = hasActivePro;
+      _notificationsEnabled = hasActivePro && notif;
     });
   }
 
   Future<void> _toggleNotifications(bool value) async {
     if (_notificationsSaving) return;
+    if (value && !_hasActivePro) {
+      _showProSnack('Уведомления доступны только для PRO-статуса.');
+      return;
+    }
     setState(() {
       _notificationsEnabled = value;
       _notificationsSaving = true;
@@ -58,9 +65,18 @@ class _AccountScreenState extends State<AccountScreen> {
         _notificationsSaving = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не удалось изменить уведомления')),
+        const SnackBar(
+          content: Text('Не удалось изменить уведомления'),
+          duration: Duration(seconds: 2),
+        ),
       );
     }
+  }
+
+  void _showProSnack(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
   }
 
   Future<void> _logout() async {
@@ -289,22 +305,38 @@ class _AccountScreenState extends State<AccountScreen> {
                       icon: Icons.notifications_outlined,
                       tone: _Tone.green,
                       title: 'Уведомления',
-                      subtitle: 'Push о лучших тендерах',
-                      trailing: Switch(
-                        value: _notificationsEnabled,
-                        onChanged: _notificationsSaving
-                            ? null
-                            : _toggleNotifications,
-                        activeThumbColor: Colors.white,
-                        activeTrackColor: p.accent,
-                        inactiveThumbColor: p.inkMute,
-                        inactiveTrackColor: p.surface2,
-                        trackOutlineColor: WidgetStateProperty.resolveWith(
-                          (states) => states.contains(WidgetState.selected)
-                              ? p.accent
-                              : p.border,
-                        ),
-                      ),
+                      subtitle: _hasActivePro
+                          ? 'Push о лучших тендерах'
+                          : 'Доступно для PRO-статуса',
+                      trailing: _hasActivePro
+                          ? Switch(
+                              value: _notificationsEnabled,
+                              onChanged: _notificationsSaving
+                                  ? null
+                                  : _toggleNotifications,
+                              activeThumbColor: Colors.white,
+                              activeTrackColor: p.accent,
+                              inactiveThumbColor: p.inkMute,
+                              inactiveTrackColor: p.surface2,
+                              trackOutlineColor:
+                                  WidgetStateProperty.resolveWith(
+                                    (states) =>
+                                        states.contains(WidgetState.selected)
+                                        ? p.accent
+                                        : p.border,
+                                  ),
+                            )
+                          : IconButton(
+                              tooltip: 'PRO-статус',
+                              onPressed: () => _showProSnack(
+                                'Уведомления доступны только для PRO-статуса.',
+                              ),
+                              icon: Icon(
+                                Icons.lock_rounded,
+                                color: p.gold,
+                                size: 19,
+                              ),
+                            ),
                     ),
                   ],
                 ),
@@ -548,7 +580,7 @@ class _ProBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Pro подписка',
+                      'PRO-статус',
                       style: TextStyle(
                         fontFamily: 'Manrope',
                         fontSize: 14,
@@ -558,7 +590,7 @@ class _ProBanner extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Безлимитный поиск, ИИ‑оценка, push',
+                      'Расширенные лимиты, ИИ‑оценка, push',
                       style: TextStyle(
                         fontFamily: 'Manrope',
                         fontSize: 11,

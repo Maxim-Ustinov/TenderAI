@@ -1,5 +1,6 @@
 using HtmlAgilityPack;
 using TenderAI.Core.Entities;
+using TenderAI.Core.Constants;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -41,6 +42,8 @@ namespace TenderAI.Infrastructure.ExternalServices
 
             var url = numberLink.GetAttributeValue("href", "");
             if (string.IsNullOrEmpty(url)) return null;
+            if (url.StartsWith('/'))
+                url = "https://zakupki.gov.ru" + url;
             var externalIdMatch = Regex.Match(url, @"regNumber=(\d+)");
             if (!externalIdMatch.Success) return null;
             var externalId = externalIdMatch.Groups[1].Value;
@@ -51,6 +54,14 @@ namespace TenderAI.Infrastructure.ExternalServices
             var (startPrice, currency) = ParsePrice(card);
             var publishedAt = ExtractDate(card, "Размещено");
             var updatedAt = ExtractDate(card, "Обновлено");
+            var regionCode = RegionMap.ResolveCodeFromText(CleanText(card.InnerText));
+            var customerEntity = !string.IsNullOrEmpty(customer) || regionCode != null
+                ? new Customer
+                {
+                    Organization = customer,
+                    Region = regionCode != null ? RegionMap.GetName(regionCode) : null
+                }
+                : null;
 
             return new Tender
             {
@@ -63,7 +74,8 @@ namespace TenderAI.Infrastructure.ExternalServices
                 Title = title,
                 PublishedAt = publishedAt,
                 UpdatedAt = updatedAt,
-                Customer = !string.IsNullOrEmpty(customer) ? new Customer { Organization = customer } : null,
+                RegionCode = regionCode,
+                Customer = customerEntity,
                 ContractPrice = startPrice.HasValue ? new ContractPrice
                 {
                     StartPrice = startPrice,

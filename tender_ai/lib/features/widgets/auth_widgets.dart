@@ -106,7 +106,8 @@ class _MiniLogoPainter extends CustomPainter {
       ..lineTo(115, 68);
     canvas.save();
     canvas.clipPath(
-      Path()..addOval(Rect.fromCircle(center: const Offset(85, 85), radius: 55)),
+      Path()
+        ..addOval(Rect.fromCircle(center: const Offset(85, 85), radius: 55)),
     );
     canvas.drawPath(path, check);
     canvas.restore();
@@ -225,8 +226,7 @@ class _AuthFieldState extends State<AuthField> {
                   )
                 : null,
             filled: true,
-            fillColor:
-                focused ? AppColors.surface2 : AppColors.surface,
+            fillColor: focused ? AppColors.surface2 : AppColors.surface,
             contentPadding: const EdgeInsets.symmetric(
               vertical: 18,
               horizontal: 4,
@@ -351,6 +351,7 @@ void showAuthSnack(BuildContext context, String message) {
           ),
         ],
       ),
+      duration: const Duration(seconds: 2),
     ),
   );
 }

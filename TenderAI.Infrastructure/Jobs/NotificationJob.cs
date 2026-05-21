@@ -25,7 +25,10 @@ namespace TenderAI.Infrastructure.Jobs
             var activeProfiles = await _db.SearchProfiles
                 .Include(p => p.User)
                 .Where(p => p.IsActive == true
-                && p.NotificationsEnabled == true)
+                && p.NotificationsEnabled == true
+                && p.User != null
+                && p.User.IsPro
+                && (p.User.ProExpiresAt == null || p.User.ProExpiresAt > DateTime.UtcNow))
                 .ToListAsync();
 
             if (!activeProfiles.Any())

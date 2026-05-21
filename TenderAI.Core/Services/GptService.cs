@@ -221,7 +221,7 @@ namespace TenderAI.Core.Services
                 {
                     Reply = parsed.Reply,
                     ProfileUpdated = profileUpdated,
-                    NewFilters = profileUpdated ? parsed.NewFilters : null
+                    NewFilters = profileUpdated ? ToParsedParams(parsed.NewFilters!) : null
                 };
             }
             catch (Exception e)
@@ -329,7 +329,7 @@ namespace TenderAI.Core.Services
             sb.AppendLine();
 
             sb.AppendLine($"ТЕКУЩИЕ ФИЛЬТРЫ профиля \"{profile.Name ?? "без имени"}\":");
-            sb.AppendLine(profile.ParsedParams ?? "пусто");
+            sb.AppendLine(FormatCurrentFilters(profile.ParsedParams));
             sb.AppendLine();
 
             sb.AppendLine("""
@@ -358,7 +358,7 @@ namespace TenderAI.Core.Services
 Формат newFilters (все поля обязательны):
 {
   "keywords": ["<слово>"],
-  "regionCodes": ["77"],
+  "regions": ["Москва"],
   "stage": [],
   "lawType": [],
   "minProfitability": null,
@@ -369,9 +369,11 @@ namespace TenderAI.Core.Services
 
 ГЛОССАРИЙ ПОЛЕЙ:
 - keywords: список строк. Ищется подстрока в названии тендера. Регистр игнорируется.
-- regionCodes: список кодов из ОКАТО, строки. Москва="77", СПб="78", МО="50",
-  Свердловская="66", Новосибирская="54", Татарстан="16", Краснодарский="23",
-  Ростовская="61". Полный список юзер видит в UI.
+- regions: список НАЗВАНИЙ регионов РФ на русском, официальные названия.
+  Примеры: "Москва", "Санкт-Петербург", "Московская область",
+  "Республика Татарстан", "Ростовская область", "Краснодарский край",
+  "Ханты-Мансийский автономный округ". НЕ используй коды и сокращения —
+  только полные названия. Систему сама переведёт их в коды.
 - stage: ["ПодачаЗаявок"], ["РаботаКомиссии"], ["Завершён"]. Можно несколько.
 - lawType: ["44-ФЗ"] или ["223-ФЗ"] или оба.
 - minProfitability: 0..100 или null. Профит ≥ этого порога.
@@ -403,12 +405,78 @@ namespace TenderAI.Core.Services
             return sb.ToString();
         }
 
+        // GPT возвращает регионы названиями — переводим в коды ОКАТО
+        // детерминированно через RegionMap. Нераспознанные названия отбрасываем
+        // (логируем), чтобы кривой регион не попал в фильтр.
+        private static ParsedSearchParams ToParsedParams(GptChatFilters f)
+        {
+            var regionCodes = new List<string>();
+            foreach (var r in f.Regions ?? Enumerable.Empty<string>())
+            {
+                var code = RegionMap.ResolveCode(r);
+                if (code != null) regionCodes.Add(code);
+                else Console.WriteLine($"ChatReply: регион '{r}' не распознан — пропущен");
+            }
+
+            return new ParsedSearchParams
+            {
+                Keywords = f.Keywords ?? new(),
+                RegionCodes = regionCodes.Distinct().ToList(),
+                Stage = f.Stage ?? new(),
+                LawType = f.LawType ?? new(),
+                MinProfitability = f.MinProfitability,
+                MaxCompetition = f.MaxCompetition,
+                PriceFrom = f.PriceFrom,
+                PriceTo = f.PriceTo
+            };
+        }
+
+        // Текущие фильтры профиля для промпта. Регионы — НАЗВАНИЯМИ (не коды),
+        // чтобы GPT не пытался расшифровывать коды ОКАТО (делает это плохо).
+        private static string FormatCurrentFilters(string? parsedParams)
+        {
+            if (string.IsNullOrWhiteSpace(parsedParams)) return "пусто";
+
+            ParsedSearchParams? p;
+            try
+            {
+                p = JsonSerializer.Deserialize<ParsedSearchParams>(
+                    parsedParams,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch
+            {
+                return "пусто";
+            }
+            if (p == null) return "пусто";
+
+            var lines = new List<string>();
+            if (p.Keywords.Count > 0)
+                lines.Add($"- ключевые слова: {string.Join(", ", p.Keywords)}");
+            if (p.RegionCodes.Count > 0)
+                lines.Add($"- регионы: {string.Join(", ", p.RegionCodes.Select(c => RegionMap.GetName(c) ?? c))}");
+            if (p.LawType.Count > 0)
+                lines.Add($"- законы: {string.Join(", ", p.LawType)}");
+            if (p.Stage.Count > 0)
+                lines.Add($"- этапы: {string.Join(", ", p.Stage)}");
+            if (p.MinProfitability.HasValue)
+                lines.Add($"- minProfitability: {p.MinProfitability}");
+            if (p.MaxCompetition.HasValue)
+                lines.Add($"- maxCompetition: {p.MaxCompetition}");
+            if (p.PriceFrom.HasValue)
+                lines.Add($"- цена от: {p.PriceFrom:N0} ₽");
+            if (p.PriceTo.HasValue)
+                lines.Add($"- цена до: {p.PriceTo:N0} ₽");
+
+            return lines.Count == 0 ? "пусто" : string.Join("\n", lines);
+        }
+
         private static string BuildPersonalScoreSystemPrompt(SearchProfile profile)
         {
             return $$"""
     Ты оцениваешь персональный шанс пользователя выиграть госзакупки на платформе TenderAI.
     Текущие фильтры профиля "{{profile.Name ?? "без имени"}}":
-    {{profile.ParsedParams ?? "пусто"}}
+    {{FormatCurrentFilters(profile.ParsedParams)}}
     Эти фильтры — концентрированное описание того, что интересно юзеру (специализация, регион, бюджет).
 
     Для каждого тендера выдай WinChance — число 0-100:

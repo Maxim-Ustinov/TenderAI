@@ -27,7 +27,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.Customer.Fax = sections.GetValueOrDefault("Факс");
             tender.Customer.Region = sections.GetValueOrDefault("Регион");
             tender.Customer.AdditionalInformation = sections.GetValueOrDefault("Дополнительная информация");
-            tender.RegionCode = RegionMap.GetCode(tender.Customer.Region);
+            tender.RegionCode = RegionMap.ResolveCode(tender.Customer.Region);
 
             tender.ContractPrice.StartPrice ??= ParseDecimal(
     sections.GetValueOrDefault("Начальная (максимальная) цена контракта")
@@ -78,6 +78,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             EnrichExecutionAssurance44(tender, sections);
             EnrichQualityWarranty44(tender, sections);
             EnrichBankingSupport44(tender, doc);
+            ResolveTenderRegion(tender);
         }
 
         // Обеспечение заявки (44-ФЗ).
@@ -260,7 +261,11 @@ namespace TenderAI.Infrastructure.ExternalServices
         private static void EnrichContractConditions44(Tender tender, Dictionary<string, string> sections)
         {
             // Места поставки и отказ имеют длинные многословные заголовки. Ищем по подстроке.
-            var deliveryPlace = FindSectionValueContaining(sections, "Место поставки товара");
+            var deliveryPlace = FindSectionValueContaining(sections, "Место поставки товара")
+                ?? FindSectionValueContaining(sections, "Место выполнения работы")
+                ?? FindSectionValueContaining(sections, "Место оказания услуги")
+                ?? FindSectionValueContaining(sections, "Место доставки товара")
+                ?? FindSectionValueContaining(sections, "Место поставки");
             var refusalRaw = FindSectionValueContaining(sections, "одностороннего отказа от исполнения контракта");
 
             if (string.IsNullOrEmpty(deliveryPlace) && string.IsNullOrEmpty(refusalRaw))
@@ -509,7 +514,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.Customer.ResponsiblePerson = sections.GetValueOrDefault("Контактное лицо");
             tender.Customer.Email = sections.GetValueOrDefault("Адрес электронной почты");
             tender.Customer.PhoneNumber = sections.GetValueOrDefault("Контактный телефон");
-            // Region, AdditionalInformation, RegionCode → null (нет в 223-ФЗ)
+            // Region в 223-ФЗ часто не отдельное поле: ниже выводим его из адресов.
 
             // --- Title и TenderType ---
             tender.TenderType = sections.GetValueOrDefault("Способ осуществления закупки");
@@ -557,6 +562,24 @@ namespace TenderAI.Infrastructure.ExternalServices
                 tender.ElectronicPlatform.Url ??= platformUrl;
             }
             // PlanGraphPosition → null (в 223-ФЗ другая концепция — план закупки, не план-график)
+            ResolveTenderRegion(tender);
+        }
+
+        private static void ResolveTenderRegion(Tender tender)
+        {
+            var code = RegionMap.ResolveCode(tender.Customer?.Region)
+                ?? RegionMap.ResolveCodeFromText(
+                    tender.Customer?.Region,
+                    tender.ContractConditions?.DeliveryPlace,
+                    tender.Customer?.PostalAddress,
+                    tender.Customer?.Location,
+                    tender.TenderProcedure?.ResultsLocation);
+
+            if (code == null) return;
+
+            tender.RegionCode = code;
+            tender.Customer ??= new Customer();
+            tender.Customer.Region ??= RegionMap.GetName(code);
         }
 
 
@@ -873,10 +896,44 @@ namespace TenderAI.Infrastructure.ExternalServices
         {
             var text = Regex.Replace(HtmlEntity.DeEntitize(raw), @"\s+", " ").Trim();
             if (string.IsNullOrEmpty(text)) return (null, null);
+
+            var codeMatches = Regex.Matches(text, @"\b\d{2}\.\d{2}(?:\.\d+)*\b");
+            if (codeMatches.Count > 0)
+            {
+                var firstCode = codeMatches[0].Value;
+                var descriptions = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                for (var i = 0; i < codeMatches.Count && descriptions.Count < 8; i++)
+                {
+                    var match = codeMatches[i];
+                    var currentCode = match.Value;
+                    var start = match.Index + match.Length;
+                    var end = i + 1 < codeMatches.Count ? codeMatches[i + 1].Index : text.Length;
+                    var currentDescription = text[start..end].Trim(' ', ',', ';', '.', ':');
+                    if (string.IsNullOrEmpty(currentDescription)) continue;
+
+                    var value = currentCode == firstCode
+                        ? currentDescription
+                        : $"{currentCode} {currentDescription}";
+                    var key = Regex.Replace(value.ToLowerInvariant(), @"\s+", " ");
+                    if (!seen.Add(key)) continue;
+                    descriptions.Add(value);
+                }
+
+                var compactDesc = string.Join("; ", descriptions);
+                if (compactDesc.Length > 700)
+                    compactDesc = compactDesc[..700].Trim() + "…";
+
+                return (firstCode, string.IsNullOrEmpty(compactDesc) ? null : compactDesc);
+            }
+
             var firstSpace = text.IndexOf(' ');
             if (firstSpace < 0) return (text, null);
             var code = text[..firstSpace];
             var desc = text[(firstSpace + 1)..].Trim();
+            if (desc.Length > 700)
+                desc = desc[..700].Trim() + "…";
             return (code, string.IsNullOrEmpty(desc) ? null : desc);
         }
 
@@ -928,11 +985,14 @@ namespace TenderAI.Infrastructure.ExternalServices
             foreach (var section in sections)
             {
                 var title = section
-                    .SelectSingleNode(".//span[@class='section__title']")
-                    ?.InnerText.Trim();
+                    .SelectSingleNode(".//span[contains(@class,'section__title')]")
+                    ?.InnerText;
                 var info = section
-                    .SelectSingleNode(".//span[@class='section__info']")
-                    ?.InnerText.Trim();
+                    .SelectSingleNode(".//span[contains(@class,'section__info')]")
+                    ?.InnerText;
+
+                title = CleanText(title ?? string.Empty);
+                info = CleanText(info ?? string.Empty);
 
                 if (!string.IsNullOrEmpty(title) && !string.IsNullOrEmpty(info))
                     result[title] = info;

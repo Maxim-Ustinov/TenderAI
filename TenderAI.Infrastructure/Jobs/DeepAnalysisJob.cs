@@ -71,6 +71,15 @@ namespace TenderAI.Infrastructure.Jobs
         [AutomaticRetry(Attempts = 5, DelaysInSeconds = new[] { 300, 900, 1800, 3600, 7200 })]
         public async Task Run(Guid tenderId, bool forceReanalyze = false)
         {
+            var hasActivePro = await _db.Users.AnyAsync(u =>
+                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
+
+            if (!hasActivePro)
+            {
+                _log.LogDebug("Tender {Id}: no active PRO users, skipping deep analysis", tenderId);
+                return;
+            }
+
             var tender = await _db.Tenders
                 .Include(t => t.Customer)
                 .Include(t => t.TenderProcedure)
@@ -303,7 +312,8 @@ namespace TenderAI.Infrastructure.Jobs
             if (cached != null)
             {
                 score.Summary = cached.Summary;
-                score.Description = cached.Description;
+                // Description не копируем из кеша — это per-tender быстрый скоринг,
+                // а не deep-поле (иначе вернётся дубль СВОДКА/AI-ОЦЕНКА).
                 score.OverallScore = cached.OverallScore;
                 score.Recommendation = cached.Recommendation;
                 score.Confidence = cached.Confidence;
@@ -366,7 +376,9 @@ namespace TenderAI.Infrastructure.Jobs
 
             // 11. Запись результата в TenderScore
             score.Summary = analysis.Summary;
-            score.Description = analysis.Summary; // перезаписываем краткий description
+            // Description НЕ трогаем: это пояснение быстрого скоринга (ScoringJob),
+            // оно живёт в карточке "AI-ОЦЕНКА" рядом с Выгодностью/Конкуренцией.
+            // Summary — отдельная секция "СВОДКА". Раньше здесь был дубль текста.
             score.OverallScore = analysis.OverallScore;
             score.Recommendation = analysis.Recommendation;
             score.Confidence = analysis.Confidence;

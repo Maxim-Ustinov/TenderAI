@@ -16,7 +16,14 @@ namespace TenderAI.API.Controllers
     [Authorize]
     public class GptController : ControllerBase
     {
-        private const int FREE_DAILY_LIMIT = 3;
+        // camelCase — чтобы сохранённый ParsedParams читали и фронт (чипы фильтров),
+        // и TenderService одинаково. Без этого Serialize пишет PascalCase, и
+        // ParsedSearchParams.fromJson на фронте не находит ключи → фильтры не видны.
+        private static readonly JsonSerializerOptions JsonOpts = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        };
+
         private readonly TenderService _tenderService;
         private readonly GptService _gptService;
         private readonly ISearchRepository _searchRepository;
@@ -56,9 +63,18 @@ namespace TenderAI.API.Controllers
                 user.ChatCountResetAt = today;
             }
 
-            var isPro = user.IsPro && (user.ProExpiresAt == null || user.ProExpiresAt > DateTime.UtcNow);
-            if (!isPro && user.DailyChatCount >= FREE_DAILY_LIMIT)
-                return StatusCode(429, new { error = "Дневной лимит исчерпан. Оформите Pro-подписку." });
+            var isPro = PlanLimits.HasActivePro(user);
+            if (!isPro && user.DailyChatCount >= PlanLimits.FreeDailyChatLimit)
+            {
+                return StatusCode(429, new
+                {
+                    error = "daily_limit",
+                    message = "Дневной лимит чата исчерпан. Чат без ограничений доступен для PRO-статуса.",
+                    limit = PlanLimits.FreeDailyChatLimit,
+                    used = user.DailyChatCount,
+                    resetAt = today.AddDays(1)
+                });
+            }
 
             var result = await _gptService.ChatReply(profile, dto.History, dto.Message);
             if (result == null) return StatusCode(502, new { error = "GPT недоступен, попробуйте позже" });
@@ -75,7 +91,7 @@ namespace TenderAI.API.Controllers
                 }
                 else
                 {
-                    profile.ParsedParams = JsonSerializer.Serialize(result.NewFilters);
+                    profile.ParsedParams = JsonSerializer.Serialize(result.NewFilters, JsonOpts);
                     _searchRepository.Update(profile);
 
                     result.AppliedFiltersSummary = SummarizeFilters(result.NewFilters);

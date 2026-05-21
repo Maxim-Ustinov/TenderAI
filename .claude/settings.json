@@ -88,7 +88,15 @@
       "Bash(echo \"exit: $?  size: $\\(wc -c < /tmp/tender_44.html 2>/dev/null\\)\")",
       "Bash(grep -n \"class _LotCard\\\\|'Лот \\\\${lot.lotNumber}'\\\\|if \\(hasPrice\\)\" /home/Maxim_Ustinov/SmartTender/tender_ai/lib/features/tenders/tender_screen.dart)",
       "Read(//home/Maxim_Ustinov/.codex/**)",
-      "Bash(codex --version)"
+      "Bash(codex --version)",
+      "Read(//home/Maxim_Ustinov/.cloudflared/**)",
+      "Bash(cloudflared --version)",
+      "Bash(systemctl --user list-units --all --no-pager)",
+      "Bash(systemctl --user status cloudflared --no-pager)",
+      "Bash(journalctl --user -u cloudflared -n 35 --no-pager)",
+      "Bash(command -v cloudflared)",
+      "Read(//usr/bin/**)",
+      "Bash(pacman -Q cloudflared)"
     ]
   }
 }

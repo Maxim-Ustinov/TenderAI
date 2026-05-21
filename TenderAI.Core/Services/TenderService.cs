@@ -1,8 +1,10 @@
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using System.Text.Json;
+using System.Linq.Expressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Caching.Memory;
+using TenderAI.Core.Constants;
 using TenderAI.Core.DTOs;
 
 namespace TenderAI.Core.Services
@@ -214,7 +216,7 @@ namespace TenderAI.Core.Services
                 query = query.Where(t => t.Stage != null && p.Stage.Contains(t.Stage));
 
             if (p.RegionCodes.Any())
-                query = query.Where(t => t.RegionCode != null && p.RegionCodes.Contains(t.RegionCode));
+                query = query.Where(BuildRegionPredicate(p.RegionCodes));
 
             if (p.MinProfitability.HasValue)
                 query = query.Where(t => t.TenderScore != null && t.TenderScore.Profitability >= p.MinProfitability.Value);
@@ -229,6 +231,70 @@ namespace TenderAI.Core.Services
                 query = query.Where(t => t.ContractPrice != null && t.ContractPrice.StartPrice <= p.PriceTo.Value);
 
             return query;
+        }
+
+        private static Expression<Func<Tender, bool>> BuildRegionPredicate(IEnumerable<string> regionCodes)
+        {
+            var codes = regionCodes
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Select(c => RegionMap.ResolveCode(c) ?? c)
+                .Distinct()
+                .ToList();
+
+            var terms = RegionMap.GetFilterTerms(codes)
+                .Select(t => t.ToLowerInvariant())
+                .Distinct()
+                .ToList();
+
+            Expression<Func<Tender, bool>> predicate = t => false;
+
+            foreach (var code in codes)
+            {
+                var c = code;
+                predicate = OrElse(predicate, t => t.RegionCode == c);
+            }
+
+            foreach (var term in terms)
+            {
+                var q = term;
+                predicate = OrElse(predicate, t =>
+                    (t.Customer != null && t.Customer.Region != null && t.Customer.Region.ToLower().Contains(q))
+                    || (t.Title != null && t.Title.ToLower().Contains(q))
+                    || (t.Customer != null && t.Customer.Organization != null && t.Customer.Organization.ToLower().Contains(q))
+                    || (t.Customer != null && t.Customer.Location != null && t.Customer.Location.ToLower().Contains(q))
+                    || (t.Customer != null && t.Customer.PostalAddress != null && t.Customer.PostalAddress.ToLower().Contains(q))
+                    || (t.ContractConditions != null && t.ContractConditions.DeliveryPlace != null && t.ContractConditions.DeliveryPlace.ToLower().Contains(q))
+                    || (t.TenderProcedure != null && t.TenderProcedure.ResultsLocation != null && t.TenderProcedure.ResultsLocation.ToLower().Contains(q)));
+            }
+
+            return predicate;
+        }
+
+        private static Expression<Func<T, bool>> OrElse<T>(
+            Expression<Func<T, bool>> left,
+            Expression<Func<T, bool>> right)
+        {
+            var parameter = left.Parameters[0];
+            var rightBody = new ReplaceParameterVisitor(right.Parameters[0], parameter)
+                .Visit(right.Body)!;
+            return Expression.Lambda<Func<T, bool>>(
+                Expression.OrElse(left.Body, rightBody),
+                parameter);
+        }
+
+        private sealed class ReplaceParameterVisitor : ExpressionVisitor
+        {
+            private readonly ParameterExpression _from;
+            private readonly ParameterExpression _to;
+
+            public ReplaceParameterVisitor(ParameterExpression from, ParameterExpression to)
+            {
+                _from = from;
+                _to = to;
+            }
+
+            protected override Expression VisitParameter(ParameterExpression node) =>
+                node == _from ? _to : node;
         }
     }
 }

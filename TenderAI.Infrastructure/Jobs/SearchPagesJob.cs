@@ -20,17 +20,20 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly HttpClient _httpClient;
         private readonly AppDbContext _db;
         private readonly SearchCardParser _cardParser;
+        private readonly HtmlParser _htmlParser;
         private readonly ILogger<SearchPagesJob> _logger;
 
         public SearchPagesJob(
             HttpClient httpClient,
             AppDbContext db,
             SearchCardParser cardParser,
+            HtmlParser htmlParser,
             ILogger<SearchPagesJob> logger)
         {
             _httpClient = httpClient;
             _db = db;
             _cardParser = cardParser;
+            _htmlParser = htmlParser;
             _logger = logger;
         }
 
@@ -58,6 +61,20 @@ namespace TenderAI.Infrastructure.Jobs
             {
                 if (existing.TryGetValue(t.ExternalId!, out var existingTender))
                 {
+                    if (existingTender.RegionCode == null && t.RegionCode != null)
+                    {
+                        existingTender.RegionCode = t.RegionCode;
+                        existingTender.Customer ??= new Customer();
+                        existingTender.Customer.Region ??= t.Customer?.Region;
+                        updatedCount++;
+                    }
+
+                    if (existingTender.RegionCode == null)
+                    {
+                        await TryEnrichDetails(existingTender);
+                        if (existingTender.RegionCode != null) updatedCount++;
+                    }
+
                     // Триггер для UpdateCheckJob: фиксируем что updatedAt сменился
                     if (t.UpdatedAt.HasValue &&
                         (existingTender.UpdatedAt == null || existingTender.UpdatedAt < t.UpdatedAt))
@@ -69,6 +86,7 @@ namespace TenderAI.Infrastructure.Jobs
                 }
                 else
                 {
+                    await TryEnrichDetails(t);
                     newTenders.Add(t);
                 }
             }
@@ -96,6 +114,25 @@ namespace TenderAI.Infrastructure.Jobs
             var doc = new HtmlDocument();
             doc.LoadHtml(html);
             return _cardParser.ParseDocument(doc);
+        }
+
+        private async Task TryEnrichDetails(Tender tender)
+        {
+            if (string.IsNullOrWhiteSpace(tender.Url)) return;
+            if (tender.Url.StartsWith('/'))
+                tender.Url = "https://zakupki.gov.ru" + tender.Url;
+
+            try
+            {
+                var html = await _httpClient.GetStringAsync(tender.Url);
+                _htmlParser.EnrichTender(tender, html);
+                await Task.Delay(250);
+            }
+            catch (Exception e)
+            {
+                _logger.LogDebug(e, "Detail HTML not ready for tender {ExternalId} ({Url})",
+                    tender.ExternalId, tender.Url);
+            }
         }
     }
 }

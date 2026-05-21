@@ -80,7 +80,9 @@ public class AuthController : ControllerBase
                 Id = result.User.Id,
                 Email = result.User.Email,
                 Name = result.User.Name,
-                NotificationsEnabled = true,
+                NotificationsEnabled = result.User.NotificationsEnabled,
+                IsPro = result.User.IsPro,
+                ProExpiresAt = result.User.ProExpiresAt,
                 CreatedAt = result.User.CreatedAt
             }
         });
@@ -106,6 +108,8 @@ public class AuthController : ControllerBase
                     Email = result.User.Email,
                     Name = result.User.Name,
                     NotificationsEnabled = result.User.NotificationsEnabled,
+                    IsPro = result.User.IsPro,
+                    ProExpiresAt = result.User.ProExpiresAt,
                     CreatedAt = result.User.CreatedAt
                 }
             });

@@ -8,7 +8,7 @@ namespace TenderAI.Core.Entities
         public string Email { get; set; }
         public string PasswordHash { get; set; }
         public string Name { get; set; }
-        public bool NotificationsEnabled { get; set; } = true;
+        public bool NotificationsEnabled { get; set; } = false;
         public int DailyChatCount { get; set; } = 0;
         public DateTime? ChatCountResetAt { get; set; }
         public bool IsPro { get; set; } = false;

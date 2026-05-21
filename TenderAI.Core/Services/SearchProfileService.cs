@@ -1,18 +1,55 @@
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Core.DTOs;
+using TenderAI.Core.Constants;
 
 namespace TenderAI.Core.Services
 {
+    public class SearchProfileLimitException : Exception
+    {
+        public SearchProfileLimitException(int limit, bool isPro)
+            : base(isPro
+                ? $"Достигнут лимит профилей поиска: {limit}."
+                : "Создание более одного профиля поиска доступно только для PRO-статуса.")
+        {
+            Limit = limit;
+            IsPro = isPro;
+        }
+
+        public int Limit { get; }
+        public bool IsPro { get; }
+    }
+
+    public class ProFeatureRequiredException : Exception
+    {
+        public ProFeatureRequiredException(string message) : base(message)
+        {
+        }
+    }
+
     public class SearchProfileService
     {
         private readonly ISearchRepository _searchRepository;
-        public SearchProfileService(ISearchRepository searchRepository)
+        private readonly IUserRepository _userRepository;
+        public SearchProfileService(
+            ISearchRepository searchRepository,
+            IUserRepository userRepository)
         {
             _searchRepository = searchRepository;
+            _userRepository = userRepository;
         }
-        public  SearchProfile CreateProfile(Guid userId, string name)
+        public SearchProfile CreateProfile(Guid userId, string name)
         {
+            var user = _userRepository.GetById(userId);
+            var isPro = PlanLimits.HasActivePro(user);
+            var limit = isPro
+                ? PlanLimits.ProSearchProfileLimit
+                : PlanLimits.FreeSearchProfileLimit;
+
+            var existingCount = _searchRepository.GetByUserId(userId).Count;
+            if (existingCount >= limit)
+                throw new SearchProfileLimitException(limit, isPro);
+
             var createProfile = new SearchProfile
             {
                 Name = name,
@@ -52,13 +89,15 @@ namespace TenderAI.Core.Services
             return true;
         }
 
-        public SearchProfile UpdateProfile(Guid id, UpdateSearchProfileDTO profileDTO, Guid userId)
+        public SearchProfile? UpdateProfile(Guid id, UpdateSearchProfileDTO profileDTO, Guid userId)
         {
             var profile = _searchRepository.GetByIdForUser(id, userId);
             if (profile == null) return null;
+            var user = _userRepository.GetById(userId);
+            var hasActivePro = PlanLimits.HasActivePro(user);
             profile.Name = profileDTO.Name ?? profile.Name;
             profile.ParsedParams = profileDTO.ParsedParams ?? profile.ParsedParams;
-            profile.NotificationsEnabled = profileDTO.NotificationsEnabled;
+            profile.NotificationsEnabled = hasActivePro && profileDTO.NotificationsEnabled;
             return _searchRepository.Update(profile);
         }
     }

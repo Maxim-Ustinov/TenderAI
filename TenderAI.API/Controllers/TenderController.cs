@@ -7,6 +7,7 @@ using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using TenderAI.Core.DTOs;
+using TenderAI.Core.Constants;
 using TenderAI.Infrastructure.Jobs;
 using Hangfire;
 
@@ -28,14 +29,25 @@ public class TenderController : ControllerBase
     public ActionResult<PagedResult<Tender>> GetTendersForUser([FromQuery, BindRequired] Guid profileId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        return Ok(_tenderService.GetTendersForUser(userId, profileId, page, pageSize));
+        var result = _tenderService.GetTendersForUser(userId, profileId, page, pageSize);
+        var user = _userRepository.GetById(userId);
+        if (!PlanLimits.HasActivePro(user))
+        {
+            foreach (var tender in result.Items)
+                StripDeepAnalysis(tender);
+        }
+        return Ok(result);
     }
 
     [HttpGet("{id}")]
     public ActionResult<Tender> GetById(Guid id)
     {
+        var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         var tender = _tenderService.GetById(id);
         if (tender == null) return NotFound();
+        var user = _userRepository.GetById(userId);
+        if (!PlanLimits.HasActivePro(user))
+            StripDeepAnalysis(tender);
         return Ok(tender);
     }
 
@@ -52,8 +64,8 @@ public class TenderController : ControllerBase
         if (user == null) return Unauthorized();
 
         // Pro-only — Free-юзерам недоступно
-        if (!user.IsPro || (user.ProExpiresAt.HasValue && user.ProExpiresAt.Value < DateTime.UtcNow))
-            return StatusCode(403, new { error = "pro_only" });
+        if (!PlanLimits.HasActivePro(user))
+            return StatusCode(403, new { error = "pro_only", message = "Глубокий анализ доступен только для PRO-статуса." });
 
         var tender = _tenderService.GetById(id);
         if (tender == null) return NotFound();
@@ -64,5 +76,24 @@ public class TenderController : ControllerBase
 
         BackgroundJob.Enqueue<DeepAnalysisJob>(j => j.Run(id, true));
         return Accepted(new { status = "enqueued", tenderId = id });
+    }
+
+    private static void StripDeepAnalysis(Tender tender)
+    {
+        var score = tender.TenderScore;
+        if (score == null) return;
+
+        score.OverallScore = null;
+        score.ScoreBreakdown = null;
+        score.Summary = null;
+        score.TechnicalRequirements = null;
+        score.Risks = null;
+        score.RequirementsForBidder = null;
+        score.Recommendation = null;
+        score.Confidence = null;
+        score.DeepAnalyzedAt = null;
+        score.DeepStatus = null;
+        score.AttachmentsFingerprint = null;
+        score.TokensUsed = null;
     }
 }

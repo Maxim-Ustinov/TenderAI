@@ -41,6 +41,15 @@ namespace TenderAI.Infrastructure.Jobs
         [DisableConcurrentExecution(timeoutInSeconds: 1800)]
         public async Task Run()
         {
+            var hasActivePro = await _db.Users.AnyAsync(u =>
+                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
+
+            if (!hasActivePro)
+            {
+                _log.LogDebug("UpdateCheckJob: no active PRO users, skipping deep reanalysis checks");
+                return;
+            }
+
             var ageCutoff = DateTime.UtcNow.AddDays(-_maxTenderAgeDays);
 
             // Берём пары (TenderId, Url, текущий UpdatedAt) для готовых анализов.

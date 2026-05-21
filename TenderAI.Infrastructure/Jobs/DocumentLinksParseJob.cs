@@ -105,6 +105,11 @@ namespace TenderAI.Infrastructure.Jobs
 
         private async Task<bool> RequeueSkippedDeepAnalysisAsync(Guid tenderId)
         {
+            var hasActivePro = await _db.Users.AnyAsync(u =>
+                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
+
+            if (!hasActivePro) return false;
+
             var eligible = await _db.TenderScores.AnyAsync(s =>
                 s.TenderId == tenderId
                 && s.DeepStatus == "skipped"

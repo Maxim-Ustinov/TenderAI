@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:tender_ai/core/models/search_profile.dart';
+import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:tender_ai/features/profile/profile_card.dart';
 import 'package:tender_ai/main.dart';
@@ -15,8 +16,10 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   final nameController = TextEditingController();
   final SearchService searchService = SearchService();
+  final TokenStorage tokenStorage = TokenStorage();
   List<SearchProfile> profiles = [];
   bool isLoading = true;
+  bool _hasActivePro = false;
 
   @override
   void initState() {
@@ -32,14 +35,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _loadProfiles() async {
     final result = await searchService.getProfiles();
+    final hasActivePro = await tokenStorage.getHasActivePro();
     if (!mounted) return;
     setState(() {
       profiles = result;
+      _hasActivePro = hasActivePro;
       isLoading = false;
     });
   }
 
+  int get _profileLimit => _hasActivePro ? 10 : 1;
+  bool get _canCreateProfile => profiles.length < _profileLimit;
+
+  void _showProfileLimitSnack() {
+    final message = _hasActivePro
+        ? 'Достигнут лимит: 10 профилей поиска.'
+        : 'Создание более одного профиля поиска доступно только для PRO-статуса.';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
   void _openCreateSheet() {
+    if (!_canCreateProfile) {
+      _showProfileLimitSnack();
+      return;
+    }
+
     final p = context.pal;
     nameController.clear();
     showModalBottomSheet(
@@ -148,6 +170,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ScaffoldMessenger.of(sheetCtx).showSnackBar(
                       const SnackBar(
                         content: Text('Не удалось создать профиль'),
+                        duration: Duration(seconds: 2),
                       ),
                     );
                   }
@@ -178,6 +201,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final canCreateProfile = _canCreateProfile;
     return Scaffold(
       backgroundColor: p.bg,
       body: SafeArea(
@@ -207,11 +231,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: _openCreateSheet,
+                      onTap: canCreateProfile
+                          ? _openCreateSheet
+                          : _showProfileLimitSnack,
                       child: SizedBox(
                         width: 40,
                         height: 40,
-                        child: Icon(Icons.add_rounded, color: p.ink, size: 20),
+                        child: Icon(
+                          canCreateProfile
+                              ? Icons.add_rounded
+                              : Icons.lock_rounded,
+                          color: canCreateProfile ? p.ink : p.gold,
+                          size: 20,
+                        ),
                       ),
                     ),
                   ),
@@ -220,48 +252,46 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             Expanded(
               child: isLoading
-                  ? Center(
-                      child: CircularProgressIndicator(color: p.accent),
-                    )
+                  ? Center(child: CircularProgressIndicator(color: p.accent))
                   : profiles.isEmpty
-                      ? _EmptyProfiles(onCreate: _openCreateSheet)
-                      : RefreshIndicator(
-                          color: p.accent,
-                          backgroundColor: p.surface,
-                          onRefresh: _loadProfiles,
-                          child: ListView.separated(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
-                            itemCount: profiles.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (context, index) {
-                              return ProfileCard(
-                                searchProfile: profiles[index],
-                                searchService: searchService,
-                                onTap: () {
-                                  selectedProfileIdNotifier.value =
-                                      profiles[index].id;
-                                  tabIndexNotifier.value = 0;
-                                },
-                                onDeleted: () {
-                                  if (selectedProfileIdNotifier.value ==
-                                      profiles[index].id) {
-                                    selectedProfileIdNotifier.value = null;
-                                  }
-                                  _loadProfiles();
-                                  // Триггерим перезагрузку профилей в TendersScreen
-                                  feedReloadNotifier.value++;
-                                },
-                                onNotificationsChanged: (v) {
-                                  setState(() {
-                                    profiles[index].notificationsEnabled = v;
-                                  });
-                                },
-                              );
+                  ? _EmptyProfiles(onCreate: _openCreateSheet)
+                  : RefreshIndicator(
+                      color: p.accent,
+                      backgroundColor: p.surface,
+                      onRefresh: _loadProfiles,
+                      child: ListView.separated(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
+                        itemCount: profiles.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          return ProfileCard(
+                            searchProfile: profiles[index],
+                            searchService: searchService,
+                            hasActivePro: _hasActivePro,
+                            onTap: () {
+                              selectedProfileIdNotifier.value =
+                                  profiles[index].id;
+                              tabIndexNotifier.value = 0;
                             },
-                          ),
-                        ),
+                            onDeleted: () {
+                              if (selectedProfileIdNotifier.value ==
+                                  profiles[index].id) {
+                                selectedProfileIdNotifier.value = null;
+                              }
+                              _loadProfiles();
+                              // Триггерим перезагрузку профилей в TendersScreen
+                              feedReloadNotifier.value++;
+                            },
+                            onNotificationsChanged: (v) {
+                              setState(() {
+                                profiles[index].notificationsEnabled = v;
+                              });
+                            },
+                          );
+                        },
+                      ),
+                    ),
             ),
           ],
         ),
@@ -294,11 +324,7 @@ class _EmptyProfiles extends StatelessWidget {
                 ],
               ),
             ),
-            child: Icon(
-              Icons.gps_fixed_rounded,
-              size: 56,
-              color: p.accent2,
-            ),
+            child: Icon(Icons.gps_fixed_rounded, size: 56, color: p.accent2),
           ),
         ),
         const SizedBox(height: 20),

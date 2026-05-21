@@ -94,6 +94,9 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isSending = false;
   bool _isLoadingHistory = false;
   int _historyLoadSeq = 0;
+  DateTime? _chatLimitResetAt;
+  int? _chatDailyLimit;
+  int? _chatLimitUsed;
 
   @override
   void initState() {
@@ -249,8 +252,23 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return;
 
       if (!result.isSuccess) {
+        if (result.errorKind == ChatErrorKind.dailyLimit) {
+          setState(() {
+            _chatLimitResetAt = result.resetAt;
+            _chatDailyLimit = result.limit;
+            _chatLimitUsed = result.used;
+          });
+        }
         _showErrorSnack(result);
         return;
+      }
+
+      if (_chatLimitResetAt != null) {
+        setState(() {
+          _chatLimitResetAt = null;
+          _chatDailyLimit = null;
+          _chatLimitUsed = null;
+        });
       }
 
       final action = result.data!;
@@ -314,10 +332,10 @@ class _ChatScreenState extends State<ChatScreen> {
     SnackBarAction? action;
     if (result.errorKind == ChatErrorKind.dailyLimit) {
       action = SnackBarAction(
-        label: 'Pro',
+        label: 'PRO',
         textColor: ChatPalette.of(context).gold,
         onPressed: () {
-          _showAuthSnack('Pro-подписка скоро будет доступна');
+          _showAuthSnack('PRO-статус скоро будет доступен');
         },
       );
     }
@@ -348,6 +366,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
+        duration: const Duration(seconds: 2),
         action: snackAction,
       ),
     );
@@ -467,7 +486,10 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final p = ChatPalette.of(context);
     final hasText = _textController.text.trim().isNotEmpty;
-    final canSend = hasText && _activeProfile != null && !_isSending;
+    final limitActive =
+        _chatLimitResetAt?.toLocal().isAfter(DateTime.now()) ?? false;
+    final canSend =
+        hasText && _activeProfile != null && !_isSending && !limitActive;
 
     return Scaffold(
       backgroundColor: p.bg,
@@ -513,6 +535,14 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
             ),
             _InputBar(
+              limitBanner: _chatLimitResetAt == null
+                  ? null
+                  : _ChatLimitBanner(
+                      p: p,
+                      resetAt: _chatLimitResetAt!,
+                      limit: _chatDailyLimit,
+                      used: _chatLimitUsed,
+                    ),
               p: p,
               controller: _textController,
               focusNode: _focusNode,
@@ -896,9 +926,70 @@ class _NoResultsPlate extends StatelessWidget {
   }
 }
 
+class _ChatLimitBanner extends StatelessWidget {
+  const _ChatLimitBanner({
+    required this.p,
+    required this.resetAt,
+    this.limit,
+    this.used,
+  });
+
+  final ChatPalette p;
+  final DateTime resetAt;
+  final int? limit;
+  final int? used;
+
+  String _formatResetAt() {
+    final local = resetAt.toLocal();
+    final now = DateTime.now();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    final sameDay =
+        local.year == now.year &&
+        local.month == now.month &&
+        local.day == now.day;
+    return '${sameDay ? 'сегодня' : 'завтра'} в $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final usage = limit == null
+        ? 'Free-лимит чата исчерпан'
+        : 'Free-лимит: ${used ?? limit}/$limit сообщений';
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: p.gold.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: p.gold.withValues(alpha: 0.36)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.lock_clock_rounded, size: 18, color: p.gold),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              '$usage. Сброс ${_formatResetAt()}. Без ограничений доступно для PRO-статуса.',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: p.ink,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // ─── Input bar ─────────────────────────────────────────────────────────────
 class _InputBar extends StatefulWidget {
   const _InputBar({
+    this.limitBanner,
     required this.p,
     required this.controller,
     required this.focusNode,
@@ -906,6 +997,7 @@ class _InputBar extends StatefulWidget {
     required this.isSending,
     required this.onSend,
   });
+  final Widget? limitBanner;
   final ChatPalette p;
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -947,6 +1039,10 @@ class _InputBarState extends State<_InputBar> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.limitBanner != null) ...[
+            widget.limitBanner!,
+            const SizedBox(height: 10),
+          ],
           AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             decoration: BoxDecoration(

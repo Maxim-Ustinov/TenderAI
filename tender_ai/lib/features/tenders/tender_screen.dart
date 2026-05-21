@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/models/customer.dart';
+import 'package:tender_ai/core/models/tender_procedure.dart';
 import 'package:tender_ai/core/models/tender_score.dart';
 import 'package:tender_ai/core/models/tender_lot.dart';
 import 'package:tender_ai/core/models/electronic_platform.dart';
@@ -13,6 +14,7 @@ import 'package:tender_ai/core/models/execution_assurance.dart';
 import 'package:tender_ai/core/models/quality_warranty.dart';
 import 'package:tender_ai/core/models/tender_document.dart';
 import 'package:tender_ai/core/models/personal_score.dart';
+import 'package:tender_ai/core/constants/region_map.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -20,11 +22,7 @@ class TenderScreen extends StatelessWidget {
   final Tender tender;
   final PersonalScore? personalScore;
 
-  const TenderScreen({
-    super.key,
-    required this.tender,
-    this.personalScore,
-  });
+  const TenderScreen({super.key, required this.tender, this.personalScore});
 
   String _formatPrice(double? price) {
     if (price == null) return '—';
@@ -67,6 +65,395 @@ class TenderScreen extends StatelessWidget {
       );
     }
     return (fg: p.inkDim, bg: p.surface2, border: p.border, badge: '$days дн');
+  }
+
+  String? _regionLabel(Customer? customer) {
+    final region = customer?.region;
+    if (region != null && region.isNotEmpty) return region;
+
+    final code = tender.regionCode;
+    if (code == null || code.isEmpty) return null;
+    return RegionMap.nameOf(code) ?? code;
+  }
+
+  String? _formatDateTime(DateTime? date) {
+    if (date == null) return null;
+    final datePart = _formatDate(date);
+    final hasTime = date.hour != 0 || date.minute != 0;
+    if (!hasTime) return datePart;
+    return '$datePart ${date.hour.toString().padLeft(2, '0')}:'
+        '${date.minute.toString().padLeft(2, '0')}';
+  }
+
+  bool _hasVisibleRows(List<(String, String?)> rows) =>
+      rows.any((r) => r.$2 != null && r.$2!.isNotEmpty && r.$2 != '—');
+
+  List<Widget> _officialSections(
+    AppPalette p,
+    Customer? customer,
+    TenderProcedure? procedure,
+  ) {
+    final widgets = <Widget>[];
+    final region = _regionLabel(customer);
+
+    final detailsRows = <(String, String?)>[
+      ('Заказчик', customer?.organization),
+      ('ИНН', customer?.inn),
+      ('Закон', tender.lawType),
+      ('Способ закупки', tender.tenderType),
+      ('Этап', tender.stage),
+      ('Регион', region),
+      ('Место поставки', tender.contractConditions?.deliveryPlace),
+      ('Дата публикации', _formatDateTime(tender.publishedAt)),
+      ('Обновлено', _formatDateTime(tender.updatedAt)),
+      ('Извещение №', tender.externalId),
+    ];
+
+    widgets.addAll([
+      _SectionHead(
+        icon: Icons.list_alt_rounded,
+        iconColor: p.inkDim,
+        title: 'ДЕТАЛИ ЗАКУПКИ',
+      ),
+      const SizedBox(height: 10),
+      _DetailsCard(rows: detailsRows),
+      const SizedBox(height: 18),
+    ]);
+
+    if (tender.lots.isNotEmpty) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.layers_rounded,
+          iconColor: p.accent,
+          title: tender.lots.length > 1
+              ? 'ИНФОРМАЦИЯ ОБ ОБЪЕКТЕ ЗАКУПКИ (${tender.lots.length})'
+              : 'ИНФОРМАЦИЯ ОБ ОБЪЕКТЕ ЗАКУПКИ',
+        ),
+        const SizedBox(height: 10),
+        for (var i = 0; i < tender.lots.length; i++) ...[
+          _LotCard(lot: tender.lots[i], formatPrice: _formatPrice),
+          if (i < tender.lots.length - 1) const SizedBox(height: 10),
+        ],
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    final procedureRows = <(String, String?)>[
+      (
+        'Дата и время начала подачи заявок',
+        _formatDateTime(procedure?.applicationStartAt),
+      ),
+      (
+        'Дата и время окончания подачи заявок',
+        _formatDateTime(procedure?.applicationDeadline),
+      ),
+      ('Дата проведения процедуры', _formatDateTime(procedure?.proposalDate)),
+      (
+        'Дата подведения итогов',
+        _formatDateTime(procedure?.determiningSupplierTime),
+      ),
+      ('Место подведения итогов', procedure?.resultsLocation),
+    ];
+    final hasPlatform =
+        tender.electronicPlatform != null ||
+        (tender.planGraphPosition != null &&
+            tender.planGraphPosition!.isNotEmpty);
+    final hasProcedure = _hasVisibleRows(procedureRows);
+
+    if (hasProcedure || hasPlatform) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.event_note_rounded,
+          iconColor: p.green,
+          title: 'ПОРЯДОК РАЗМЕЩЕНИЯ ЗАКАЗА',
+        ),
+        const SizedBox(height: 10),
+      ]);
+      if (hasProcedure) {
+        widgets.add(_DetailsCard(rows: procedureRows));
+      }
+      if (hasPlatform) {
+        if (hasProcedure) widgets.add(const SizedBox(height: 10));
+        widgets.add(
+          _PlatformCard(
+            platform: tender.electronicPlatform,
+            planGraphPosition: tender.planGraphPosition,
+          ),
+        );
+      }
+      widgets.add(const SizedBox(height: 18));
+    }
+
+    if (customer != null && _hasContactsData(customer)) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.contact_mail_rounded,
+          iconColor: p.accent,
+          title: 'КОНТАКТНАЯ ИНФОРМАЦИЯ',
+        ),
+        const SizedBox(height: 10),
+        _ContactsCard(customer: customer),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.documents.isNotEmpty) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.folder_rounded,
+          iconColor: p.accent,
+          title: 'ДОКУМЕНТЫ ЗАКУПКИ (${tender.documents.length})',
+        ),
+        const SizedBox(height: 10),
+        _DocumentsCard(documents: tender.documents),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.contractExecution != null &&
+        _hasExecutionData(tender.contractExecution!)) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.event_available_rounded,
+          iconColor: p.green,
+          title: 'СРОКИ ИСПОЛНЕНИЯ',
+        ),
+        const SizedBox(height: 10),
+        _ContractExecutionCard(exec: tender.contractExecution!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.financialAssurance.isNotEmpty) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.account_balance_wallet_rounded,
+          iconColor: p.accent,
+          title: 'ФИНАНСОВОЕ ОБЕСПЕЧЕНИЕ',
+        ),
+        const SizedBox(height: 10),
+        _FinancialAssuranceCard(
+          items: tender.financialAssurance,
+          formatPrice: _formatPrice,
+        ),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.participantRequirements != null &&
+        _hasRequirementsData(tender.participantRequirements!)) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.verified_user_rounded,
+          iconColor: p.gold,
+          title: 'ТРЕБОВАНИЯ К УЧАСТНИКАМ',
+        ),
+        const SizedBox(height: 10),
+        _ParticipantRequirementsCard(req: tender.participantRequirements!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.contractConditions != null &&
+        _hasContractConditionsData(tender.contractConditions!)) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.assignment_rounded,
+          iconColor: p.accent,
+          title: 'УСЛОВИЯ КОНТРАКТА',
+        ),
+        const SizedBox(height: 10),
+        _ContractConditionsCard(cond: tender.contractConditions!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.nationalRegime != null && tender.nationalRegime!.isNotEmpty) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.public_rounded,
+          iconColor: p.inkDim,
+          title: 'НАЦИОНАЛЬНЫЙ РЕЖИМ',
+        ),
+        const SizedBox(height: 10),
+        _NationalRegimeCard(text: tender.nationalRegime!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.bidAssurance != null &&
+        _hasBidAssuranceData(tender.bidAssurance!)) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.lock_clock_rounded,
+          iconColor: p.accent,
+          title: 'ОБЕСПЕЧЕНИЕ ЗАЯВКИ',
+        ),
+        const SizedBox(height: 10),
+        _BidAssuranceCard(
+          assurance: tender.bidAssurance!,
+          formatPrice: _formatPrice,
+        ),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.executionAssurance != null &&
+        _hasExecutionAssuranceData(tender.executionAssurance!)) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.shield_rounded,
+          iconColor: p.gold,
+          title: 'ОБЕСПЕЧЕНИЕ ИСПОЛНЕНИЯ',
+        ),
+        const SizedBox(height: 10),
+        _ExecutionAssuranceCard(assurance: tender.executionAssurance!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.qualityWarranty != null &&
+        _hasQualityWarrantyData(tender.qualityWarranty!)) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.verified_rounded,
+          iconColor: p.green,
+          title: 'ГАРАНТИЯ КАЧЕСТВА',
+        ),
+        const SizedBox(height: 10),
+        _QualityWarrantyCard(warranty: tender.qualityWarranty!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.bankingSupport != null && tender.bankingSupport!.isNotEmpty) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.account_balance_rounded,
+          iconColor: p.inkDim,
+          title: 'БАНКОВСКОЕ СОПРОВОЖДЕНИЕ',
+        ),
+        const SizedBox(height: 10),
+        _SimpleTextCard(text: tender.bankingSupport!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    return widgets;
+  }
+
+  List<Widget> _aiSections(AppPalette p) {
+    final widgets = <Widget>[];
+
+    if (tender.tenderScore != null) {
+      if (tender.tenderScore!.hasDeepAnalysis) {
+        widgets.addAll([
+          _SectionHead(
+            icon: Icons.workspace_premium_rounded,
+            iconColor: p.accent2,
+            title: 'РЕКОМЕНДАЦИЯ AI',
+          ),
+          const SizedBox(height: 10),
+          _OverallScoreCard(score: tender.tenderScore!),
+          const SizedBox(height: 18),
+        ]);
+        if (tender.tenderScore!.summary != null) {
+          widgets.addAll([
+            _SectionHead(
+              icon: Icons.description_outlined,
+              iconColor: p.inkDim,
+              title: 'СВОДКА AI',
+            ),
+            const SizedBox(height: 10),
+            _SummaryCard(text: tender.tenderScore!.summary!),
+            const SizedBox(height: 18),
+          ]);
+        }
+      }
+
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.auto_awesome,
+          iconColor: p.accent2,
+          title: 'AI-ОЦЕНКА ТЕНДЕРА',
+        ),
+        const SizedBox(height: 10),
+        _AiScoreCard(score: tender.tenderScore!),
+        const SizedBox(height: 18),
+      ]);
+
+      if (tender.tenderScore!.scoreBreakdown != null) {
+        widgets.addAll([
+          _SectionHead(
+            icon: Icons.analytics_outlined,
+            iconColor: p.inkDim,
+            title: 'РАЗБОР AI-ОЦЕНКИ',
+          ),
+          const SizedBox(height: 10),
+          _ScoreBreakdownCard(breakdown: tender.tenderScore!.scoreBreakdown!),
+          const SizedBox(height: 18),
+        ]);
+      }
+    }
+
+    if (personalScore != null) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.gps_fixed_rounded,
+          iconColor: p.gold,
+          title: 'ПЕРСОНАЛЬНЫЙ ПРОГНОЗ',
+        ),
+        const SizedBox(height: 10),
+        _PersonalScoreCard(score: personalScore!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.tenderScore?.risks != null &&
+        tender.tenderScore!.risks!.isNotEmpty) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.warning_amber_rounded,
+          iconColor: p.red,
+          title: 'РИСКИ AI',
+        ),
+        const SizedBox(height: 10),
+        _RisksCard(risks: tender.tenderScore!.risks!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.tenderScore?.requirementsForBidder != null &&
+        tender.tenderScore!.requirementsForBidder!.isNotEmpty) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.fact_check_outlined,
+          iconColor: p.accent2,
+          title: 'ТРЕБОВАНИЯ К УЧАСТНИКУ AI',
+        ),
+        const SizedBox(height: 10),
+        _RequirementsCard(items: tender.tenderScore!.requirementsForBidder!),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    if (tender.tenderScore?.technicalRequirements != null &&
+        tender.tenderScore!.technicalRequirements!.isNotEmpty) {
+      widgets.addAll([
+        _SectionHead(
+          icon: Icons.settings_outlined,
+          iconColor: p.inkDim,
+          title: 'ТЕХНИЧЕСКИЕ ТРЕБОВАНИЯ AI',
+        ),
+        const SizedBox(height: 10),
+        _TechRequirementsCard(
+          items: tender.tenderScore!.technicalRequirements!,
+        ),
+        const SizedBox(height: 18),
+      ]);
+    }
+
+    return widgets;
   }
 
   @override
@@ -131,270 +518,8 @@ class TenderScreen extends StatelessWidget {
                     deadlineColors: deadlineColors,
                   ),
                   const SizedBox(height: 18),
-                  if (tender.tenderScore != null) ...[
-                    if (tender.tenderScore!.hasDeepAnalysis) ...[
-                      _SectionHead(
-                        icon: Icons.workspace_premium_rounded,
-                        iconColor: p.accent2,
-                        title: 'РЕКОМЕНДАЦИЯ',
-                      ),
-                      const SizedBox(height: 10),
-                      _OverallScoreCard(score: tender.tenderScore!),
-                      const SizedBox(height: 18),
-                      if (tender.tenderScore!.summary != null) ...[
-                        _SectionHead(
-                          icon: Icons.description_outlined,
-                          iconColor: p.inkDim,
-                          title: 'СВОДКА',
-                        ),
-                        const SizedBox(height: 10),
-                        _SummaryCard(text: tender.tenderScore!.summary!),
-                        const SizedBox(height: 18),
-                      ],
-                    ],
-                    _SectionHead(
-                      icon: Icons.auto_awesome,
-                      iconColor: p.accent2,
-                      title: 'AI-ОЦЕНКА ТЕНДЕРА',
-                    ),
-                    const SizedBox(height: 10),
-                    _AiScoreCard(score: tender.tenderScore!),
-                    const SizedBox(height: 18),
-                    if (tender.tenderScore!.scoreBreakdown != null) ...[
-                      _SectionHead(
-                        icon: Icons.analytics_outlined,
-                        iconColor: p.inkDim,
-                        title: 'РАЗБОР AI-ОЦЕНКИ',
-                      ),
-                      const SizedBox(height: 10),
-                      _ScoreBreakdownCard(breakdown: tender.tenderScore!.scoreBreakdown!),
-                      const SizedBox(height: 18),
-                    ],
-                  ],
-                  if (personalScore != null) ...[
-                    _SectionHead(
-                      icon: Icons.gps_fixed_rounded,
-                      iconColor: p.gold,
-                      title: 'ПЕРСОНАЛЬНЫЙ ПРОГНОЗ',
-                    ),
-                    const SizedBox(height: 10),
-                    _PersonalScoreCard(score: personalScore!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.tenderScore?.risks != null &&
-                      tender.tenderScore!.risks!.isNotEmpty) ...[
-                    _SectionHead(
-                      icon: Icons.warning_amber_rounded,
-                      iconColor: p.red,
-                      title: 'РИСКИ',
-                    ),
-                    const SizedBox(height: 10),
-                    _RisksCard(risks: tender.tenderScore!.risks!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.tenderScore?.requirementsForBidder != null &&
-                      tender.tenderScore!.requirementsForBidder!.isNotEmpty) ...[
-                    _SectionHead(
-                      icon: Icons.fact_check_outlined,
-                      iconColor: p.accent2,
-                      title: 'ТРЕБОВАНИЯ К УЧАСТНИКУ',
-                    ),
-                    const SizedBox(height: 10),
-                    _RequirementsCard(items: tender.tenderScore!.requirementsForBidder!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.tenderScore?.technicalRequirements != null &&
-                      tender.tenderScore!.technicalRequirements!.isNotEmpty) ...[
-                    _SectionHead(
-                      icon: Icons.settings_outlined,
-                      iconColor: p.inkDim,
-                      title: 'ТЕХНИЧЕСКИЕ ТРЕБОВАНИЯ',
-                    ),
-                    const SizedBox(height: 10),
-                    _TechRequirementsCard(items: tender.tenderScore!.technicalRequirements!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.lots.isNotEmpty) ...[
-                    _SectionHead(
-                      icon: Icons.layers_rounded,
-                      iconColor: p.accent,
-                      title: tender.lots.length > 1
-                          ? 'ЛОТЫ ТЕНДЕРА (${tender.lots.length})'
-                          : 'ЛОТ',
-                    ),
-                    const SizedBox(height: 10),
-                    for (var i = 0; i < tender.lots.length; i++) ...[
-                      _LotCard(
-                        lot: tender.lots[i],
-                        formatPrice: _formatPrice,
-                      ),
-                      if (i < tender.lots.length - 1)
-                        const SizedBox(height: 10),
-                    ],
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.electronicPlatform != null ||
-                      (tender.planGraphPosition != null && tender.planGraphPosition!.isNotEmpty)) ...[
-                    _SectionHead(
-                      icon: Icons.storefront_rounded,
-                      iconColor: p.accent,
-                      title: 'ПРОЦЕДУРА И ПЛОЩАДКА',
-                    ),
-                    const SizedBox(height: 10),
-                    _PlatformCard(
-                      platform: tender.electronicPlatform,
-                      planGraphPosition: tender.planGraphPosition,
-                    ),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.contractExecution != null &&
-                      _hasExecutionData(tender.contractExecution!)) ...[
-                    _SectionHead(
-                      icon: Icons.event_available_rounded,
-                      iconColor: p.green,
-                      title: 'СРОКИ ИСПОЛНЕНИЯ',
-                    ),
-                    const SizedBox(height: 10),
-                    _ContractExecutionCard(exec: tender.contractExecution!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.financialAssurance.isNotEmpty) ...[
-                    _SectionHead(
-                      icon: Icons.account_balance_wallet_rounded,
-                      iconColor: p.accent,
-                      title: 'ФИНАНСОВОЕ ОБЕСПЕЧЕНИЕ',
-                    ),
-                    const SizedBox(height: 10),
-                    _FinancialAssuranceCard(
-                      items: tender.financialAssurance,
-                      formatPrice: _formatPrice,
-                    ),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.participantRequirements != null &&
-                      _hasRequirementsData(tender.participantRequirements!)) ...[
-                    _SectionHead(
-                      icon: Icons.verified_user_rounded,
-                      iconColor: p.gold,
-                      title: 'ТРЕБОВАНИЯ К УЧАСТНИКАМ',
-                    ),
-                    const SizedBox(height: 10),
-                    _ParticipantRequirementsCard(req: tender.participantRequirements!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.contractConditions != null &&
-                      _hasContractConditionsData(tender.contractConditions!)) ...[
-                    _SectionHead(
-                      icon: Icons.assignment_rounded,
-                      iconColor: p.accent,
-                      title: 'УСЛОВИЯ КОНТРАКТА',
-                    ),
-                    const SizedBox(height: 10),
-                    _ContractConditionsCard(cond: tender.contractConditions!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.nationalRegime != null && tender.nationalRegime!.isNotEmpty) ...[
-                    _SectionHead(
-                      icon: Icons.public_rounded,
-                      iconColor: p.inkDim,
-                      title: 'НАЦИОНАЛЬНЫЙ РЕЖИМ',
-                    ),
-                    const SizedBox(height: 10),
-                    _NationalRegimeCard(text: tender.nationalRegime!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.bidAssurance != null &&
-                      _hasBidAssuranceData(tender.bidAssurance!)) ...[
-                    _SectionHead(
-                      icon: Icons.lock_clock_rounded,
-                      iconColor: p.accent,
-                      title: 'ОБЕСПЕЧЕНИЕ ЗАЯВКИ',
-                    ),
-                    const SizedBox(height: 10),
-                    _BidAssuranceCard(
-                      assurance: tender.bidAssurance!,
-                      formatPrice: _formatPrice,
-                    ),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.executionAssurance != null &&
-                      _hasExecutionAssuranceData(tender.executionAssurance!)) ...[
-                    _SectionHead(
-                      icon: Icons.shield_rounded,
-                      iconColor: p.gold,
-                      title: 'ОБЕСПЕЧЕНИЕ ИСПОЛНЕНИЯ',
-                    ),
-                    const SizedBox(height: 10),
-                    _ExecutionAssuranceCard(assurance: tender.executionAssurance!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.qualityWarranty != null &&
-                      _hasQualityWarrantyData(tender.qualityWarranty!)) ...[
-                    _SectionHead(
-                      icon: Icons.verified_rounded,
-                      iconColor: p.green,
-                      title: 'ГАРАНТИЯ КАЧЕСТВА',
-                    ),
-                    const SizedBox(height: 10),
-                    _QualityWarrantyCard(warranty: tender.qualityWarranty!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.bankingSupport != null && tender.bankingSupport!.isNotEmpty) ...[
-                    _SectionHead(
-                      icon: Icons.account_balance_rounded,
-                      iconColor: p.inkDim,
-                      title: 'БАНКОВСКОЕ СОПРОВОЖДЕНИЕ',
-                    ),
-                    const SizedBox(height: 10),
-                    _SimpleTextCard(text: tender.bankingSupport!),
-                    const SizedBox(height: 18),
-                  ],
-                  if (customer != null && _hasContactsData(customer)) ...[
-                    _SectionHead(
-                      icon: Icons.contact_mail_rounded,
-                      iconColor: p.accent,
-                      title: 'КОНТАКТЫ',
-                    ),
-                    const SizedBox(height: 10),
-                    _ContactsCard(customer: customer),
-                    const SizedBox(height: 18),
-                  ],
-                  if (tender.documents.isNotEmpty) ...[
-                    _SectionHead(
-                      icon: Icons.folder_rounded,
-                      iconColor: p.accent,
-                      title: 'ДОКУМЕНТЫ ЗАКУПКИ (${tender.documents.length})',
-                    ),
-                    const SizedBox(height: 10),
-                    _DocumentsCard(documents: tender.documents),
-                    const SizedBox(height: 18),
-                  ],
-                  _SectionHead(
-                    icon: Icons.list_alt_rounded,
-                    iconColor: p.inkDim,
-                    title: 'ДЕТАЛИ ЗАКУПКИ',
-                  ),
-                  const SizedBox(height: 10),
-                  _DetailsCard(
-                    rows: [
-                      ('Заказчик', customer?.organization),
-                      ('ИНН', customer?.inn),
-                      ('Этап', tender.stage),
-                      ('Закон', tender.lawType),
-                      ('Регион', customer?.region ?? tender.regionCode),
-                      (
-                        'Подача заявок до',
-                        deadline != null ? _formatDate(deadline) : null
-                      ),
-                      (
-                        'Рассмотрение',
-                        procedure?.proposalDate != null
-                            ? _formatDate(procedure!.proposalDate)
-                            : null,
-                      ),
-                      ('Место подведения итогов', procedure?.resultsLocation),
-                    ],
-                  ),
+                  ..._officialSections(p, customer, procedure),
+                  ..._aiSections(p),
                 ],
               ),
             ),
@@ -485,6 +610,7 @@ class TenderScreen extends StatelessWidget {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text('Не удалось открыть ссылку'),
+                                duration: Duration(seconds: 2),
                               ),
                             );
                           }
@@ -573,11 +699,7 @@ class _Tag extends StatelessWidget {
 }
 
 class _AppBarBtn extends StatelessWidget {
-  const _AppBarBtn({
-    required this.icon,
-    this.color,
-    required this.onTap,
-  });
+  const _AppBarBtn({required this.icon, this.color, required this.onTap});
   final IconData icon;
   final Color? color;
   final VoidCallback onTap;
@@ -640,9 +762,7 @@ class _CustomerBlock extends StatelessWidget {
             decoration: BoxDecoration(
               color: p.accent.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: p.accent.withValues(alpha: 0.22),
-              ),
+              border: Border.all(color: p.accent.withValues(alpha: 0.22)),
             ),
             child: Icon(
               Icons.account_balance_outlined,
@@ -714,9 +834,7 @@ class _PriceCard extends StatelessWidget {
           ],
         ),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: p.accent.withValues(alpha: 0.25),
-        ),
+        border: Border.all(color: p.accent.withValues(alpha: 0.25)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -761,9 +879,7 @@ class _PriceCard extends StatelessWidget {
             Container(
               padding: const EdgeInsets.only(top: 14),
               decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: p.borderSoft, width: 1),
-                ),
+                border: Border(top: BorderSide(color: p.borderSoft, width: 1)),
               ),
               child: Row(
                 children: [
@@ -909,7 +1025,11 @@ class _AiScoreCard extends StatelessWidget {
               ),
             ],
           ),
-          if (score.description != null && score.description!.isNotEmpty) ...[
+          // description != summary — не дублируем текст СВОДКИ. Старые тендеры
+          // могли сохранить description == summary до фикса DeepAnalysisJob.
+          if (score.description != null &&
+              score.description!.isNotEmpty &&
+              score.description != score.summary) ...[
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -919,9 +1039,7 @@ class _AiScoreCard extends StatelessWidget {
                   topRight: Radius.circular(10),
                   bottomRight: Radius.circular(10),
                 ),
-                border: Border(
-                  left: BorderSide(color: p.accent, width: 2),
-                ),
+                border: Border(left: BorderSide(color: p.accent, width: 2)),
               ),
               child: Text(
                 score.description!,
@@ -942,7 +1060,11 @@ class _AiScoreCard extends StatelessWidget {
 }
 
 class _Metric extends StatelessWidget {
-  const _Metric({required this.label, required this.value, required this.color});
+  const _Metric({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
   final String label;
   final int? value;
   final Color color;
@@ -1002,10 +1124,7 @@ class _Metric extends StatelessWidget {
             borderRadius: BorderRadius.circular(3),
             child: Stack(
               children: [
-                Container(
-                  height: 4,
-                  color: p.inkMute.withValues(alpha: 0.15),
-                ),
+                Container(height: 4, color: p.inkMute.withValues(alpha: 0.15)),
                 FractionallySizedBox(
                   widthFactor: pct,
                   child: Container(
@@ -1042,9 +1161,7 @@ class _PersonalScoreCard extends StatelessWidget {
           ],
         ),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: p.gold.withValues(alpha: 0.28),
-        ),
+        border: Border.all(color: p.gold.withValues(alpha: 0.28)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1057,15 +1174,9 @@ class _PersonalScoreCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: p.gold.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: p.gold.withValues(alpha: 0.32),
-                  ),
+                  border: Border.all(color: p.gold.withValues(alpha: 0.32)),
                 ),
-                child: Icon(
-                  Icons.gps_fixed_rounded,
-                  size: 20,
-                  color: p.gold,
-                ),
+                child: Icon(Icons.gps_fixed_rounded, size: 20, color: p.gold),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1103,10 +1214,7 @@ class _PersonalScoreCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(4),
             child: Stack(
               children: [
-                Container(
-                  height: 6,
-                  color: p.inkMute.withValues(alpha: 0.15),
-                ),
+                Container(height: 6, color: p.inkMute.withValues(alpha: 0.15)),
                 FractionallySizedBox(
                   widthFactor: pct,
                   child: Container(
@@ -1166,10 +1274,7 @@ class _DetailsCard extends StatelessWidget {
         children: [
           for (var i = 0; i < visible.length; i++)
             Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 13,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 border: Border(
                   bottom: i == visible.length - 1
@@ -1178,28 +1283,38 @@ class _DetailsCard extends StatelessWidget {
                 ),
               ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    visible[i].$1,
-                    style: TextStyle(
-                      fontFamily: 'Manrope',
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: p.inkDim,
+                  // Лейбл — гибкий, переносится без обрезки
+                  Expanded(
+                    flex: 4,
+                    child: Text(
+                      visible[i].$1,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: p.inkDim,
+                        height: 1.3,
+                      ),
                     ),
                   ),
-                  const Spacer(),
-                  Flexible(
+                  const SizedBox(width: 10),
+                  // Значение — больше места, переносится по словам,
+                  // высота строки растёт по содержимому
+                  Expanded(
+                    flex: 6,
                     child: Text(
                       visible[i].$2!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
                       textAlign: TextAlign.right,
                       style: TextStyle(
                         fontFamily: 'Manrope',
-                        fontSize: 13,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         color: p.ink,
+                        height: 1.35,
                       ),
                     ),
                   ),
@@ -1230,14 +1345,18 @@ class _ContractExecutionCard extends StatelessWidget {
 
     if (exec.startDate != null) {
       rows.add(('Начало исполнения', _formatDate(exec.startDate!)));
-    } else if (exec.startDescription != null && exec.startDescription!.isNotEmpty) {
+    } else if (exec.startDescription != null &&
+        exec.startDescription!.isNotEmpty) {
       rows.add(('Начало исполнения', exec.startDescription!));
     }
     if (exec.endDate != null) {
       rows.add(('Срок исполнения', _formatDate(exec.endDate!)));
     }
     if (exec.isOwnFunds != null) {
-      rows.add(('За счёт собственных средств', exec.isOwnFunds! ? 'Да' : 'Нет'));
+      rows.add((
+        'За счёт собственных средств',
+        exec.isOwnFunds! ? 'Да' : 'Нет',
+      ));
     }
 
     return Container(
@@ -1264,8 +1383,7 @@ class _ContractExecutionCard extends StatelessWidget {
             if (rows.isNotEmpty) const SizedBox(height: 10),
           ],
           for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0)
-              Divider(height: 1, color: p.borderSoft),
+            if (i > 0) Divider(height: 1, color: p.borderSoft),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Row(
@@ -1326,7 +1444,8 @@ class _ParticipantRequirementsCard extends StatelessWidget {
     final p = context.pal;
     final hasPrivileges = req.privileges?.isNotEmpty ?? false;
     final hasReqs = req.requirements?.isNotEmpty ?? false;
-    final hasInfo = req.additionalInfo != null && req.additionalInfo!.isNotEmpty;
+    final hasInfo =
+        req.additionalInfo != null && req.additionalInfo!.isNotEmpty;
 
     return Container(
       decoration: BoxDecoration(
@@ -1339,7 +1458,11 @@ class _ParticipantRequirementsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (hasPrivileges) ...[
-            _RequirementsGroup(title: 'Преимущества', items: req.privileges!, color: p.gold),
+            _RequirementsGroup(
+              title: 'Преимущества',
+              items: req.privileges!,
+              color: p.gold,
+            ),
           ],
           if (hasReqs) ...[
             if (hasPrivileges) ...[
@@ -1347,7 +1470,11 @@ class _ParticipantRequirementsCard extends StatelessWidget {
               Divider(height: 1, color: p.borderSoft),
               const SizedBox(height: 12),
             ],
-            _RequirementsGroup(title: 'Требования к участникам', items: req.requirements!, color: p.accent),
+            _RequirementsGroup(
+              title: 'Требования к участникам',
+              items: req.requirements!,
+              color: p.accent,
+            ),
           ],
           if (hasInfo) ...[
             if (hasPrivileges || hasReqs) ...[
@@ -1384,7 +1511,11 @@ class _ParticipantRequirementsCard extends StatelessWidget {
 }
 
 class _RequirementsGroup extends StatelessWidget {
-  const _RequirementsGroup({required this.title, required this.items, required this.color});
+  const _RequirementsGroup({
+    required this.title,
+    required this.items,
+    required this.color,
+  });
   final String title;
   final List<String> items;
   final Color color;
@@ -1482,7 +1613,8 @@ class _ContractConditionsCard extends StatelessWidget {
             ),
           ],
           if (cond.unilateralRefusal != null) ...[
-            if (cond.deliveryPlace != null && cond.deliveryPlace!.isNotEmpty) ...[
+            if (cond.deliveryPlace != null &&
+                cond.deliveryPlace!.isNotEmpty) ...[
               const SizedBox(height: 12),
               Divider(height: 1, color: p.borderSoft),
               const SizedBox(height: 12),
@@ -1502,9 +1634,13 @@ class _ContractConditionsCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
-                    color: (cond.unilateralRefusal! ? p.green : p.inkDim).withValues(alpha: 0.14),
+                    color: (cond.unilateralRefusal! ? p.green : p.inkDim)
+                        .withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
@@ -1603,7 +1739,8 @@ class _BidAssuranceCard extends StatelessWidget {
             const SizedBox(height: 10),
             _StackedRow(label: 'Порядок внесения', value: assurance.order!),
           ],
-          if (assurance.bankDetails != null && assurance.bankDetails!.isNotEmpty) ...[
+          if (assurance.bankDetails != null &&
+              assurance.bankDetails!.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
               'Реквизиты счёта',
@@ -1652,11 +1789,14 @@ bool _hasQualityWarrantyData(QualityWarranty w) =>
     (w.producerRequirements != null && w.producerRequirements!.isNotEmpty);
 
 bool _hasContactsData(Customer c) =>
+    (c.organization != null && c.organization!.isNotEmpty) ||
+    (c.location != null && c.location!.isNotEmpty) ||
     (c.responsiblePerson != null && c.responsiblePerson!.isNotEmpty) ||
     (c.email != null && c.email!.isNotEmpty) ||
     (c.phoneNumber != null && c.phoneNumber!.isNotEmpty) ||
     (c.fax != null && c.fax!.isNotEmpty) ||
-    (c.postalAddress != null && c.postalAddress!.isNotEmpty);
+    (c.postalAddress != null && c.postalAddress!.isNotEmpty) ||
+    (c.additionalInformation != null && c.additionalInformation!.isNotEmpty);
 
 class _ExecutionAssuranceCard extends StatelessWidget {
   const _ExecutionAssuranceCard({required this.assurance});
@@ -1678,12 +1818,20 @@ class _ExecutionAssuranceCard extends StatelessWidget {
           if (assurance.required != null)
             _YesNoRow(label: 'Требуется', value: assurance.required!),
           if (assurance.percent != null)
-            _LabelValueRow(label: 'Размер', value: '${_formatPercent(assurance.percent!)} %', accent: true),
+            _LabelValueRow(
+              label: 'Размер',
+              value: '${_formatPercent(assurance.percent!)} %',
+              accent: true,
+            ),
           if (assurance.order != null && assurance.order!.isNotEmpty) ...[
             const SizedBox(height: 10),
-            _StackedRow(label: 'Порядок предоставления', value: assurance.order!),
+            _StackedRow(
+              label: 'Порядок предоставления',
+              value: assurance.order!,
+            ),
           ],
-          if (assurance.bankDetails != null && assurance.bankDetails!.isNotEmpty) ...[
+          if (assurance.bankDetails != null &&
+              assurance.bankDetails!.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
               'Платёжные реквизиты',
@@ -1748,13 +1896,21 @@ class _QualityWarrantyCard extends StatelessWidget {
             const SizedBox(height: 10),
             _StackedRow(label: 'Срок гарантии', value: warranty.period!),
           ],
-          if (warranty.serviceInfo != null && warranty.serviceInfo!.isNotEmpty) ...[
+          if (warranty.serviceInfo != null &&
+              warranty.serviceInfo!.isNotEmpty) ...[
             const SizedBox(height: 10),
-            _StackedRow(label: 'Гарантийное обслуживание', value: warranty.serviceInfo!),
+            _StackedRow(
+              label: 'Гарантийное обслуживание',
+              value: warranty.serviceInfo!,
+            ),
           ],
-          if (warranty.producerRequirements != null && warranty.producerRequirements!.isNotEmpty) ...[
+          if (warranty.producerRequirements != null &&
+              warranty.producerRequirements!.isNotEmpty) ...[
             const SizedBox(height: 10),
-            _StackedRow(label: 'Гарантия производителя', value: warranty.producerRequirements!),
+            _StackedRow(
+              label: 'Гарантия производителя',
+              value: warranty.producerRequirements!,
+            ),
           ],
         ],
       ),
@@ -1778,10 +1934,7 @@ class _DocumentsCard extends StatelessWidget {
       child: Column(
         children: [
           for (var i = 0; i < documents.length; i++)
-            _DocumentRow(
-              doc: documents[i],
-              isLast: i == documents.length - 1,
-            ),
+            _DocumentRow(doc: documents[i], isLast: i == documents.length - 1),
         ],
       ),
     );
@@ -1799,7 +1952,10 @@ class _DocumentRow extends StatelessWidget {
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не удалось открыть документ')),
+        const SnackBar(
+          content: Text('Не удалось открыть документ'),
+          duration: Duration(seconds: 2),
+        ),
       );
     }
   }
@@ -1807,12 +1963,20 @@ class _DocumentRow extends StatelessWidget {
   IconData _iconForType(String? contentType, String fileName) {
     final lower = (contentType ?? fileName).toLowerCase();
     if (lower.contains('pdf')) return Icons.picture_as_pdf_rounded;
-    if (lower.contains('xls') || lower.contains('sheet')) return Icons.grid_on_rounded;
-    if (lower.contains('doc') || lower.contains('word')) return Icons.description_rounded;
-    if (lower.contains('zip') || lower.contains('rar') || lower.contains('archive')) {
+    if (lower.contains('xls') || lower.contains('sheet')) {
+      return Icons.grid_on_rounded;
+    }
+    if (lower.contains('doc') || lower.contains('word')) {
+      return Icons.description_rounded;
+    }
+    if (lower.contains('zip') ||
+        lower.contains('rar') ||
+        lower.contains('archive')) {
       return Icons.folder_zip_rounded;
     }
-    if (lower.contains('image') || lower.contains('png') || lower.contains('jpg')) {
+    if (lower.contains('image') ||
+        lower.contains('png') ||
+        lower.contains('jpg')) {
       return Icons.image_rounded;
     }
     return Icons.insert_drive_file_rounded;
@@ -1910,20 +2074,31 @@ class _ContactsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.pal;
     final rows = <(String, String)>[];
-    if (customer.responsiblePerson != null && customer.responsiblePerson!.isNotEmpty) {
-      rows.add(('Ответственное лицо', customer.responsiblePerson!));
+    if (customer.organization != null && customer.organization!.isNotEmpty) {
+      rows.add(('Организатор', customer.organization!));
     }
-    if (customer.email != null && customer.email!.isNotEmpty) {
-      rows.add(('Email', customer.email!));
+    if (customer.location != null && customer.location!.isNotEmpty) {
+      rows.add(('Фактический адрес', customer.location!));
+    }
+    if (customer.postalAddress != null && customer.postalAddress!.isNotEmpty) {
+      rows.add(('Почтовый адрес', customer.postalAddress!));
+    }
+    if (customer.responsiblePerson != null &&
+        customer.responsiblePerson!.isNotEmpty) {
+      rows.add(('Контакты', customer.responsiblePerson!));
     }
     if (customer.phoneNumber != null && customer.phoneNumber!.isNotEmpty) {
       rows.add(('Телефон', customer.phoneNumber!));
     }
+    if (customer.email != null && customer.email!.isNotEmpty) {
+      rows.add(('Электронная почта', customer.email!));
+    }
     if (customer.fax != null && customer.fax!.isNotEmpty) {
       rows.add(('Факс', customer.fax!));
     }
-    if (customer.postalAddress != null && customer.postalAddress!.isNotEmpty) {
-      rows.add(('Почтовый адрес', customer.postalAddress!));
+    if (customer.additionalInformation != null &&
+        customer.additionalInformation!.isNotEmpty) {
+      rows.add(('Дополнительно', customer.additionalInformation!));
     }
 
     return Container(
@@ -1937,8 +2112,7 @@ class _ContactsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0)
-              Divider(height: 1, color: p.borderSoft),
+            if (i > 0) Divider(height: 1, color: p.borderSoft),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Column(
@@ -2004,7 +2178,11 @@ class _SimpleTextCard extends StatelessWidget {
 }
 
 class _LabelValueRow extends StatelessWidget {
-  const _LabelValueRow({required this.label, required this.value, this.accent = false});
+  const _LabelValueRow({
+    required this.label,
+    required this.value,
+    this.accent = false,
+  });
   final String label;
   final String value;
   final bool accent;
@@ -2126,7 +2304,10 @@ class _StackedRow extends StatelessWidget {
 }
 
 class _FinancialAssuranceCard extends StatelessWidget {
-  const _FinancialAssuranceCard({required this.items, required this.formatPrice});
+  const _FinancialAssuranceCard({
+    required this.items,
+    required this.formatPrice,
+  });
   final List<FinancialAssuranceItem> items;
   final String Function(double?) formatPrice;
 
@@ -2151,6 +2332,7 @@ class _FinancialAssuranceCard extends StatelessWidget {
           if (c == 'extrabudgetary') return 1;
           return 2;
         }
+
         return weight(a).compareTo(weight(b));
       });
 
@@ -2183,7 +2365,9 @@ class _FinancialAssuranceCard extends StatelessWidget {
   }
 
   String _resolveLabel(String category) {
-    if (_categoryLabels.containsKey(category)) return _categoryLabels[category]!;
+    if (_categoryLabels.containsKey(category)) {
+      return _categoryLabels[category]!;
+    }
     if (category.startsWith('kvr-')) return 'КВР ${category.substring(4)}';
     return category;
   }
@@ -2313,11 +2497,7 @@ class _PlatformCard extends StatelessWidget {
           if (platform?.name != null && platform!.name!.isNotEmpty)
             _PlatformRow(label: 'Площадка', value: platform!.name!),
           if (platform?.url != null && platform!.url!.isNotEmpty)
-            _PlatformRow(
-              label: 'Адрес',
-              value: platform!.url!,
-              isLink: true,
-            ),
+            _PlatformRow(label: 'Адрес', value: platform!.url!, isLink: true),
           if (planGraphPosition != null && planGraphPosition!.isNotEmpty)
             _PlatformRow(
               label: 'План-график',
@@ -2421,7 +2601,10 @@ class _LotCard extends StatelessWidget {
               if (lot.hasNationalRegime == true) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: p.orange.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(6),
@@ -2472,7 +2655,8 @@ class _LotCard extends StatelessWidget {
               ),
             ),
           ],
-          if (lot.detailedDescription != null && lot.detailedDescription!.isNotEmpty) ...[
+          if (lot.detailedDescription != null &&
+              lot.detailedDescription!.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
               lot.detailedDescription!,
@@ -2501,7 +2685,9 @@ class _LotCard extends StatelessWidget {
               description: lot.okvedDescription,
             ),
           ],
-          if (lot.unit != null || lot.quantity != null || lot.pricePerUnit != null) ...[
+          if (lot.unit != null ||
+              lot.quantity != null ||
+              lot.pricePerUnit != null) ...[
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(10),
@@ -2515,9 +2701,15 @@ class _LotCard extends StatelessWidget {
                   if (lot.unit != null && lot.unit!.isNotEmpty)
                     _LotItemRow(label: 'Единица измерения', value: lot.unit!),
                   if (lot.quantity != null)
-                    _LotItemRow(label: 'Количество', value: _formatQty(lot.quantity!)),
+                    _LotItemRow(
+                      label: 'Количество',
+                      value: _formatQty(lot.quantity!),
+                    ),
                   if (lot.pricePerUnit != null)
-                    _LotItemRow(label: 'Цена за ед.', value: '${formatPrice(lot.pricePerUnit)} ₽'),
+                    _LotItemRow(
+                      label: 'Цена за ед.',
+                      value: '${formatPrice(lot.pricePerUnit)} ₽',
+                    ),
                   if (lot.startPrice != null)
                     _LotItemRow(
                       label: 'Стоимость',
@@ -2541,7 +2733,11 @@ class _LotCard extends StatelessWidget {
 }
 
 class _LotItemRow extends StatelessWidget {
-  const _LotItemRow({required this.label, required this.value, this.accent = false});
+  const _LotItemRow({
+    required this.label,
+    required this.value,
+    this.accent = false,
+  });
   final String label;
   final String value;
   final bool accent;
@@ -2589,9 +2785,50 @@ class _LotMetaRow extends StatelessWidget {
   final String code;
   final String? description;
 
+  static String? _compactDescription(String? raw) {
+    if (raw == null) return null;
+    final text = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty) return null;
+
+    final codeRegex = RegExp(r'\b\d{2}\.\d{2}(?:\.\d+)*\b');
+    final matches = codeRegex.allMatches(text).toList();
+    if (matches.isEmpty) {
+      return text.length > 700 ? '${text.substring(0, 700).trim()}…' : text;
+    }
+
+    final parts = <String>[];
+    final seen = <String>{};
+
+    final prefix = text.substring(0, matches.first.start).trim();
+    if (prefix.isNotEmpty) {
+      final value = prefix.length > 220
+          ? '${prefix.substring(0, 220).trim()}…'
+          : prefix;
+      parts.add(value);
+      seen.add(value.toLowerCase());
+    }
+
+    for (var i = 0; i < matches.length && parts.length < 8; i++) {
+      final start = matches[i].start;
+      final end = i + 1 < matches.length ? matches[i + 1].start : text.length;
+      final value = text.substring(start, end).trim();
+      if (value.isEmpty) continue;
+
+      final key = value.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (!seen.add(key)) continue;
+      parts.add(value);
+    }
+
+    final compact = parts.join(' · ');
+    return compact.length > 700
+        ? '${compact.substring(0, 700).trim()}…'
+        : compact;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final compactDescription = _compactDescription(description);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2610,6 +2847,8 @@ class _LotMetaRow extends StatelessWidget {
         ),
         Expanded(
           child: RichText(
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
             text: TextSpan(
               children: [
                 TextSpan(
@@ -2621,9 +2860,9 @@ class _LotMetaRow extends StatelessWidget {
                     color: p.ink,
                   ),
                 ),
-                if (description != null && description!.isNotEmpty)
+                if (compactDescription != null && compactDescription.isNotEmpty)
                   TextSpan(
-                    text: '  $description',
+                    text: '  $compactDescription',
                     style: TextStyle(
                       fontFamily: 'Manrope',
                       fontSize: 12,
@@ -2831,7 +3070,8 @@ class _ScoreBreakdownCard extends StatelessWidget {
               components: breakdown.profitability!.components,
             ),
           ],
-          if (breakdown.profitability != null && breakdown.competition != null) ...[
+          if (breakdown.profitability != null &&
+              breakdown.competition != null) ...[
             const SizedBox(height: 14),
             Divider(color: p.borderSoft, height: 1),
             const SizedBox(height: 14),
@@ -2924,11 +3164,14 @@ class _ScoreBreakdownCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: entry.value.score / 100,
               backgroundColor: p.surface2,
-              valueColor: AlwaysStoppedAnimation(_scoreColor(p, entry.value.score)),
+              valueColor: AlwaysStoppedAnimation(
+                _scoreColor(p, entry.value.score),
+              ),
               minHeight: 5,
             ),
           ),
-          if (entry.value.reasoning != null && entry.value.reasoning!.isNotEmpty) ...[
+          if (entry.value.reasoning != null &&
+              entry.value.reasoning!.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
               entry.value.reasoning!,
@@ -2967,12 +3210,23 @@ class _RisksCard extends StatelessWidget {
     'technical': 'Технический',
   };
 
-  ({Color fg, Color bg, IconData icon}) _severityStyle(AppPalette p, String severity) {
+  ({Color fg, Color bg, IconData icon}) _severityStyle(
+    AppPalette p,
+    String severity,
+  ) {
     switch (severity) {
       case 'high':
-        return (fg: p.red, bg: p.red.withValues(alpha: 0.14), icon: Icons.error_rounded);
+        return (
+          fg: p.red,
+          bg: p.red.withValues(alpha: 0.14),
+          icon: Icons.error_rounded,
+        );
       case 'medium':
-        return (fg: p.orange, bg: p.orange.withValues(alpha: 0.14), icon: Icons.warning_amber_rounded);
+        return (
+          fg: p.orange,
+          bg: p.orange.withValues(alpha: 0.14),
+          icon: Icons.warning_amber_rounded,
+        );
       default:
         return (fg: p.inkDim, bg: p.surface2, icon: Icons.info_outline_rounded);
     }
@@ -3002,25 +3256,28 @@ class _RisksCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Builder(builder: (_) {
-                    final s = _severityStyle(p, risks[i].severity);
-                    return Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: s.bg,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(s.icon, color: s.fg, size: 16),
-                    );
-                  }),
+                  Builder(
+                    builder: (_) {
+                      final s = _severityStyle(p, risks[i].severity);
+                      return Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: s.bg,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(s.icon, color: s.fg, size: 16),
+                      );
+                    },
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _categoryLabels[risks[i].category] ?? risks[i].category,
+                          _categoryLabels[risks[i].category] ??
+                              risks[i].category,
                           style: TextStyle(
                             fontFamily: 'Manrope',
                             fontSize: 11,
@@ -3105,7 +3362,10 @@ class _RequirementsCard extends StatelessWidget {
                   if (items[i].isCritical) ...[
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: p.red.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(5),
