@@ -81,15 +81,7 @@ public class SearchController : ControllerBase
     public IActionResult UpdateProfile(Guid id, [FromBody] UpdateSearchProfileDTO profileDTO)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        SearchProfile? updated;
-        try
-        {
-            updated = _searchProfileService.UpdateProfile(id, profileDTO, userId);
-        }
-        catch (ProFeatureRequiredException ex)
-        {
-            return StatusCode(403, new { error = "pro_required", message = ex.Message });
-        }
+        var updated = _searchProfileService.UpdateProfile(id, profileDTO, userId);
         if (updated == null) return NotFound();
         return Ok(updated);
     }

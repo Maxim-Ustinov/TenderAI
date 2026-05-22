@@ -45,7 +45,6 @@ namespace TenderAI.Core.Services
                 Id = Guid.NewGuid(),
                 Email = email,
                 Name = name,
-                NotificationsEnabled = false,
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
                 CreatedAt = DateTime.UtcNow
             };
@@ -89,6 +88,28 @@ namespace TenderAI.Core.Services
             }
         }
 
+        public async Task<DeleteAccountResult> DeleteAccount(Guid userId, string? password, string? confirmation)
+        {
+            var user = _userRepository.GetById(userId);
+            if (user == null) return DeleteAccountResult.NotFound;
+
+            var passwordOk =
+                !string.IsNullOrWhiteSpace(password)
+                && BCrypt.Net.BCrypt.Verify(password, user.PasswordHash);
+
+            var confirmationOk =
+                string.Equals(
+                    confirmation?.Trim(),
+                    "Подтверждаю",
+                    StringComparison.OrdinalIgnoreCase);
+
+            if (!passwordOk && !confirmationOk)
+                return DeleteAccountResult.InvalidConfirmation;
+
+            await _userRepository.DeleteAccountAsync(userId, user.Email);
+            return DeleteAccountResult.Deleted;
+        }
+
         private string GenerateToken(User user)
         {
             var key = new SymmetricSecurityKey(
@@ -108,5 +129,12 @@ namespace TenderAI.Core.Services
 
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
+    }
+
+    public enum DeleteAccountResult
+    {
+        Deleted,
+        NotFound,
+        InvalidConfirmation
     }
 }

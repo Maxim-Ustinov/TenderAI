@@ -25,6 +25,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly AppDbContext _db;
         private readonly HttpClient _http;
         private readonly HtmlParser _parser;
+        private readonly IRawHtmlStore _rawHtmlStore;
         private readonly IDocumentDownloader _downloader;
         private readonly IDocumentTextExtractor _extractor;
         private readonly IAttachmentStorage _storage;
@@ -41,6 +42,7 @@ namespace TenderAI.Infrastructure.Jobs
             AppDbContext db,
             HttpClient http,
             HtmlParser parser,
+            IRawHtmlStore rawHtmlStore,
             IDocumentDownloader downloader,
             IDocumentTextExtractor extractor,
             IAttachmentStorage storage,
@@ -52,6 +54,7 @@ namespace TenderAI.Infrastructure.Jobs
             _db = db;
             _http = http;
             _parser = parser;
+            _rawHtmlStore = rawHtmlStore;
             _downloader = downloader;
             _extractor = extractor;
             _storage = storage;
@@ -76,6 +79,13 @@ namespace TenderAI.Infrastructure.Jobs
 
             if (!hasActivePro)
             {
+                // PRO мог истечь между enqueue и стартом job'а. Откатываем 'pending'
+                // в null, иначе тендер застрянет навсегда: DeepAnalysisEnqueueJob
+                // подбирает только null/failed_budget. Когда PRO вернётся —
+                // EnqueueJob снова его подхватит. 'done' не трогаем (force-reanalyze).
+                await _db.TenderScores
+                    .Where(s => s.TenderId == tenderId && s.DeepStatus == "pending")
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.DeepStatus, (string?)null));
                 _log.LogDebug("Tender {Id}: no active PRO users, skipping deep analysis", tenderId);
                 return;
             }
@@ -190,9 +200,26 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
+            await _rawHtmlStore.SaveRecentAsync(new RawHtmlSnapshot(
+                Source: "deep-analysis-documents",
+                Url: docsUrl,
+                Html: docsHtml,
+                TenderId: tender.Id,
+                ExternalId: tender.ExternalId,
+                LawType: tender.LawType));
+
             var links = _parser.ExtractDocumentLinks(docsHtml, tender.LawType);
             if (links.Count == 0)
             {
+                await _rawHtmlStore.SaveLowCoverageAsync(new RawHtmlSnapshot(
+                    Source: "deep-analysis-documents",
+                    Url: docsUrl,
+                    Html: docsHtml,
+                    TenderId: tender.Id,
+                    ExternalId: tender.ExternalId,
+                    LawType: tender.LawType,
+                    Reason: "no-document-links"));
+
                 score.DeepStatus = "skipped";
                 await _db.SaveChangesAsync();
                 _log.LogInformation("Tender {Id}: no document links found, skipping", tender.Id);

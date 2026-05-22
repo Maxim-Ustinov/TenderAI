@@ -35,9 +35,6 @@ class AuthService {
       final user = response.data['user'];
       await tokenStorage.saveName(user?['name']?.toString() ?? '');
       await tokenStorage.saveEmail(user?['email']?.toString() ?? '');
-      await tokenStorage.saveNotificationsEnabled(
-        user?['notificationsEnabled'] ?? true,
-      );
       await tokenStorage.saveIsPro(user?['isPro'] ?? false);
       await tokenStorage.saveProExpiresAt(user?['proExpiresAt']?.toString());
       return response.data['token'];
@@ -119,6 +116,38 @@ class AuthService {
       return 'Ошибка сети';
     } catch (e) {
       return 'Ошибка: $e';
+    }
+  }
+
+  Future<String?> deleteAccount({
+    String? password,
+    String? confirmation,
+  }) async {
+    try {
+      await apiClient.delete(
+        '/api/auth/account',
+        data: {'password': password, 'confirmation': confirmation},
+      );
+      return null;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      final data = e.response?.data;
+      if (status == 400 && data is Map) {
+        return data['message']?.toString() ??
+            'Введите пароль или слово «Подтверждаю»';
+      }
+      if (status == 401) {
+        return 'Сессия истекла. Войдите снова';
+      }
+      if (status == 429) {
+        return 'Слишком много попыток. Попробуйте позже';
+      }
+      if (status == 404) {
+        return 'Аккаунт уже удалён';
+      }
+      return 'Не удалось удалить аккаунт';
+    } catch (_) {
+      return 'Ошибка сети';
     }
   }
 }

@@ -54,7 +54,12 @@ namespace TenderAI.Infrastructure.ExternalServices
             var (startPrice, currency) = ParsePrice(card);
             var publishedAt = ExtractDate(card, "Размещено");
             var updatedAt = ExtractDate(card, "Обновлено");
-            var regionCode = RegionMap.ResolveCodeFromText(CleanText(card.InnerText));
+            // Регион — только из названия заказчика, НЕ из всего текста карточки.
+            // В полном InnerText "Москва" может встретиться в названии объекта
+            // ("поставка в Москву") и дать ложный код 77. Если в названии
+            // заказчика региона нет — оставляем null: HtmlParseJob дотянет регион
+            // с детальной страницы (там есть точное поле "Регион"/адрес).
+            var regionCode = RegionMap.ResolveCodeFromText(customer);
             var customerEntity = !string.IsNullOrEmpty(customer) || regionCode != null
                 ? new Customer
                 {

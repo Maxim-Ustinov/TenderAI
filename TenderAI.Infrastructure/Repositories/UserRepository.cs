@@ -1,6 +1,7 @@
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Infrastructure.Database;
+using Microsoft.EntityFrameworkCore;
 
 namespace TenderAI.Infrastructure.Repositories
 {
@@ -22,19 +23,6 @@ namespace TenderAI.Infrastructure.Repositories
             return _db.Users.FirstOrDefault(u => u.Email == email);
         }
 
-        public void UpdateNotifications(Guid userId, bool enabled)
-        {
-            var user = _db.Users.FirstOrDefault(u => u.Id == userId);
-            if (user == null) return;
-            user.NotificationsEnabled = enabled;
-            _db.SaveChanges();
-        }
-
-        public List<User> GetUsersWithNotifications()
-        {
-            return _db.Users.Where(u => u.NotificationsEnabled == true).ToList();
-        }
-
         public User? GetById(Guid userId)
         {
             return _db.Users.FirstOrDefault(u => u.Id == userId);
@@ -44,6 +32,49 @@ namespace TenderAI.Infrastructure.Repositories
         {
             _db.Users.Update(user);
             _db.SaveChanges();
+        }
+
+        public async Task DeleteAccountAsync(Guid userId, string email)
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync();
+
+            var profileIds = await _db.SearchProfiles
+                .Where(p => p.UserId == userId)
+                .Select(p => p.Id)
+                .ToListAsync();
+
+            if (profileIds.Count > 0)
+            {
+                await _db.PersonalTenderScores
+                    .Where(s => profileIds.Contains(s.ProfileId))
+                    .ExecuteDeleteAsync();
+            }
+
+            await _db.Alerts
+                .Where(a => a.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _db.SavedTenders
+                .Where(s => s.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _db.Payments
+                .Where(p => p.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _db.SearchProfiles
+                .Where(p => p.UserId == userId)
+                .ExecuteDeleteAsync();
+
+            await _db.EmailVerificationCodes
+                .Where(c => c.Email == email)
+                .ExecuteDeleteAsync();
+
+            await _db.Users
+                .Where(u => u.Id == userId)
+                .ExecuteDeleteAsync();
+
+            await tx.CommitAsync();
         }
     }
 }

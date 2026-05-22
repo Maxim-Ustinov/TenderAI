@@ -214,7 +214,7 @@ SmartTender/
 **Search profiles:** `POST /Create` (создаёт с пустыми фильтрами — настраивается через чат), `GET /GetProfiles`, `PUT /{id}`, `DELETE /{id}` (auto-recreate "Все тендеры").
 **Tenders:** `GET /TendersFeed?profileId=&page=&pageSize=` → `PagedResult<Tender>`. `GET /{id}`.
 **Notifications:** `POST /toggle` (мастер-свитч).
-**GPT chat:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 3/день). **Протестировано вживую через proxyapi.ru** — GPT корректно различает `action=answer` (просто отвечает, спрашивает уточнения) и `action=updateFilters` (обновляет ParsedParams). На примере "Покажи тендеры на ремонт зданий в Москве до 5 миллионов" → `keywords=["ремонт зданий"], regionCodes=["77"], priceTo=5000000`.
+**GPT chat:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 5/день). **Протестировано вживую через proxyapi.ru** — GPT корректно различает `action=answer` (просто отвечает, спрашивает уточнения) и `action=updateFilters` (обновляет ParsedParams). На примере "Покажи тендеры на ремонт зданий в Москве до 5 миллионов" → `keywords=["ремонт зданий"], regionCodes=["77"], priceTo=5000000`.
 **Saved:** `POST /Save/{id}`, `DELETE /{id}`, `GET /GetSaved` (с Include Tender).
 **Search pipeline:** `SearchPagesJob` тащит реальные данные с zakupki.gov.ru (HTML-страница поиска, раз в 5 минут, сейчас dev-режим `recordsPerPage=_10` на каждый закон со всеми стадиями; перед продом поднять до `_100`), сразу заполняет основные поля. `HtmlParseJob` догоняет детали (Email, телефон, адрес, даты, метаданные 44/223-ФЗ) когда детальная страница тендера становится доступна.
 **Универсальный AI-скоринг:** `ScoringJob` оценивает тендеры через `gpt-4o-mini`. Стоимость ~0.027 коп / тендер. Оценки разнообразные (Profitability 30-80, Competition 10-80), описания осмысленные.
@@ -261,7 +261,7 @@ SmartTender/
 |---|---|---|
 | Профилей поиска | 1 | 10 |
 | AI оценка | универсальная | универсальная **+ персональная** |
-| Чат с GPT | 3/день | без ограничений |
+| Чат с GPT | 5/день | без ограничений |
 | История | 7 дней | 90 дней |
 | Регионов | 1 | Все |
 | Площадки (после релиза) | только госзакупки | + коммерческие |
@@ -493,7 +493,7 @@ SmartTender/
    - [ ] Атрибут/фильтр `[ProOnly]` для эндпоинтов и в API возвращать 403 `{error: "pro_only"}` если юзер не Pro.
    - [ ] **Deep Analysis — только для Pro.** `GET /api/tenders/{id}` для Free должен возвращать только базовые поля (Title, Customer, Price, Profitability, Competition, Description). Для Pro — полный TenderScore с Summary, OverallScore, ScoreBreakdown, Risks, RequirementsForBidder.
    - [ ] **Лимиты профилей.** Free = 1 профиль, Pro = 10. Проверка в `SearchProfileService.CreateProfile`.
-   - [x] **Чат-лимит.** Free = 3 сообщения/день (`DailyChatCount` + `ChatCountResetAt`), Pro — без лимита. Реализовано в `GptController`.
+   - [x] **Чат-лимит.** Free = 5 сообщений/день (`PlanLimits.FreeDailyChatLimit`, `DailyChatCount` + `ChatCountResetAt`), Pro — без лимита. Реализовано в `GptController`.
    - [ ] **Регионы.** Free = только 1 регион в `regionCodes`. Pro — без лимита.
    - [x] **Персональный scoring (`PersonalTenderScore`)** — только для Pro. Free получает `Scores = null`.
    - [x] **Принудительный reanalysis** — `POST /api/tenders/{id}/request-reanalysis` доступен только Pro + rate-limit 5/день.

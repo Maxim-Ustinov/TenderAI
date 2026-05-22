@@ -39,19 +39,6 @@ class TokenStorage {
     return await _storage.read(key: 'theme');
   }
 
-  Future<void> saveNotificationsEnabled(bool enabled) async {
-    await _storage.write(
-      key: 'notifications_enabled',
-      value: enabled.toString(),
-    );
-  }
-
-  Future<bool> getNotificationsEnabled() async {
-    final v = await _storage.read(key: 'notifications_enabled');
-    if (v == null) return true;
-    return v == 'true';
-  }
-
   Future<void> saveIsPro(bool isPro) async {
     await _storage.write(key: 'is_pro', value: isPro.toString());
   }

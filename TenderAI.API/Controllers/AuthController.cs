@@ -3,6 +3,8 @@ using TenderAI.Core.Services;
 using Microsoft.AspNetCore.RateLimiting;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Interfaces;
+using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
 
 [ApiController]
 [Route("api/auth")]
@@ -80,7 +82,6 @@ public class AuthController : ControllerBase
                 Id = result.User.Id,
                 Email = result.User.Email,
                 Name = result.User.Name,
-                NotificationsEnabled = result.User.NotificationsEnabled,
                 IsPro = result.User.IsPro,
                 ProExpiresAt = result.User.ProExpiresAt,
                 CreatedAt = result.User.CreatedAt
@@ -107,12 +108,35 @@ public class AuthController : ControllerBase
                     Id = result.User.Id,
                     Email = result.User.Email,
                     Name = result.User.Name,
-                    NotificationsEnabled = result.User.NotificationsEnabled,
                     IsPro = result.User.IsPro,
                     ProExpiresAt = result.User.ProExpiresAt,
                     CreatedAt = result.User.CreatedAt
                 }
             });
         }
+    }
+
+    [Authorize]
+    [EnableRateLimiting("auth")]
+    [HttpDelete("account")]
+    public async Task<IActionResult> DeleteAccount([FromBody] DeleteAccountRequest? request)
+    {
+        var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        var result = await _authService.DeleteAccount(
+            userId,
+            request?.Password,
+            request?.Confirmation);
+
+        return result switch
+        {
+            DeleteAccountResult.Deleted => NoContent(),
+            DeleteAccountResult.NotFound => NotFound(),
+            DeleteAccountResult.InvalidConfirmation => BadRequest(new
+            {
+                error = "invalid_confirmation",
+                message = "Укажите пароль от аккаунта или введите «Подтверждаю»."
+            }),
+            _ => StatusCode(500)
+        };
     }
 }

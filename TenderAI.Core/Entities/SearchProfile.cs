@@ -11,6 +11,9 @@ namespace TenderAI.Core.Entities
         public bool IsActive { get; set; }
         public DateTime CreatedAt { get; set; }
         public bool NotificationsEnabled { get; set; } = false;
-        public int? MinProfitability { get; set; } // "high", "medium", "low" 
+        // Момент включения уведомлений. NotificationJob шлёт только тендеры,
+        // опубликованные ПОСЛЕ этой отметки — защита от залпа по всей истории.
+        public DateTime? NotificationsEnabledAt { get; set; }
+        public int? MinProfitability { get; set; } // "high", "medium", "low"
     }
 }

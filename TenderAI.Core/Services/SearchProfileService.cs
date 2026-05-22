@@ -20,13 +20,6 @@ namespace TenderAI.Core.Services
         public bool IsPro { get; }
     }
 
-    public class ProFeatureRequiredException : Exception
-    {
-        public ProFeatureRequiredException(string message) : base(message)
-        {
-        }
-    }
-
     public class SearchProfileService
     {
         private readonly ISearchRepository _searchRepository;
@@ -97,7 +90,20 @@ namespace TenderAI.Core.Services
             var hasActivePro = PlanLimits.HasActivePro(user);
             profile.Name = profileDTO.Name ?? profile.Name;
             profile.ParsedParams = profileDTO.ParsedParams ?? profile.ParsedParams;
-            profile.NotificationsEnabled = hasActivePro && profileDTO.NotificationsEnabled;
+            // Уведомления трогаем ТОЛЬКО если поле пришло в DTO — иначе у PRO-юзера
+            // настройка сбрасывалась бы при любом редактировании профиля (смена
+            // имени/фильтров). Для Free принудительно false — это PRO-фича.
+            if (profileDTO.NotificationsEnabled.HasValue)
+            {
+                var enabled = hasActivePro && profileDTO.NotificationsEnabled.Value;
+                // Отсечка флуда: при включении (false→true) запоминаем момент.
+                // NotificationJob шлёт только тендеры, опубликованные после него.
+                if (enabled && !profile.NotificationsEnabled)
+                    profile.NotificationsEnabledAt = DateTime.UtcNow;
+                else if (!enabled)
+                    profile.NotificationsEnabledAt = null;
+                profile.NotificationsEnabled = enabled;
+            }
             return _searchRepository.Update(profile);
         }
     }

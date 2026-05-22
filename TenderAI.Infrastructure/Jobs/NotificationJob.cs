@@ -14,10 +14,12 @@ namespace TenderAI.Infrastructure.Jobs
     {
         private readonly ILogger<NotificationJob> _logger;
         private readonly AppDbContext _db;
-        public NotificationJob(ILogger<NotificationJob> logger, AppDbContext db)
+        private readonly IPushSender _pushSender;
+        public NotificationJob(ILogger<NotificationJob> logger, AppDbContext db, IPushSender pushSender)
         {
             _logger = logger;
             _db = db;
+            _pushSender = pushSender;
         }
         [DisableConcurrentExecution(timeoutInSeconds: 300)]
         public async Task Run()
@@ -45,6 +47,7 @@ namespace TenderAI.Infrastructure.Jobs
             var alertsSet = existingAlerts.Select(a => (a.UserId, a.TenderId)).ToHashSet();
 
             var newAlerts = new List<Alert>();
+            var pushQueue = new List<(User User, Tender Tender)>();
             foreach (var profile in activeProfiles)
             {
                     var parsed = JsonSerializer.Deserialize<ParsedSearchParams>(
@@ -52,7 +55,12 @@ namespace TenderAI.Infrastructure.Jobs
                         new JsonSerializerOptions { PropertyNameCaseInsensitive = true});
                     if (parsed == null) continue;
 
-                    var matching = TenderService.ApplyFilters(allTenders.AsQueryable(), parsed).ToList();
+                    // Отсечка флуда: только тендеры, опубликованные после включения
+                    // уведомлений у профиля. Иначе первый тик после включения
+                    // создал бы алерты на всю историю совпадений.
+                    var matching = TenderService.ApplyFilters(allTenders.AsQueryable(), parsed)
+                        .Where(t => t.PublishedAt > profile.NotificationsEnabledAt)
+                        .ToList();
                     foreach (var tender in matching)
                 {
                     var key = (profile.UserId, tender.Id);
@@ -66,11 +74,53 @@ namespace TenderAI.Infrastructure.Jobs
                         SentAt = DateTime.UtcNow
                     });
                     alertsSet.Add(key);
+
+                    if (profile.User != null && !string.IsNullOrEmpty(profile.User.FcmToken))
+                        pushQueue.Add((profile.User, tender));
                 }
             }
             _db.Alerts.AddRange(newAlerts);
             await _db.SaveChangesAsync();
             _logger.LogInformation("Created {Count} new alerts for {Profiles} profiles", newAlerts.Count, activeProfiles.Count);
+
+            // Пуши шлём ПОСЛЕ сохранения алертов: если отправка упадёт, алерты
+            // уже в БД → дедуп не даст продублировать их на следующем тике.
+            await SendPushesAsync(pushQueue);
+        }
+
+        // Шлёт push на каждый новый алерт. Мёртвые токены (приложение удалено/
+        // переустановлено — FCM отвечает Unregistered) обнуляем в User.FcmToken.
+        private async Task SendPushesAsync(List<(User User, Tender Tender)> queue)
+        {
+            if (queue.Count == 0) return;
+
+            var deadTokenUserIds = new HashSet<Guid>();
+            int sent = 0;
+            foreach (var (user, tender) in queue)
+            {
+                if (deadTokenUserIds.Contains(user.Id)) continue;
+                if (string.IsNullOrEmpty(user.FcmToken)) continue;
+
+                var result = await _pushSender.SendAsync(
+                    user.FcmToken,
+                    "Новый тендер по вашим фильтрам",
+                    tender.Title ?? "Нажмите, чтобы открыть",
+                    new Dictionary<string, string> { ["tenderId"] = tender.Id.ToString() });
+
+                if (result == PushResult.Sent) sent++;
+                else if (result == PushResult.InvalidToken) deadTokenUserIds.Add(user.Id);
+            }
+
+            if (deadTokenUserIds.Count > 0)
+            {
+                await _db.Users
+                    .Where(u => deadTokenUserIds.Contains(u.Id))
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.FcmToken, (string?)null));
+            }
+
+            _logger.LogInformation(
+                "Notifications: push sent={Sent}/{Total}, dead tokens cleared={Dead}",
+                sent, queue.Count, deadTokenUserIds.Count);
         }
     }
 }

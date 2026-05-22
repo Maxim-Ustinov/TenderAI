@@ -25,6 +25,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly HttpClient _http;
         private readonly HtmlParser _parser;
         private readonly ITenderDocumentRepository _repo;
+        private readonly IRawHtmlStore _rawHtmlStore;
         private readonly int _minProfitability;
 
         public DocumentLinksParseJob(
@@ -33,6 +34,7 @@ namespace TenderAI.Infrastructure.Jobs
             HttpClient http,
             HtmlParser parser,
             ITenderDocumentRepository repo,
+            IRawHtmlStore rawHtmlStore,
             IConfiguration config)
         {
             _log = log;
@@ -40,6 +42,7 @@ namespace TenderAI.Infrastructure.Jobs
             _http = http;
             _parser = parser;
             _repo = repo;
+            _rawHtmlStore = rawHtmlStore;
             _minProfitability = config.GetValue<int?>("DeepAnalysis:MinProfitability") ?? 50;
         }
 
@@ -60,14 +63,37 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
-            int withDocs = 0, requeuedDeepAnalysis = 0;
+            // PRO-статус проверяем один раз на весь батч, а не на каждый тендер.
+            var hasActivePro = await _db.Users.AnyAsync(u =>
+                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
+
+            int withDocs = 0, fetchFailed = 0, requeuedDeepAnalysis = 0;
             foreach (var tender in tenders)
             {
                 try
                 {
                     var docsUrl = HtmlParser.BuildDocumentsUrl(tender.Url!);
                     var html = await _http.GetStringAsync(docsUrl);
+                    await _rawHtmlStore.SaveRecentAsync(new RawHtmlSnapshot(
+                        Source: "document-links",
+                        Url: docsUrl,
+                        Html: html,
+                        TenderId: tender.Id,
+                        ExternalId: tender.ExternalId,
+                        LawType: tender.LawType));
+
                     var links = _parser.ExtractDocumentLinks(html, tender.LawType);
+                    if (links.Count == 0)
+                    {
+                        await _rawHtmlStore.SaveLowCoverageAsync(new RawHtmlSnapshot(
+                            Source: "document-links",
+                            Url: docsUrl,
+                            Html: html,
+                            TenderId: tender.Id,
+                            ExternalId: tender.ExternalId,
+                            LawType: tender.LawType,
+                            Reason: "no-document-links"));
+                    }
 
                     var entities = links.Select(l => new TenderDocument
                     {
@@ -85,12 +111,13 @@ namespace TenderAI.Infrastructure.Jobs
                     if (links.Count > 0)
                     {
                         withDocs++;
-                        if (await RequeueSkippedDeepAnalysisAsync(tender.Id))
+                        if (hasActivePro && await RequeueSkippedDeepAnalysisAsync(tender.Id))
                             requeuedDeepAnalysis++;
                     }
                 }
                 catch (Exception e)
                 {
+                    fetchFailed++;
                     _log.LogWarning(e, "Failed to fetch documents for tender {Id} ({Url})",
                         tender.Id, tender.Url);
                 }
@@ -101,15 +128,20 @@ namespace TenderAI.Infrastructure.Jobs
             _log.LogInformation(
                 "Document-links: processed {Total}, with docs {WithDocs}, deep requeued {Requeued}",
                 tenders.Count, withDocs, requeuedDeepAnalysis);
+            _log.LogInformation(
+                "ParseCoverage DocumentLinksParseJob: processed={Total}; parsed={Parsed}; documents={DocumentsFound}/{Parsed} ({DocumentsPct:0.0}%); fetchFailed={FetchFailed}; deepRequeued={Requeued}",
+                tenders.Count,
+                tenders.Count - fetchFailed,
+                withDocs,
+                tenders.Count - fetchFailed,
+                ParseCoverage.Percent(withDocs, tenders.Count - fetchFailed),
+                fetchFailed,
+                requeuedDeepAnalysis);
         }
 
+        // PRO-гейт проверяется в Run() один раз на батч — здесь только eligibility.
         private async Task<bool> RequeueSkippedDeepAnalysisAsync(Guid tenderId)
         {
-            var hasActivePro = await _db.Users.AnyAsync(u =>
-                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
-
-            if (!hasActivePro) return false;
-
             var eligible = await _db.TenderScores.AnyAsync(s =>
                 s.TenderId == tenderId
                 && s.DeepStatus == "skipped"

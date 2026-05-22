@@ -96,7 +96,13 @@
       "Bash(journalctl --user -u cloudflared -n 35 --no-pager)",
       "Bash(command -v cloudflared)",
       "Read(//usr/bin/**)",
-      "Bash(pacman -Q cloudflared)"
+      "Bash(pacman -Q cloudflared)",
+      "Bash(dotnet run *)",
+      "Bash(dart analyze *)",
+      "Bash(git rm *)",
+      "Bash(cd tender_ai && dart analyze lib/features/account/account_screen.dart lib/core/storage/token_storage.dart lib/core/services/auth_service.dart 2>&1 | tail -6 && echo \"=== backend build ===\" && cd .. && dotnet build TenderAI.API/TenderAI.API.csproj -v quiet 2>&1 | grep -E 'error|Build \\(succeeded|FAILED\\)|Error\\\\\\(s\\\\\\)' | head -10)",
+      "Read(//home/Maxim_Ustinov/**)",
+      "Bash(grep -vE '^\\\\s*$')"
     ]
   }
 }

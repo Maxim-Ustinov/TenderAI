@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "947207865601",
+    "project_id": "smarttenderai",
+    "storage_bucket": "smarttenderai.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:947207865601:android:52da67b3fd7c96bf728700",
+        "android_client_info": {
+          "package_name": "com.tenderai.tender_ai"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDdn4vJJkF9Sn-ASSwZ9F-dKMKUpBL-rfw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

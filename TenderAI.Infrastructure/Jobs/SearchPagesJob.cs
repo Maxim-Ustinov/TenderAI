@@ -20,20 +20,20 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly HttpClient _httpClient;
         private readonly AppDbContext _db;
         private readonly SearchCardParser _cardParser;
-        private readonly HtmlParser _htmlParser;
+        private readonly IRawHtmlStore _rawHtmlStore;
         private readonly ILogger<SearchPagesJob> _logger;
 
         public SearchPagesJob(
             HttpClient httpClient,
             AppDbContext db,
             SearchCardParser cardParser,
-            HtmlParser htmlParser,
+            IRawHtmlStore rawHtmlStore,
             ILogger<SearchPagesJob> logger)
         {
             _httpClient = httpClient;
             _db = db;
             _cardParser = cardParser;
-            _htmlParser = htmlParser;
+            _rawHtmlStore = rawHtmlStore;
             _logger = logger;
         }
 
@@ -69,12 +69,6 @@ namespace TenderAI.Infrastructure.Jobs
                         updatedCount++;
                     }
 
-                    if (existingTender.RegionCode == null)
-                    {
-                        await TryEnrichDetails(existingTender);
-                        if (existingTender.RegionCode != null) updatedCount++;
-                    }
-
                     // Триггер для UpdateCheckJob: фиксируем что updatedAt сменился
                     if (t.UpdatedAt.HasValue &&
                         (existingTender.UpdatedAt == null || existingTender.UpdatedAt < t.UpdatedAt))
@@ -86,7 +80,6 @@ namespace TenderAI.Infrastructure.Jobs
                 }
                 else
                 {
-                    await TryEnrichDetails(t);
                     newTenders.Add(t);
                 }
             }
@@ -111,28 +104,30 @@ namespace TenderAI.Infrastructure.Jobs
                 return new List<Tender>();
             }
 
+            var lawType = lawQuery.Contains("fz223", StringComparison.OrdinalIgnoreCase)
+                ? "223-ФЗ"
+                : "44-ФЗ";
+            await _rawHtmlStore.SaveRecentAsync(new RawHtmlSnapshot(
+                Source: "search-pages",
+                Url: url,
+                Html: html,
+                LawType: lawType,
+                Reason: lawQuery));
+
             var doc = new HtmlDocument();
             doc.LoadHtml(html);
-            return _cardParser.ParseDocument(doc);
-        }
-
-        private async Task TryEnrichDetails(Tender tender)
-        {
-            if (string.IsNullOrWhiteSpace(tender.Url)) return;
-            if (tender.Url.StartsWith('/'))
-                tender.Url = "https://zakupki.gov.ru" + tender.Url;
-
-            try
+            var tenders = _cardParser.ParseDocument(doc);
+            if (tenders.Count == 0)
             {
-                var html = await _httpClient.GetStringAsync(tender.Url);
-                _htmlParser.EnrichTender(tender, html);
-                await Task.Delay(250);
+                await _rawHtmlStore.SaveLowCoverageAsync(new RawHtmlSnapshot(
+                    Source: "search-pages",
+                    Url: url,
+                    Html: html,
+                    LawType: lawType,
+                    Reason: "no-search-cards"));
             }
-            catch (Exception e)
-            {
-                _logger.LogDebug(e, "Detail HTML not ready for tender {ExternalId} ({Url})",
-                    tender.ExternalId, tender.Url);
-            }
+
+            return tenders;
         }
     }
 }

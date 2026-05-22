@@ -3,7 +3,6 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Interfaces;
-using TenderAI.Core.Constants;
 
 [ApiController]
 [Route("api/notifications")]
@@ -11,20 +10,29 @@ using TenderAI.Core.Constants;
 public class NotificationController : ControllerBase
 {
     private readonly IUserRepository _userRepository;
+
     public NotificationController(IUserRepository userRepository)
     {
         _userRepository = userRepository;
     }
 
-    [HttpPost("toggle")]
-    public IActionResult Toggle([FromBody] ToggleNotificationsDto dto)
+    // Регистрация FCM-токена устройства. Клиент шлёт его при логине / старте
+    // приложения и при ротации токена самим FCM. Хранится один токен на юзера —
+    // см. план single-device session: активное устройство всегда одно.
+    // Не PRO-gated: токен безвреден сам по себе, а пуши и так шлёт только
+    // NotificationJob и только PRO-юзерам.
+    [HttpPost("register-token")]
+    public IActionResult RegisterToken([FromBody] RegisterFcmTokenDto dto)
     {
+        if (string.IsNullOrWhiteSpace(dto.Token))
+            return BadRequest(new { error = "token_required", message = "Токен устройства не передан." });
+
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         var user = _userRepository.GetById(userId);
-        if (dto.Enabled && !PlanLimits.HasActivePro(user))
-            return StatusCode(403, new { error = "pro_required", message = "Уведомления доступны только для PRO-статуса." });
+        if (user == null) return Unauthorized();
 
-        _userRepository.UpdateNotifications(userId, dto.Enabled);
+        user.FcmToken = dto.Token.Trim();
+        _userRepository.Update(user);
         return NoContent();
     }
 }

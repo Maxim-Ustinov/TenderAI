@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:tender_ai/core/services/notification_service.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:tender_ai/features/saved/savedTenders_screen.dart';
 import 'package:go_router/go_router.dart';
+import 'package:tender_ai/features/account/edit_account_screen.dart';
 import 'package:tender_ai/main.dart';
 
 class AccountScreen extends StatefulWidget {
@@ -17,11 +17,9 @@ class AccountScreen extends StatefulWidget {
 class _AccountScreenState extends State<AccountScreen> {
   String? userName;
   String? userEmail;
-  bool _notificationsEnabled = true;
-  bool _notificationsSaving = false;
   bool _hasActivePro = false;
+  DateTime? _proExpiresAt;
   final TokenStorage tokenStorage = TokenStorage();
-  final NotificationService notificationService = NotificationService();
 
   @override
   void initState() {
@@ -32,51 +30,18 @@ class _AccountScreenState extends State<AccountScreen> {
   Future<void> _loadUserData() async {
     final name = await tokenStorage.getName();
     final email = await tokenStorage.getEmail();
-    final notif = await tokenStorage.getNotificationsEnabled();
     final hasActivePro = await tokenStorage.getHasActivePro();
+    final rawProExpiresAt = await tokenStorage.getProExpiresAt();
+    final proExpiresAt = rawProExpiresAt == null || rawProExpiresAt.isEmpty
+        ? null
+        : DateTime.tryParse(rawProExpiresAt)?.toLocal();
     if (!mounted) return;
     setState(() {
       userName = name;
       userEmail = email;
       _hasActivePro = hasActivePro;
-      _notificationsEnabled = hasActivePro && notif;
+      _proExpiresAt = proExpiresAt;
     });
-  }
-
-  Future<void> _toggleNotifications(bool value) async {
-    if (_notificationsSaving) return;
-    if (value && !_hasActivePro) {
-      _showProSnack('Уведомления доступны только для PRO-статуса.');
-      return;
-    }
-    setState(() {
-      _notificationsEnabled = value;
-      _notificationsSaving = true;
-    });
-    final ok = await notificationService.toggle(value);
-    if (!mounted) return;
-    if (ok) {
-      await tokenStorage.saveNotificationsEnabled(value);
-      if (!mounted) return;
-      setState(() => _notificationsSaving = false);
-    } else {
-      setState(() {
-        _notificationsEnabled = !value;
-        _notificationsSaving = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Не удалось изменить уведомления'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-    }
-  }
-
-  void _showProSnack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
-    );
   }
 
   Future<void> _logout() async {
@@ -268,14 +233,37 @@ class _AccountScreenState extends State<AccountScreen> {
                   ),
                 ),
 
-                _ProfileCard(
-                  initial: initial,
-                  name: userName ?? '—',
-                  email: userEmail ?? '—',
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => EditAccountScreen(
+                            name: userName ?? '—',
+                            email: userEmail ?? '—',
+                          ),
+                        ),
+                      );
+                      // На случай если имя/аватар поменяются — перечитаем данные.
+                      _loadUserData();
+                    },
+                    borderRadius: BorderRadius.circular(22),
+                    child: _ProfileCard(
+                      initial: initial,
+                      name: userName ?? '—',
+                      email: userEmail ?? '—',
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 14),
 
-                _ProBanner(onTap: () {}),
+                _ProBanner(
+                  isActive: _hasActivePro,
+                  expiresAt: _proExpiresAt,
+                  onTap: () {},
+                ),
 
                 const _SectionLabel('Главное'),
                 _ListGroup(
@@ -300,43 +288,6 @@ class _AccountScreenState extends State<AccountScreen> {
                       onTap: () {
                         tabIndexNotifier.value = 1;
                       },
-                    ),
-                    _RowSpec(
-                      icon: Icons.notifications_outlined,
-                      tone: _Tone.green,
-                      title: 'Уведомления',
-                      subtitle: _hasActivePro
-                          ? 'Push о лучших тендерах'
-                          : 'Доступно для PRO-статуса',
-                      trailing: _hasActivePro
-                          ? Switch(
-                              value: _notificationsEnabled,
-                              onChanged: _notificationsSaving
-                                  ? null
-                                  : _toggleNotifications,
-                              activeThumbColor: Colors.white,
-                              activeTrackColor: p.accent,
-                              inactiveThumbColor: p.inkMute,
-                              inactiveTrackColor: p.surface2,
-                              trackOutlineColor:
-                                  WidgetStateProperty.resolveWith(
-                                    (states) =>
-                                        states.contains(WidgetState.selected)
-                                        ? p.accent
-                                        : p.border,
-                                  ),
-                            )
-                          : IconButton(
-                              tooltip: 'PRO-статус',
-                              onPressed: () => _showProSnack(
-                                'Уведомления доступны только для PRO-статуса.',
-                              ),
-                              icon: Icon(
-                                Icons.lock_rounded,
-                                color: p.gold,
-                                size: 19,
-                              ),
-                            ),
                     ),
                   ],
                 ),
@@ -532,45 +483,164 @@ class _ProfileCard extends StatelessWidget {
   }
 }
 
-class _ProBanner extends StatelessWidget {
-  const _ProBanner({required this.onTap});
+class _ProBanner extends StatefulWidget {
+  const _ProBanner({
+    required this.isActive,
+    required this.expiresAt,
+    required this.onTap,
+  });
+
+  final bool isActive;
+  final DateTime? expiresAt;
   final VoidCallback onTap;
+
+  @override
+  State<_ProBanner> createState() => _ProBannerState();
+}
+
+class _ProBannerState extends State<_ProBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmer;
+
+  @override
+  void initState() {
+    super.initState();
+    _shimmer = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2600),
+    );
+    if (widget.isActive) _shimmer.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProBanner old) {
+    super.didUpdateWidget(old);
+    if (widget.isActive && !_shimmer.isAnimating) {
+      _shimmer.repeat();
+    } else if (!widget.isActive && _shimmer.isAnimating) {
+      _shimmer.stop();
+      _shimmer.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _shimmer.dispose();
+    super.dispose();
+  }
+
+  String _formatDateTime(DateTime date) {
+    final d = date.toLocal();
+    return '${d.day.toString().padLeft(2, '0')}.'
+        '${d.month.toString().padLeft(2, '0')}.'
+        '${d.year} '
+        '${d.hour.toString().padLeft(2, '0')}:'
+        '${d.minute.toString().padLeft(2, '0')}';
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final active = widget.isActive;
+
+    // Базовая палитра под состояние
+    final Color tint = active ? p.gold : p.inkMute;
+    final Color statusColor = active ? p.green : p.inkDim;
+
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
+        onTap: widget.onTap,
         borderRadius: BorderRadius.circular(18),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                p.gold.withValues(alpha: 0.18),
-                p.gold.withValues(alpha: 0.04),
+        child: AnimatedBuilder(
+          animation: _shimmer,
+          builder: (context, child) {
+            // Сдвиг блика по диагонали (-1..2), чтобы блик уходил за край.
+            final t = _shimmer.value;
+            final shift = -1.0 + t * 3.0;
+
+            final BoxDecoration decoration = active
+                ? BoxDecoration(
+                    // Базовая золотая подложка
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        p.gold.withValues(alpha: 0.22),
+                        p.gold.withValues(alpha: 0.06),
+                      ],
+                    ),
+                    border: Border.all(color: p.gold.withValues(alpha: 0.35)),
+                    borderRadius: BorderRadius.circular(18),
+                  )
+                : BoxDecoration(
+                    color: p.surface,
+                    border: Border.all(color: p.border),
+                    borderRadius: BorderRadius.circular(18),
+                  );
+
+            return Stack(
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                  decoration: decoration,
+                  child: child,
+                ),
+                // Бегущий золотой блик поверх — только если активна
+                if (active)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: ShaderMask(
+                          blendMode: BlendMode.srcATop,
+                          shaderCallback: (rect) {
+                            return LinearGradient(
+                              begin: Alignment(-1.0 + shift, -1.0),
+                              end: Alignment(0.0 + shift, 1.0),
+                              colors: [
+                                Colors.transparent,
+                                p.gold.withValues(alpha: 0.0),
+                                p.gold.withValues(alpha: 0.35),
+                                Colors.white.withValues(alpha: 0.55),
+                                p.gold.withValues(alpha: 0.35),
+                                p.gold.withValues(alpha: 0.0),
+                                Colors.transparent,
+                              ],
+                              stops: const [
+                                0.0,
+                                0.35,
+                                0.46,
+                                0.5,
+                                0.54,
+                                0.65,
+                                1.0,
+                              ],
+                            ).createShader(rect);
+                          },
+                          child: Container(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
-            ),
-            border: Border.all(color: p.gold.withValues(alpha: 0.30)),
-            borderRadius: BorderRadius.circular(18),
-          ),
+            );
+          },
           child: Row(
             children: [
               Container(
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: p.gold.withValues(alpha: 0.18),
+                  color: tint.withValues(alpha: active ? 0.18 : 0.12),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: p.gold.withValues(alpha: 0.35)),
+                  border: Border.all(
+                    color: tint.withValues(alpha: active ? 0.35 : 0.25),
+                  ),
                 ),
                 child: Icon(
                   Icons.workspace_premium_rounded,
-                  color: p.gold,
+                  color: active ? p.gold : p.inkDim,
                   size: 22,
                 ),
               ),
@@ -590,18 +660,36 @@ class _ProBanner extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Расширенные лимиты, ИИ‑оценка, push',
+                      active ? 'Активно' : 'Неактивно',
                       style: TextStyle(
                         fontFamily: 'Manrope',
                         fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: p.inkDim,
+                        fontWeight: FontWeight.w800,
+                        color: statusColor,
                       ),
                     ),
+                    if (active) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Истекает: ${widget.expiresAt == null ? 'не указано' : _formatDateTime(widget.expiresAt!)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: p.inkDim,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
-              Icon(Icons.arrow_forward_ios_rounded, color: p.gold, size: 14),
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                color: active ? p.gold : p.inkMute,
+                size: 14,
+              ),
             ],
           ),
         ),
@@ -684,7 +772,6 @@ class _RowSpec {
   final _Tone tone;
   final String title;
   final String? subtitle;
-  final Widget? trailing;
   final VoidCallback? onTap;
 
   const _RowSpec({
@@ -692,7 +779,6 @@ class _RowSpec {
     this.tone = _Tone.neutral,
     required this.title,
     this.subtitle,
-    this.trailing,
     this.onTap,
   });
 }
@@ -758,12 +844,7 @@ class _Row extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              spec.trailing ??
-                  Icon(
-                    Icons.arrow_forward_ios_rounded,
-                    size: 14,
-                    color: p.inkMute,
-                  ),
+              Icon(Icons.arrow_forward_ios_rounded, size: 14, color: p.inkMute),
             ],
           ),
         ),

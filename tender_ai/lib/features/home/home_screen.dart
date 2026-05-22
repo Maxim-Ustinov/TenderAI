@@ -1,18 +1,32 @@
 import 'package:flutter/material.dart';
+import 'package:tender_ai/core/services/push_service.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:tender_ai/features/account/account_screen.dart';
 import 'package:tender_ai/features/tenders/tenders_screen.dart';
 import 'package:tender_ai/features/profile/profile_screen.dart';
 import 'package:tender_ai/main.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
   static const _items = [
     (icon: Icons.format_list_bulleted_rounded, label: 'Тендеры'),
     (icon: Icons.search_rounded, label: 'Профили'),
     (icon: Icons.person_outline_rounded, label: 'Аккаунт'),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    // HomeScreen — пост-авторизационный экран: юзер залогинен.
+    // Регистрируем устройство в FCM. fire-and-forget — push не критичен.
+    PushService().init();
+  }
 
   @override
   Widget build(BuildContext context) {

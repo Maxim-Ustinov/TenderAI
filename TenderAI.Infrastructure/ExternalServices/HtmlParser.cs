@@ -10,7 +10,19 @@ namespace TenderAI.Infrastructure.ExternalServices
 {
     public class HtmlParser
     {
-        private void EnrichFrom44(Tender tender, HtmlDocument doc)
+        private readonly IReadOnlyList<IZakupkiTemplateParser> _templateParsers;
+
+        public HtmlParser()
+            : this(ZakupkiTemplateParserCatalog.Create())
+        {
+        }
+
+        internal HtmlParser(IReadOnlyList<IZakupkiTemplateParser> templateParsers)
+        {
+            _templateParsers = templateParsers;
+        }
+
+        internal static void EnrichFrom44(Tender tender, HtmlDocument doc)
         {
             var sections = ExtractSections44(doc);
             if (sections.Count == 0) return;
@@ -18,56 +30,132 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.TenderProcedure ??= new TenderProcedure();
             tender.ContractPrice ??= new ContractPrice();
 
-            tender.Customer.Organization ??= sections.GetValueOrDefault("Организация, осуществляющая размещение");
-            tender.Customer.PostalAddress = sections.GetValueOrDefault("Почтовый адрес");
-            tender.Customer.Location = sections.GetValueOrDefault("Место нахождения");
-            tender.Customer.ResponsiblePerson = sections.GetValueOrDefault("Ответственное должностное лицо");
-            tender.Customer.Email = sections.GetValueOrDefault("Адрес электронной почты");
-            tender.Customer.PhoneNumber = sections.GetValueOrDefault("Номер контактного телефона");
-            tender.Customer.Fax = sections.GetValueOrDefault("Факс");
-            tender.Customer.Region = sections.GetValueOrDefault("Регион");
-            tender.Customer.AdditionalInformation = sections.GetValueOrDefault("Дополнительная информация");
-            tender.RegionCode = RegionMap.ResolveCode(tender.Customer.Region);
+            tender.Customer.Organization ??= FindSectionValue(sections,
+                "Организация, осуществляющая размещение",
+                "Заказчик",
+                "Наименование заказчика",
+                "Наименование организации");
+            tender.Customer.PostalAddress = FindSectionValue(sections,
+                "Почтовый адрес",
+                "Адрес для направления корреспонденции");
+            tender.Customer.Location = FindSectionValue(sections,
+                "Место нахождения",
+                "Фактический адрес",
+                "Адрес места нахождения");
+            tender.Customer.ResponsiblePerson = FindSectionValue(sections,
+                "Ответственное должностное лицо",
+                "Контактное лицо",
+                "Контакты",
+                "Ответственный");
+            tender.Customer.Email = FindSectionValue(sections,
+                "Адрес электронной почты",
+                "Электронная почта",
+                "Email",
+                "E-mail");
+            tender.Customer.PhoneNumber = FindSectionValue(sections,
+                "Номер контактного телефона",
+                "Контактный телефон",
+                "Телефон",
+                "Номер телефона");
+            tender.Customer.Fax = FindSectionValue(sections, "Факс");
+            tender.Customer.Region = FindSectionValue(sections,
+                "Регион",
+                "Регион заказчика",
+                "Субъект Российской Федерации");
+            tender.Customer.AdditionalInformation = FindSectionValue(sections,
+                "Дополнительная информация",
+                "Дополнительные сведения");
+            // ??= а не =: SearchCardParser мог уже выставить RegionCode из карточки
+            // поиска. Если на детальной странице нет поля "Регион", ResolveCode
+            // вернёт null — плейн '=' затёр бы корректное значение карточки.
+            // Финальный резолвинг (в т.ч. из адресов) делает ResolveTenderRegion ниже.
+            tender.RegionCode ??= RegionMap.ResolveCode(tender.Customer.Region);
 
             tender.ContractPrice.StartPrice ??= ParseDecimal(
-    sections.GetValueOrDefault("Начальная (максимальная) цена контракта")
-    ?? sections.GetValueOrDefault("Максимальное значение цены контракта"));
-            tender.ContractPrice.Currency ??= sections.GetValueOrDefault("Валюта")
+                FindSectionValue(sections,
+                    "Начальная (максимальная) цена контракта",
+                    "Начальная максимальная цена контракта",
+                    "НМЦК",
+                    "Цена контракта",
+                    "Максимальное значение цены контракта"));
+            tender.ContractPrice.Currency ??= FindSectionValue(sections, "Валюта", "Валюта контракта")
                 ?? "РОССИЙСКИЙ РУБЛЬ";
-            tender.ContractPrice.IKZ = sections.GetValueOrDefault("Идентификационный код закупки (ИКЗ)");
+            tender.ContractPrice.IKZ = FindSectionValue(sections,
+                "Идентификационный код закупки (ИКЗ)",
+                "ИКЗ",
+                "Идентификационный код закупки");
 
-            tender.TenderType ??= sections.GetValueOrDefault("Способ определения поставщика (подрядчика, исполнителя)");
-            tender.Stage ??= sections.GetValueOrDefault("Этап закупки");
-            tender.Title ??= sections.GetValueOrDefault("Наименование объекта закупки")
-                ?? sections.GetValueOrDefault("Объект закупки")
+            tender.TenderType ??= FindSectionValue(sections,
+                "Способ определения поставщика (подрядчика, исполнителя)",
+                "Способ определения поставщика",
+                "Способ закупки",
+                "Способ размещения закупки");
+            tender.Stage ??= FindSectionValue(sections,
+                "Этап закупки",
+                "Статус закупки",
+                "Состояние закупки");
+            tender.Title ??= FindSectionValue(sections,
+                "Наименование объекта закупки",
+                "Объект закупки",
+                "Наименование закупки")
                 ?? tender.TenderType;
 
             tender.TenderProcedure.ApplicationStartAt = ParseDate(
-                sections.GetValueOrDefault("Дата и время начала срока подачи заявок"));
+                FindSectionValue(sections,
+                    "Дата и время начала срока подачи заявок",
+                    "Дата начала срока подачи заявок",
+                    "Дата начала подачи заявок",
+                    "Начало подачи заявок"));
 
             tender.TenderProcedure.ApplicationDeadline = ParseDate(
-                sections.GetValueOrDefault("Дата и время окончания срока подачи заявок"));
+                FindSectionValue(sections,
+                    "Дата и время окончания срока подачи заявок",
+                    "Дата окончания срока подачи заявок",
+                    "Дата окончания подачи заявок",
+                    "Окончание подачи заявок",
+                    "Дата и время окончания подачи заявок"));
 
             tender.TenderProcedure.ProposalDate = ParseDate(
-                sections.GetValueOrDefault("Дата проведения процедуры подачи предложений о цене контракта либо о сумме цен единиц товара, работы, услуги"));
+                FindSectionValue(sections,
+                    "Дата проведения процедуры подачи предложений о цене контракта либо о сумме цен единиц товара, работы, услуги",
+                    "Дата проведения процедуры",
+                    "Дата проведения аукциона",
+                    "Дата проведения электронного аукциона"));
 
             tender.TenderProcedure.DeterminingSupplierTime = ParseDate(
-                sections.GetValueOrDefault("Дата подведения итогов определения поставщика (подрядчика, исполнителя)"));
+                FindSectionValue(sections,
+                    "Дата подведения итогов определения поставщика (подрядчика, исполнителя)",
+                    "Дата подведения итогов",
+                    "Дата и время подведения итогов"));
 
             // На 44-ФЗ "Место подведения итогов" обычно не указывается, оставляем null.
             // На 223-ФЗ парсится в EnrichFrom223 (тот же ключ через sections-словарь).
-            tender.TenderProcedure.ResultsLocation ??= sections.GetValueOrDefault("Место подведения итогов");
+            tender.TenderProcedure.ResultsLocation ??= FindSectionValue(sections,
+                "Место подведения итогов",
+                "Место рассмотрения и оценки заявок",
+                "Место проведения процедуры");
 
             // --- Электронная площадка + план-график ---
-            var platformName = sections.GetValueOrDefault("Наименование электронной площадки в информационно-телекоммуникационной сети «Интернет»");
-            var platformUrl = sections.GetValueOrDefault("Адрес электронной площадки в информационно-телекоммуникационной сети «Интернет»");
+            var platformName = FindSectionValue(sections,
+                "Наименование электронной площадки в информационно-телекоммуникационной сети «Интернет»",
+                "Наименование электронной площадки",
+                "Электронная площадка",
+                "Площадка");
+            var platformUrl = FindSectionValue(sections,
+                "Адрес электронной площадки в информационно-телекоммуникационной сети «Интернет»",
+                "Адрес электронной площадки",
+                "Сайт электронной площадки");
             if (!string.IsNullOrEmpty(platformName) || !string.IsNullOrEmpty(platformUrl))
             {
                 tender.ElectronicPlatform ??= new ElectronicPlatform();
                 tender.ElectronicPlatform.Name ??= platformName;
                 tender.ElectronicPlatform.Url ??= platformUrl;
             }
-            tender.PlanGraphPosition ??= sections.GetValueOrDefault("Сведения о связи с позицией плана-графика");
+            tender.PlanGraphPosition ??= FindSectionValue(sections,
+                "Сведения о связи с позицией плана-графика",
+                "Связь с позицией плана-графика",
+                "Связь с План графиком",
+                "Позиция плана-графика");
 
             EnrichContractExecution44(tender, sections);
             EnrichFinancialAssurance44(tender, doc);
@@ -87,8 +175,13 @@ namespace TenderAI.Infrastructure.ExternalServices
         // или процентом ("2 %"). Различаем по наличию символа '%' в исходной строке.
         private static void EnrichBidAssurance44(Tender tender, Dictionary<string, string> sections)
         {
-            var required = sections.GetValueOrDefault("Требуется обеспечение заявки");
-            var amountRaw = sections.GetValueOrDefault("Размер обеспечения заявки");
+            var required = FindSectionValue(sections,
+                "Требуется обеспечение заявки",
+                "Обеспечение заявки",
+                "Наличие обеспечения заявки");
+            var amountRaw = FindSectionValue(sections,
+                "Размер обеспечения заявки",
+                "Сумма обеспечения заявки");
             var order = FindSectionValueContaining(sections, "Порядок внесения денежных средств в качестве обеспечения заявки");
             var bankDetails = FindSectionValueContaining(sections, "Реквизиты счета для учета операций со средствами");
 
@@ -127,10 +220,17 @@ namespace TenderAI.Infrastructure.ExternalServices
         // Обеспечение исполнения контракта (44-ФЗ).
         private static void EnrichExecutionAssurance44(Tender tender, Dictionary<string, string> sections)
         {
-            var required = sections.GetValueOrDefault("Требуется обеспечение исполнения контракта");
-            var percentRaw = sections.GetValueOrDefault("Размер обеспечения исполнения контракта");
+            var required = FindSectionValue(sections,
+                "Требуется обеспечение исполнения контракта",
+                "Обеспечение исполнения контракта",
+                "Наличие обеспечения исполнения контракта");
+            var percentRaw = FindSectionValue(sections,
+                "Размер обеспечения исполнения контракта",
+                "Сумма обеспечения исполнения контракта");
             var order = FindSectionValueContaining(sections, "Порядок предоставления обеспечения исполнения контракта");
-            var bankDetails = sections.GetValueOrDefault("Платежные реквизиты для обеспечения исполнения контракта");
+            var bankDetails = FindSectionValue(sections,
+                "Платежные реквизиты для обеспечения исполнения контракта",
+                "Реквизиты счета для обеспечения исполнения контракта");
 
             if (string.IsNullOrEmpty(required)
                 && string.IsNullOrEmpty(percentRaw)
@@ -153,10 +253,15 @@ namespace TenderAI.Infrastructure.ExternalServices
         // Требования к гарантии качества товара, работы, услуги (44-ФЗ).
         private static void EnrichQualityWarranty44(Tender tender, Dictionary<string, string> sections)
         {
-            var required = sections.GetValueOrDefault("Требуется гарантия качества товара, работы, услуги");
+            var required = FindSectionValue(sections,
+                "Требуется гарантия качества товара, работы, услуги",
+                "Требуется гарантия качества",
+                "Гарантия качества");
             var period = FindSectionValueContaining(sections, "Срок, на который предоставляется гарантия");
             var serviceInfo = FindSectionValueContaining(sections, "Информация о требованиях к гарантийному обслуживанию");
-            var producer = sections.GetValueOrDefault("Требования к гарантии производителя товара");
+            var producer = FindSectionValue(sections,
+                "Требования к гарантии производителя товара",
+                "Требования к гарантии производителя");
 
             if (string.IsNullOrEmpty(required)
                 && string.IsNullOrEmpty(period)
@@ -261,7 +366,15 @@ namespace TenderAI.Infrastructure.ExternalServices
         private static void EnrichContractConditions44(Tender tender, Dictionary<string, string> sections)
         {
             // Места поставки и отказ имеют длинные многословные заголовки. Ищем по подстроке.
-            var deliveryPlace = FindSectionValueContaining(sections, "Место поставки товара")
+            var deliveryPlace = FindSectionValue(sections,
+                    "Место поставки товара",
+                    "Место выполнения работы",
+                    "Место оказания услуги",
+                    "Место доставки товара",
+                    "Место поставки",
+                    "Адрес поставки",
+                    "Место поставки товара, выполнения работы или оказания услуги")
+                ?? FindSectionValueContaining(sections, "Место поставки товара")
                 ?? FindSectionValueContaining(sections, "Место выполнения работы")
                 ?? FindSectionValueContaining(sections, "Место оказания услуги")
                 ?? FindSectionValueContaining(sections, "Место доставки товара")
@@ -300,12 +413,62 @@ namespace TenderAI.Infrastructure.ExternalServices
 
         // sections-словарь ключ — полный заголовок секции, иногда длинный.
         // Этот helper ищет первый ключ, содержащий подстроку.
+        private static string? FindSectionValue(Dictionary<string, string> sections, params string[] aliases)
+        {
+            if (sections.Count == 0 || aliases.Length == 0) return null;
+
+            foreach (var alias in aliases)
+            {
+                foreach (var kv in sections)
+                    if (kv.Key.Equals(alias, StringComparison.OrdinalIgnoreCase))
+                        return kv.Value;
+            }
+
+            foreach (var alias in aliases)
+            {
+                var normalizedAlias = NormalizeSectionTitle(alias);
+                if (normalizedAlias.Length == 0) continue;
+
+                foreach (var kv in sections)
+                    if (NormalizeSectionTitle(kv.Key) == normalizedAlias)
+                        return kv.Value;
+            }
+
+            foreach (var alias in aliases)
+            {
+                var normalizedAlias = NormalizeSectionTitle(alias);
+                if (normalizedAlias.Length == 0) continue;
+
+                foreach (var kv in sections)
+                {
+                    var normalizedKey = NormalizeSectionTitle(kv.Key);
+                    if (normalizedKey.Contains(normalizedAlias, StringComparison.Ordinal)
+                        || normalizedAlias.Contains(normalizedKey, StringComparison.Ordinal))
+                        return kv.Value;
+                }
+            }
+
+            return null;
+        }
+
         private static string? FindSectionValueContaining(Dictionary<string, string> sections, string substring)
         {
             foreach (var kv in sections)
                 if (kv.Key.Contains(substring, StringComparison.OrdinalIgnoreCase))
                     return kv.Value;
             return null;
+        }
+
+        private static string NormalizeSectionTitle(string raw)
+        {
+            var text = HtmlEntity.DeEntitize(raw ?? string.Empty)
+                .Replace('ё', 'е')
+                .ToLowerInvariant();
+
+            text = Regex.Replace(text, @"\([^)]*\)", " ");
+            text = Regex.Replace(text, @"\b(дата\s+и\s+время|срока|по\s+местному\s+времени\s+заказчика)\b", " ");
+            text = Regex.Replace(text, @"[^а-яa-z0-9]+", " ");
+            return Regex.Replace(text, @"\s+", " ").Trim();
         }
 
         // Делит содержимое <span> по тегам <br>. Возвращает массив очищенных строк.
@@ -335,9 +498,16 @@ namespace TenderAI.Infrastructure.ExternalServices
         // Description — длинный вводный текст без section__title, для MVP не извлекаем (можем добавить позже).
         private static void EnrichContractExecution44(Tender tender, Dictionary<string, string> sections)
         {
-            var startDescRaw = sections.GetValueOrDefault("Дата начала исполнения контракта");
-            var endDateRaw = sections.GetValueOrDefault("Срок исполнения контракта");
-            var ownFundsRaw = sections.GetValueOrDefault("Закупка за счет собственных средств организации");
+            var startDescRaw = FindSectionValue(sections,
+                "Дата начала исполнения контракта",
+                "Начало исполнения контракта");
+            var endDateRaw = FindSectionValue(sections,
+                "Срок исполнения контракта",
+                "Дата окончания исполнения контракта",
+                "Окончание исполнения контракта");
+            var ownFundsRaw = FindSectionValue(sections,
+                "Закупка за счет собственных средств организации",
+                "Закупка за счет собственных средств");
 
             if (string.IsNullOrEmpty(startDescRaw)
                 && string.IsNullOrEmpty(endDateRaw)
@@ -499,7 +669,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             return m.Success && int.TryParse(m.Groups[1].Value, out var y) ? y : null;
         }
 
-        private void EnrichFrom223(Tender tender, HtmlDocument doc)
+        internal static void EnrichFrom223(Tender tender, HtmlDocument doc)
         {
             var sections = ExtractSections223(doc);
             if (sections.Count == 0) return;
@@ -508,17 +678,42 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.ContractPrice ??= new ContractPrice();
 
             // --- Customer ---
-            tender.Customer.Organization = sections.GetValueOrDefault("Наименование организации");
-            tender.Customer.Location = sections.GetValueOrDefault("Место нахождения");
-            tender.Customer.PostalAddress = sections.GetValueOrDefault("Почтовый адрес");
-            tender.Customer.ResponsiblePerson = sections.GetValueOrDefault("Контактное лицо");
-            tender.Customer.Email = sections.GetValueOrDefault("Адрес электронной почты");
-            tender.Customer.PhoneNumber = sections.GetValueOrDefault("Контактный телефон");
+            tender.Customer.Organization = FindSectionValue(sections,
+                "Наименование организации",
+                "Заказчик",
+                "Наименование заказчика",
+                "Организатор");
+            tender.Customer.Location = FindSectionValue(sections,
+                "Место нахождения",
+                "Фактический адрес",
+                "Адрес места нахождения");
+            tender.Customer.PostalAddress = FindSectionValue(sections,
+                "Почтовый адрес",
+                "Адрес для направления корреспонденции");
+            tender.Customer.ResponsiblePerson = FindSectionValue(sections,
+                "Контактное лицо",
+                "Контакты",
+                "Ответственное лицо");
+            tender.Customer.Email = FindSectionValue(sections,
+                "Адрес электронной почты",
+                "Электронная почта",
+                "Email",
+                "E-mail");
+            tender.Customer.PhoneNumber = FindSectionValue(sections,
+                "Контактный телефон",
+                "Телефон",
+                "Номер телефона");
             // Region в 223-ФЗ часто не отдельное поле: ниже выводим его из адресов.
 
             // --- Title и TenderType ---
-            tender.TenderType = sections.GetValueOrDefault("Способ осуществления закупки");
-            tender.Title = sections.GetValueOrDefault("Наименование закупки") ?? tender.TenderType;
+            tender.TenderType = FindSectionValue(sections,
+                "Способ осуществления закупки",
+                "Способ закупки",
+                "Способ размещения закупки");
+            tender.Title = FindSectionValue(sections,
+                "Наименование закупки",
+                "Объект закупки",
+                "Предмет закупки") ?? tender.TenderType;
 
             // --- Stage из шапки ---
             var stageNode = doc.DocumentNode
@@ -534,14 +729,27 @@ namespace TenderAI.Infrastructure.ExternalServices
 
             // --- Даты ---
             tender.TenderProcedure.ApplicationStartAt = ParseDate(
-                sections.GetValueOrDefault("Дата начала срока подачи заявок"));
+                FindSectionValue(sections,
+                    "Дата начала срока подачи заявок",
+                    "Дата начала подачи заявок",
+                    "Начало подачи заявок"));
 
             tender.TenderProcedure.ApplicationDeadline = ParseDate(
-                sections.GetValueOrDefault("Дата и время окончания срока подачи заявок (по местному времени заказчика)"));
+                FindSectionValue(sections,
+                    "Дата и время окончания срока подачи заявок (по местному времени заказчика)",
+                    "Дата и время окончания срока подачи заявок",
+                    "Дата окончания срока подачи заявок",
+                    "Дата окончания подачи заявок",
+                    "Окончание подачи заявок"));
 
             tender.TenderProcedure.DeterminingSupplierTime = ParseDate(
-                sections.GetValueOrDefault("Дата подведения итогов"));
-            tender.TenderProcedure.ResultsLocation = sections.GetValueOrDefault("Место подведения итогов");
+                FindSectionValue(sections,
+                    "Дата подведения итогов",
+                    "Дата и время подведения итогов"));
+            tender.TenderProcedure.ResultsLocation = FindSectionValue(sections,
+                "Место подведения итогов",
+                "Место рассмотрения и оценки заявок",
+                "Место проведения процедуры");
             // ProposalDate → null (нет в 223-ФЗ)
             if (tender.TenderProcedure.ApplicationStartAt == null
             && tender.TenderProcedure.ApplicationDeadline == null
@@ -553,8 +761,15 @@ namespace TenderAI.Infrastructure.ExternalServices
             }
 
             // --- Электронная площадка ---
-            var platformName = sections.GetValueOrDefault("Наименование электронной площадки в информационно-телекоммуникационной сети «Интернет»");
-            var platformUrl = sections.GetValueOrDefault("Адрес электронной площадки в информационно-телекоммуникационной сети «Интернет»");
+            var platformName = FindSectionValue(sections,
+                "Наименование электронной площадки в информационно-телекоммуникационной сети «Интернет»",
+                "Наименование электронной площадки",
+                "Электронная площадка",
+                "Площадка");
+            var platformUrl = FindSectionValue(sections,
+                "Адрес электронной площадки в информационно-телекоммуникационной сети «Интернет»",
+                "Адрес электронной площадки",
+                "Сайт электронной площадки");
             if (!string.IsNullOrEmpty(platformName) || !string.IsNullOrEmpty(platformUrl))
             {
                 tender.ElectronicPlatform ??= new ElectronicPlatform();
@@ -588,10 +803,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             var doc = new HtmlDocument();
             doc.LoadHtml(html);
 
-            if (tender.LawType == "223-ФЗ")
-                EnrichFrom223(tender, doc);
-            else
-                EnrichFrom44(tender, doc);
+            ResolveTemplateParser(tender, doc).EnrichTender(tender, doc);
 
             // UpdatedAt всегда перезаписывается из шапки — это сигнал "изменился ли тендер".
             var updated = ExtractUpdatedAtFromDoc(doc);
@@ -615,12 +827,26 @@ namespace TenderAI.Infrastructure.ExternalServices
         {
             var doc = new HtmlDocument();
             doc.LoadHtml(html);
-            if (tender.LawType == "223-ФЗ")
-                return ExtractLots223(tender, doc);
-            return [SynthesizeLot44(tender, doc)];
+            return ResolveTemplateParser(tender, doc).ExtractLots(tender, doc);
         }
 
-        private static List<TenderLot> ExtractLots223(Tender tender, HtmlDocument doc)
+        private IZakupkiTemplateParser ResolveTemplateParser(Tender tender, HtmlDocument doc)
+        {
+            foreach (var parser in _templateParsers)
+                if (parser.CanHandle(tender, doc))
+                    return parser;
+
+            return _templateParsers.First(p => p.Template == ZakupkiTemplate.FortyFourEa20);
+        }
+
+        private IZakupkiTemplateParser ResolveDocumentsParser(string? lawType)
+        {
+            return lawType == "223-ФЗ"
+                ? _templateParsers.First(p => p.Template == ZakupkiTemplate.TwoTwentyThreeCommon)
+                : _templateParsers.First(p => p.Template == ZakupkiTemplate.FortyFourEa20);
+        }
+
+        internal static List<TenderLot> ExtractLots223(Tender tender, HtmlDocument doc)
         {
             var result = new List<TenderLot>();
             // На странице lot-list первая <table class="table mb-0"> — это список лотов.
@@ -676,7 +902,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             return result;
         }
 
-        private static TenderLot SynthesizeLot44(Tender tender, HtmlDocument doc)
+        internal static TenderLot SynthesizeLot44(Tender tender, HtmlDocument doc)
         {
             // У 44-ФЗ ea20 нет отдельной страницы лотов — синтезируем 1 лот.
             // Базовые поля берём из метаданных тендера; детали (ОКПД, Unit, Quantity,
@@ -1026,9 +1252,7 @@ namespace TenderAI.Infrastructure.ExternalServices
         {
             var doc = new HtmlDocument();
             doc.LoadHtml(html);
-            return lawType == "223-ФЗ"
-                ? ExtractDocumentLinks223(doc, baseUrl)
-                : ExtractDocumentLinks44(doc, baseUrl);
+            return ResolveDocumentsParser(lawType).ExtractDocumentLinks(doc, baseUrl);
         }
 
         // Конвертирует URL common-info тендера в URL вкладки "Документы".
@@ -1040,7 +1264,7 @@ namespace TenderAI.Infrastructure.ExternalServices
         public static string BuildDocumentsUrl(string baseUrl) =>
             Regex.Replace(baseUrl, @"/[\w-]+\.html(?=(\?|$))", "/documents.html");
 
-        private static List<DocumentLink> ExtractDocumentLinks44(HtmlDocument doc, string baseUrl)
+        internal static List<DocumentLink> ExtractDocumentLinks44(HtmlDocument doc, string baseUrl)
         {
             var result = new List<DocumentLink>();
             // Один XPath с union → ноды в порядке документа, отслеживаем текущую секцию
@@ -1081,7 +1305,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             return result;
         }
 
-        private static List<DocumentLink> ExtractDocumentLinks223(HtmlDocument doc, string baseUrl)
+        internal static List<DocumentLink> ExtractDocumentLinks223(HtmlDocument doc, string baseUrl)
         {
             var result = new List<DocumentLink>();
             var nodes = doc.DocumentNode.SelectNodes(

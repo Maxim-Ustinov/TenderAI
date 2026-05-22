@@ -121,6 +121,9 @@ namespace TenderAI.Core.Constants
                 var norm = Normalize(value);
                 if (norm.Length == 0) continue;
 
+                var federalCity = ResolveFederalCityFromText(norm);
+                if (federalCity != null) return federalCity;
+
                 foreach (var alias in Aliases.OrderByDescending(a => a.Key.Length))
                 {
                     if (ContainsPhrase(norm, alias.Key)) return alias.Value;
@@ -255,6 +258,19 @@ namespace TenderAI.Core.Constants
         private static bool ContainsPhrase(string normalizedText, string normalizedPhrase) =>
             normalizedPhrase.Length > 0
             && $" {normalizedText} ".Contains($" {normalizedPhrase} ", StringComparison.Ordinal);
+
+        // Города федерального значения должны побеждать областные прилагательные
+        // из адресов: "Москва, ул. Тверская" не должна распознаваться как
+        // Тверская область, а "Санкт-Петербург, Московский пр." — как Москва.
+        private static string? ResolveFederalCityFromText(string normalizedText)
+        {
+            if (ContainsPhrase(normalizedText, "санкт петербург")
+                || ContainsPhrase(normalizedText, "спб"))
+                return "78";
+            if (ContainsPhrase(normalizedText, "москва")) return "77";
+            if (ContainsPhrase(normalizedText, "севастополь")) return "92";
+            return null;
+        }
 
         // Порядок важен: длинные фразы — раньше вложенных коротких.
         private static readonly string[] NoiseWords =

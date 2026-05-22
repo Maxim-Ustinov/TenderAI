@@ -18,6 +18,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly AppDbContext _db;
         private readonly HttpClient _http;
         private readonly HtmlParser _parser;
+        private readonly IRawHtmlStore _rawHtmlStore;
         private readonly int _batchSize;
         private readonly int _maxTenderAgeDays;
         private readonly int _delayBetweenRequestsMs;
@@ -27,12 +28,14 @@ namespace TenderAI.Infrastructure.Jobs
             AppDbContext db,
             HttpClient http,
             HtmlParser parser,
+            IRawHtmlStore rawHtmlStore,
             IConfiguration config)
         {
             _log = log;
             _db = db;
             _http = http;
             _parser = parser;
+            _rawHtmlStore = rawHtmlStore;
             _batchSize = config.GetValue<int?>("LotsParse:BatchSize") ?? 30;
             _maxTenderAgeDays = config.GetValue<int?>("LotsParse:MaxTenderAgeDays") ?? 30;
             _delayBetweenRequestsMs = config.GetValue<int?>("LotsParse:DelayBetweenRequestsMs") ?? 500;
@@ -59,6 +62,7 @@ namespace TenderAI.Infrastructure.Jobs
                 .Select(t => new
                 {
                     t.Id,
+                    t.ExternalId,
                     t.Title,
                     t.Url,
                     t.LawType,
@@ -74,6 +78,7 @@ namespace TenderAI.Infrastructure.Jobs
             }
 
             int parsed223 = 0, synth44 = 0, fetchFailed = 0, noLots = 0, failed = 0;
+            int lotsFound = 0, purchaseObjectsFound = 0;
 
             foreach (var c in candidates)
             {
@@ -106,11 +111,18 @@ namespace TenderAI.Infrastructure.Jobs
                     if (c.LawType == "223-ФЗ")
                     {
                         string html;
+                        var lotListUrl = BuildLotListUrl(c.Url!);
                         try
                         {
-                            var lotListUrl = BuildLotListUrl(c.Url!);
                             html = await _http.GetStringAsync(lotListUrl);
                             fetchedRemotePage = true;
+                            await _rawHtmlStore.SaveRecentAsync(new RawHtmlSnapshot(
+                                Source: "lots-parse-223",
+                                Url: lotListUrl,
+                                Html: html,
+                                TenderId: c.Id,
+                                ExternalId: c.ExternalId,
+                                LawType: c.LawType));
                         }
                         catch (Exception ex)
                         {
@@ -120,17 +132,36 @@ namespace TenderAI.Infrastructure.Jobs
                         }
 
                         lots = _parser.ExtractLots(stub, html);
-                        if (lots.Count == 0) { noLots++; continue; }
+                        if (lots.Count == 0)
+                        {
+                            noLots++;
+                            await _rawHtmlStore.SaveLowCoverageAsync(new RawHtmlSnapshot(
+                                Source: "lots-parse-223",
+                                Url: lotListUrl,
+                                Html: html,
+                                TenderId: c.Id,
+                                ExternalId: c.ExternalId,
+                                LawType: c.LawType,
+                                Reason: "no-lots"));
+                            continue;
+                        }
                         parsed223++;
                     }
                     else
                     {
                         string html;
+                        var commonInfoUrl = BuildCommonInfoUrl(c.Url!);
                         try
                         {
-                            var commonInfoUrl = BuildCommonInfoUrl(c.Url!);
                             html = await _http.GetStringAsync(commonInfoUrl);
                             fetchedRemotePage = true;
+                            await _rawHtmlStore.SaveRecentAsync(new RawHtmlSnapshot(
+                                Source: "lots-parse-44",
+                                Url: commonInfoUrl,
+                                Html: html,
+                                TenderId: c.Id,
+                                ExternalId: c.ExternalId,
+                                LawType: c.LawType));
                         }
                         catch (Exception ex)
                         {
@@ -141,8 +172,22 @@ namespace TenderAI.Infrastructure.Jobs
 
                         // 44-ФЗ: синтезируем один лот и наполняем PurchaseObjects из common-info.
                         lots = _parser.ExtractLots(stub, html);
+                        if (!lots.Any(l => l.PurchaseObjects.Count > 0))
+                        {
+                            await _rawHtmlStore.SaveLowCoverageAsync(new RawHtmlSnapshot(
+                                Source: "lots-parse-44",
+                                Url: commonInfoUrl,
+                                Html: html,
+                                TenderId: c.Id,
+                                ExternalId: c.ExternalId,
+                                LawType: c.LawType,
+                                Reason: "no-purchase-objects"));
+                        }
                         synth44++;
                     }
+
+                    if (lots.Count > 0) lotsFound++;
+                    if (lots.Any(l => l.PurchaseObjects.Count > 0)) purchaseObjectsFound++;
 
                     var existingLots = await _db.TenderLots
                         .Include(l => l.PurchaseObjects)
@@ -191,6 +236,19 @@ namespace TenderAI.Infrastructure.Jobs
             _log.LogInformation(
                 "LotsParseJob: scanned {N} — parsed223={P}, synth44={S}, fetchFailed={Fail}, noLots={NoLots}, failed={Failed}",
                 candidates.Count, parsed223, synth44, fetchFailed, noLots, failed);
+            _log.LogInformation(
+                "ParseCoverage LotsParseJob: processed={Total}; parsed={Parsed}; lots={LotsFound}/{Parsed} ({LotsPct:0.0}%); purchaseObjects={PurchaseObjectsFound}/{Parsed} ({PurchaseObjectsPct:0.0}%); fetchFailed={FetchFailed}; noLots={NoLots}; failed={Failed}",
+                candidates.Count,
+                candidates.Count - fetchFailed - failed,
+                lotsFound,
+                candidates.Count - fetchFailed - failed,
+                ParseCoverage.Percent(lotsFound, candidates.Count - fetchFailed - failed),
+                purchaseObjectsFound,
+                candidates.Count - fetchFailed - failed,
+                ParseCoverage.Percent(purchaseObjectsFound, candidates.Count - fetchFailed - failed),
+                fetchFailed,
+                noLots,
+                failed);
         }
 
         // Tender.Url типично: /epz/order/notice/notice223/view/common-info.html?noticeInfoId=X

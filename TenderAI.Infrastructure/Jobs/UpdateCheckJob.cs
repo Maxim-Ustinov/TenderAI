@@ -18,6 +18,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly AppDbContext _db;
         private readonly HttpClient _http;
         private readonly HtmlParser _parser;
+        private readonly IRawHtmlStore _rawHtmlStore;
         private readonly int _batchSize;
         private readonly int _maxTenderAgeDays;
         private readonly int _delayBetweenRequestsMs;
@@ -27,12 +28,14 @@ namespace TenderAI.Infrastructure.Jobs
             AppDbContext db,
             HttpClient http,
             HtmlParser parser,
+            IRawHtmlStore rawHtmlStore,
             IConfiguration config)
         {
             _log = log;
             _db = db;
             _http = http;
             _parser = parser;
+            _rawHtmlStore = rawHtmlStore;
             _batchSize = config.GetValue<int?>("UpdateCheck:BatchSize") ?? 100;
             _maxTenderAgeDays = config.GetValue<int?>("UpdateCheck:MaxTenderAgeDays") ?? 30;
             _delayBetweenRequestsMs = config.GetValue<int?>("UpdateCheck:DelayBetweenRequestsMs") ?? 500;
@@ -63,6 +66,8 @@ namespace TenderAI.Infrastructure.Jobs
                 .Select(s => new
                 {
                     TenderId = s.TenderId,
+                    ExternalId = s.Tender!.ExternalId,
+                    LawType = s.Tender.LawType,
                     Url = s.Tender!.Url!,
                     CurrentUpdatedAt = s.Tender.UpdatedAt
                 })
@@ -90,9 +95,25 @@ namespace TenderAI.Infrastructure.Jobs
                     }
 
                     var newUpdatedAt = _parser.ExtractUpdatedAt(html);
+                    await _rawHtmlStore.SaveRecentAsync(new RawHtmlSnapshot(
+                        Source: "update-check",
+                        Url: c.Url,
+                        Html: html,
+                        TenderId: c.TenderId,
+                        ExternalId: c.ExternalId,
+                        LawType: c.LawType));
+
                     if (newUpdatedAt == null)
                     {
                         noDate++;
+                        await _rawHtmlStore.SaveLowCoverageAsync(new RawHtmlSnapshot(
+                            Source: "update-check",
+                            Url: c.Url,
+                            Html: html,
+                            TenderId: c.TenderId,
+                            ExternalId: c.ExternalId,
+                            LawType: c.LawType,
+                            Reason: "updated-at-not-found"));
                         continue;
                     }
 

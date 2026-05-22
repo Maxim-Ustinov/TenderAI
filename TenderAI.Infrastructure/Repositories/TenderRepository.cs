@@ -16,6 +16,7 @@ namespace TenderAI.Infrastructure.Repositories
         public Tender? GetById(Guid id)
         {
             return _db.Tenders
+                .AsNoTracking()
                 .Include(t => t.TenderScore)
                 .Include(t => t.Lots.OrderBy(l => l.LotNumber))
                     .ThenInclude(l => l.PurchaseObjects.OrderBy(o => o.PositionNumber))
@@ -27,6 +28,7 @@ namespace TenderAI.Infrastructure.Repositories
         public IQueryable<Tender> Query()
         {
             return _db.Tenders
+                .AsNoTracking()
                 .Include(t => t.TenderScore)
                 .Include(t => t.Lots.OrderBy(l => l.LotNumber))
                 .Include(t => t.FinancialAssurance)

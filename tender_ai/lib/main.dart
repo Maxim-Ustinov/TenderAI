@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:go_router/go_router.dart';
@@ -30,6 +32,8 @@ final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
 final ValueNotifier<int> tabIndexNotifier = ValueNotifier(0);
 final ValueNotifier<String?> selectedProfileIdNotifier = ValueNotifier(null);
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
 final ValueNotifier<int> feedReloadNotifier = ValueNotifier(0);
 final ValueNotifier<Map<String, PersonalScore>> personalScoresNotifier =
     ValueNotifier({});
@@ -76,8 +80,9 @@ class _ThemeTransition {
   final int seq;
 }
 
-final ValueNotifier<_ThemeTransition?> _themeTransitionNotifier =
-    ValueNotifier(null);
+final ValueNotifier<_ThemeTransition?> _themeTransitionNotifier = ValueNotifier(
+  null,
+);
 int _themeSwitchSeq = 0;
 
 Future<void> setAppTheme(ThemeMode mode, {Offset? origin}) async {
@@ -85,17 +90,20 @@ Future<void> setAppTheme(ThemeMode mode, {Offset? origin}) async {
   final seq = ++_themeSwitchSeq;
 
   // 1) Снимаем кадр текущего UI.
-  final boundary = _appBoundaryKey.currentContext?.findRenderObject()
-      as RenderRepaintBoundary?;
+  final boundary =
+      _appBoundaryKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
   final ctx = navigatorKey.currentContext;
   if (boundary == null || ctx == null) {
     themeNotifier.value = mode;
     return;
   }
+  final media = MediaQuery.of(ctx);
+  final ratio = media.devicePixelRatio;
+  final size = media.size;
 
   ui.Image snapshot;
   try {
-    final ratio = MediaQuery.of(ctx).devicePixelRatio;
     snapshot = await boundary.toImage(pixelRatio: ratio);
   } catch (_) {
     themeNotifier.value = mode;
@@ -107,7 +115,6 @@ Future<void> setAppTheme(ThemeMode mode, {Offset? origin}) async {
   }
 
   // 2) Подкладываем снимок поверх UI.
-  final size = MediaQuery.of(ctx).size;
   final tap = origin ?? Offset(size.width / 2, size.height * 0.95);
   _themeTransitionNotifier.value = _ThemeTransition(
     image: snapshot,
@@ -131,8 +138,17 @@ Future<void> _nextFrame() {
   return c.future;
 }
 
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  // Android сам показывает notification-пуши в фоне. Handler нужен, чтобы
+  // Firebase Messaging корректно поднял background isolate.
+  await Firebase.initializeApp();
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   final savedTheme = await TokenStorage().getTheme();
   themeNotifier.value = switch (savedTheme) {
     'dark' => ThemeMode.dark,
@@ -167,6 +183,7 @@ class MyApp extends StatelessWidget {
       builder: (context, themeMode, child) {
         return MaterialApp.router(
           routerConfig: router,
+          scaffoldMessengerKey: scaffoldMessengerKey,
           title: 'TenderAI',
           theme: _lightTheme,
           darkTheme: _darkTheme,
@@ -277,8 +294,10 @@ class _CircularRevealState extends State<_CircularReveal>
             final holeR = _t.value * maxR;
             // Лёгкий fade к концу, чтобы переход не выглядел как
             // механическое срезание.
-            final opacity = (1 - math.pow(_t.value, 3).toDouble())
-                .clamp(0.0, 1.0);
+            final opacity = (1 - math.pow(_t.value, 3).toDouble()).clamp(
+              0.0,
+              1.0,
+            );
             return CustomPaint(
               size: size,
               painter: _SnapshotHolePainter(

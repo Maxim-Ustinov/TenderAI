@@ -29,20 +29,22 @@ class ChatService {
             serverMessage ?? 'Войдите заново',
           );
         case 429:
+          // Единственный надёжный дискриминатор — error == 'daily_limit'
+          // (бэк шлёт его явно). Любой другой 429 — это rate-limit (5/мин).
           final isDailyLimit = data is Map && data['error'] == 'daily_limit';
+          if (isDailyLimit) {
+            return ChatResult.error(
+              ChatErrorKind.dailyLimit,
+              serverMessage ??
+                  'Дневной лимит чата исчерпан. Чат без ограничений доступен для PRO-статуса.',
+              resetAt: _extractResetAt(data),
+              limit: _extractInt(data['limit']),
+              used: _extractInt(data['used']),
+            );
+          }
           return ChatResult.error(
-            isDailyLimit || serverMessage != null
-                ? ChatErrorKind.dailyLimit
-                : ChatErrorKind.rateLimit,
-            isDailyLimit
-                ? (serverMessage ??
-                      'Дневной лимит чата исчерпан. Чат без ограничений доступен для PRO-статуса.')
-                : serverMessage != null
-                ? 'Дневной лимит чата исчерпан. Чат без ограничений доступен для PRO-статуса.'
-                : 'Слишком частые запросы, подожди немного',
-            resetAt: isDailyLimit ? _extractResetAt(data) : null,
-            limit: isDailyLimit ? _extractInt(data['limit']) : null,
-            used: isDailyLimit ? _extractInt(data['used']) : null,
+            ChatErrorKind.rateLimit,
+            'Слишком частые запросы, подожди немного',
           );
         case 502:
         case 503:

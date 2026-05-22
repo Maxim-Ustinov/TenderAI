@@ -234,6 +234,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<bool>("NotificationsEnabled")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTime?>("NotificationsEnabledAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("ParsedParams")
                         .HasColumnType("text");
 
@@ -603,15 +606,15 @@ namespace TenderAI.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("FcmToken")
+                        .HasColumnType("text");
+
                     b.Property<bool>("IsPro")
                         .HasColumnType("boolean");
 
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
-
-                    b.Property<bool>("NotificationsEnabled")
-                        .HasColumnType("boolean");
 
                     b.Property<string>("PasswordHash")
                         .IsRequired()

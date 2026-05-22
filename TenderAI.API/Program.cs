@@ -14,6 +14,8 @@ using OpenAI;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using System.ClientModel;
+using FirebaseAdmin;
+using Google.Apis.Auth.OAuth2;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -78,6 +80,8 @@ builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
 builder.Services.AddScoped<HtmlParser>();
 builder.Services.AddScoped<SearchCardParser>();
+builder.Services.AddSingleton<IRawHtmlStore, FileRawHtmlStore>();
+builder.Services.AddSingleton<IPushSender, PushSender>();
 builder.Services.AddScoped<ISavedRepository, SavedRepository>();
 builder.Services.AddScoped<SavedService>();
 builder.Services.AddScoped<IPersonalScoreRepository, PersonalScoreRepository>();
@@ -197,6 +201,31 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.Migrate();
 }
+
+// Firebase Admin — для отправки push через FCM. Если service-account.json нет
+// (dev-машина без ключа / прод не сконфигурён) — push просто отключён, API
+// работает дальше. PushSender видит это по FirebaseApp.DefaultInstance == null.
+var firebaseCredPath = builder.Configuration["Firebase:ServiceAccountPath"];
+if (string.IsNullOrWhiteSpace(firebaseCredPath))
+    firebaseCredPath = Path.Combine(builder.Environment.ContentRootPath, "firebase-service-account.json");
+if (File.Exists(firebaseCredPath))
+{
+    // GoogleCredential.FromFile помечен [Obsolete] в свежем Google.Apis.Auth
+    // (рекомендуют CredentialFactory), но это канонический способ загрузки
+    // для FirebaseAdmin и он полностью рабочий. Подавляем точечно.
+#pragma warning disable CS0618
+    FirebaseApp.Create(new AppOptions
+    {
+        Credential = GoogleCredential.FromFile(firebaseCredPath)
+    });
+#pragma warning restore CS0618
+    Console.WriteLine($"Firebase initialized ({firebaseCredPath})");
+}
+else
+{
+    Console.WriteLine($"Firebase service account not found at '{firebaseCredPath}' — push notifications disabled");
+}
+
 app.MapHangfireDashboard();
 RecurringJob.RemoveIfExists("rss-parser");
 RecurringJob.AddOrUpdate<SearchPagesJob>("search-pages", j => j.Run(), "*/5 * * * *");
