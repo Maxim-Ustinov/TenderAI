@@ -25,6 +25,10 @@ namespace TenderAI.Infrastructure.Database
         public DbSet<TenderPurchaseObject> TenderPurchaseObjects { get; set; }
         public DbSet<FinancialAssuranceItem> FinancialAssuranceItems { get; set; }
         public DbSet<TenderDocument> TenderDocuments { get; set; }
+        public DbSet<CustomerProfile> CustomerProfiles { get; set; }
+        public DbSet<Contract> Contracts { get; set; }
+        public DbSet<CustomerProfileStats> CustomerProfileStats { get; set; }
+        public DbSet<ParserHealthSample> ParserHealthSamples { get; set; }
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -37,6 +41,10 @@ namespace TenderAI.Infrastructure.Database
             modelBuilder.Entity<Tender>()
                .HasIndex(t => t.ExternalId)
                .IsUnique();
+            modelBuilder.Entity<Tender>()
+               .Property(t => t.SourcePlatform)
+               .HasMaxLength(128)
+               .HasDefaultValue("ЕИС zakupki.gov.ru");
             // LotsParseJob выбирает тендеры по условию LotsParsedAt == null.
             modelBuilder.Entity<Tender>()
                .HasIndex(t => t.LotsParsedAt);
@@ -164,6 +172,101 @@ namespace TenderAI.Infrastructure.Database
             modelBuilder.Entity<TenderPurchaseObject>()
                 .Property(o => o.Cost)
                 .HasColumnType("numeric(20,2)");
+
+            // ---- Customer Analytics ----------------------------------------
+            // Справочник заказчиков по ИНН + лёгкие записи контрактов/договоров
+            // + кеш агрегатов и AI-описание. Подробности — CLAUDE.md, пункт 8.5.
+
+            modelBuilder.Entity<CustomerProfile>()
+                .HasIndex(p => p.Inn)
+                .IsUnique();
+            modelBuilder.Entity<CustomerProfile>()
+                .Property(p => p.Inn)
+                .HasMaxLength(20);
+            modelBuilder.Entity<CustomerProfile>()
+                .HasIndex(p => p.ProfileSyncedAt);
+            modelBuilder.Entity<CustomerProfile>()
+                .HasIndex(p => p.ContractsSyncedAt);
+
+            // 1:1 CustomerProfile → CustomerProfileStats (shared PK).
+            modelBuilder.Entity<CustomerProfileStats>()
+                .HasKey(s => s.CustomerProfileId);
+            modelBuilder.Entity<CustomerProfileStats>()
+                .HasOne(s => s.CustomerProfile)
+                .WithOne(p => p.Stats)
+                .HasForeignKey<CustomerProfileStats>(s => s.CustomerProfileId)
+                .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<CustomerProfileStats>()
+                .Property(s => s.TotalContractsValue)
+                .HasColumnType("numeric(20,2)");
+            modelBuilder.Entity<CustomerProfileStats>()
+                .Property(s => s.AvgSavingsPercent)
+                .HasColumnType("numeric(5,2)");
+            modelBuilder.Entity<CustomerProfileStats>()
+                .Property(s => s.AvgParticipantsPerContract)
+                .HasColumnType("numeric(6,2)");
+            modelBuilder.Entity<CustomerProfileStats>()
+                .Property(s => s.ContractsWithoutSavingsPercent)
+                .HasColumnType("numeric(5,2)");
+            modelBuilder.Entity<CustomerProfileStats>()
+                .Property(s => s.SmpContractsPercent)
+                .HasColumnType("numeric(5,2)");
+            modelBuilder.Entity<CustomerProfileStats>()
+                .Property(s => s.TerminatedContractsPercent)
+                .HasColumnType("numeric(5,2)");
+            modelBuilder.Entity<CustomerProfileStats>()
+                .Property(s => s.AvgContractValue)
+                .HasColumnType("numeric(20,2)");
+
+            // Contract — FK на CustomerProfile.Inn. Перед сохранением контрактов
+            // CustomerContractsParseJob должен создать/обновить CustomerProfile.
+            modelBuilder.Entity<Contract>()
+                .HasIndex(c => new { c.LawType, c.RegistryNumber })
+                .IsUnique();
+            modelBuilder.Entity<Contract>()
+                .HasIndex(c => new { c.CustomerInn, c.ConcludedAt });
+            modelBuilder.Entity<Contract>()
+                .HasIndex(c => c.LastSyncedAt);
+            modelBuilder.Entity<Contract>()
+                .HasIndex(c => c.Stage);
+            modelBuilder.Entity<Contract>()
+                .Property(c => c.CustomerInn)
+                .HasMaxLength(20);
+            modelBuilder.Entity<Contract>()
+                .Property(c => c.SupplierInn)
+                .HasMaxLength(20);
+            modelBuilder.Entity<Contract>()
+                .Property(c => c.RegistryNumber)
+                .HasMaxLength(64);
+            modelBuilder.Entity<Contract>()
+                .Property(c => c.SourceInternalId)
+                .HasMaxLength(64);
+            modelBuilder.Entity<Contract>()
+                .Property(c => c.InitialPrice)
+                .HasColumnType("numeric(20,2)");
+            modelBuilder.Entity<Contract>()
+                .Property(c => c.FinalPrice)
+                .HasColumnType("numeric(20,2)");
+            modelBuilder.Entity<Contract>()
+                .Property(c => c.SavingsPercent)
+                .HasColumnType("numeric(6,2)");
+            modelBuilder.Entity<Contract>()
+                .HasOne(c => c.CustomerProfile)
+                .WithMany(p => p.Contracts)
+                .HasForeignKey(c => c.CustomerInn)
+                .HasPrincipalKey(p => p.Inn)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<ParserHealthSample>()
+                .HasIndex(s => new { s.ParserName, s.WindowEnd });
+            modelBuilder.Entity<ParserHealthSample>()
+                .HasIndex(s => s.CreatedAt);
+            modelBuilder.Entity<ParserHealthSample>()
+                .Property(s => s.ParserName)
+                .HasMaxLength(128);
+            modelBuilder.Entity<ParserHealthSample>()
+                .Property(s => s.LastSnapshotPath)
+                .HasMaxLength(512);
 
             base.OnModelCreating(modelBuilder);
         }

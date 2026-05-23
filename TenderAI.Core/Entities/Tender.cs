@@ -8,6 +8,7 @@ namespace TenderAI.Core.Entities
     public string? TenderType { get; set; } 
     public string? RegionCode { get; set; } = null;
     public string? Url { get; set; }
+    public string? SourcePlatform { get; set; }
     public string? LawType { get; set; }    
     public string? Stage { get; set; }    
     public TenderScore? TenderScore { get; set ;}

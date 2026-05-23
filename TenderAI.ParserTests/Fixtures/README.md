@@ -1,7 +1,7 @@
 # HTML fixtures
 
 These files are small saved-page fixtures that preserve the zakupki.gov.ru DOM
-patterns used by `HtmlParser`: section titles, section values, purchase-object
+patterns used by `GoszakupkiParser`: section titles, section values, purchase-object
 tables, lot-list tables, and document links.
 
 When a real tender breaks parsing, save its raw HTML here as another fixture and

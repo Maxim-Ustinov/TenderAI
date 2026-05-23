@@ -4,7 +4,7 @@ using TenderAI.Core.Constants;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace TenderAI.Infrastructure.ExternalServices
+namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
 {
     // Парсер карточки тендера со страницы поиска zakupki.gov.ru
     // (https://zakupki.gov.ru/epz/order/extendedsearch/results.html).
@@ -13,10 +13,12 @@ namespace TenderAI.Infrastructure.ExternalServices
     // ExternalId, Url, LawType, TenderType, Stage, Title, Customer.Organization,
     // ContractPrice.StartPrice, PublishedAt, UpdatedAt.
     //
-    // Детальные поля (Email, телефон, дедлайны и т.п.) — за HtmlParser
+    // Детальные поля (Email, телефон, дедлайны и т.п.) — за GoszakupkiParser
     // на детальной странице тендера, дёргает HtmlParseJob.
-    public class SearchCardParser
+    public class GoszakupkiSearchCardParser
     {
+        public const string SourcePlatformName = "ЕИС zakupki.gov.ru";
+
         // Парсит все карточки в HTML-документе страницы поиска.
         public List<Tender> ParseDocument(HtmlDocument doc)
         {
@@ -73,6 +75,7 @@ namespace TenderAI.Infrastructure.ExternalServices
                 Id = Guid.NewGuid(),
                 ExternalId = externalId,
                 Url = url,
+                SourcePlatform = SourcePlatformName,
                 LawType = lawType,
                 TenderType = tenderType,
                 Stage = stage,

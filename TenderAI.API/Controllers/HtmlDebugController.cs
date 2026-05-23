@@ -3,6 +3,7 @@ using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Core.Services;
 using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
 [ApiController]
 [Route("api/_debug/html")]
@@ -10,17 +11,23 @@ public class HtmlDebugController : ControllerBase
 {
     private readonly IWebHostEnvironment _env;
     private readonly ILogger<HtmlDebugController> _log;
-    private readonly HtmlParser _parser;
+    private readonly GoszakupkiParser _parser;
+    private readonly IConfiguration _config;
 
-    public HtmlDebugController(IWebHostEnvironment env, ILogger<HtmlDebugController> log, HtmlParser parser)
+    public HtmlDebugController(
+        IWebHostEnvironment env,
+        ILogger<HtmlDebugController> log,
+        GoszakupkiParser parser,
+        IConfiguration config)
     {
         _env = env;
         _log = log;
         _parser = parser;
+        _config = config;
     }
 
     // GET /api/_debug/html/extract-updated?file=info_223
-    // Читает /tmp/{file}.html, прогоняет HtmlParser.ExtractUpdatedAt, возвращает дату
+    // Читает /tmp/{file}.html, прогоняет GoszakupkiParser.ExtractUpdatedAt, возвращает дату
     [HttpGet("extract-updated")]
     public IActionResult ExtractUpdated([FromQuery] string file)
     {
@@ -37,7 +44,7 @@ public class HtmlDebugController : ControllerBase
     }
 
     // GET /api/_debug/html/extract-lots?file=lots_223&lawType=223-ФЗ
-    // Читает /tmp/{file}.html, прогоняет HtmlParser.ExtractLots, возвращает список лотов.
+    // Читает /tmp/{file}.html, прогоняет GoszakupkiParser.ExtractLots, возвращает список лотов.
     // Для теста используется синтетический Tender с фиктивными Id/Title/Price.
     [HttpGet("extract-lots")]
     public IActionResult ExtractLots([FromQuery] string file, [FromQuery] string lawType)
@@ -79,6 +86,60 @@ public class HtmlDebugController : ControllerBase
         return Ok(new { count = links.Count, links });
     }
 
+    // GET /api/_debug/html/parser-snapshots?parser=GoszakupkiParser&take=20
+    // Показывает последние HTML-снимки parser-health. Только dev.
+    [HttpGet("parser-snapshots")]
+    public IActionResult ListParserSnapshots([FromQuery] string? parser, [FromQuery] int take = 20)
+    {
+        if (!_env.IsDevelopment()) return NotFound();
+        take = Math.Clamp(take, 1, 100);
+
+        var root = ParserSnapshotRoot();
+        if (!Directory.Exists(root)) return Ok(new { root, snapshots = Array.Empty<object>() });
+
+        var dirs = string.IsNullOrWhiteSpace(parser)
+            ? Directory.GetDirectories(root)
+            : [Path.Combine(root, SanitizePathSegment(parser))];
+
+        // Отдаём только parser+file (относительные имена), не f.FullName —
+        // абсолютный путь хоста наружу засвечивать незачем даже в dev.
+        var snapshots = dirs
+            .Where(Directory.Exists)
+            .SelectMany(d => new DirectoryInfo(d).GetFiles("*.html"))
+            .OrderByDescending(f => f.LastWriteTimeUtc)
+            .Take(take)
+            .Select(f => new
+            {
+                parser = f.Directory?.Name,
+                file = f.Name,
+                metaFile = Path.ChangeExtension(f.Name, ".json"),
+                savedAtUtc = f.LastWriteTimeUtc,
+                bytes = f.Length
+            })
+            .ToList();
+
+        return Ok(new { snapshots });
+    }
+
+    // GET /api/_debug/html/parser-snapshot?parser=...&file=...
+    // Возвращает сохранённый HTML-снимок. Нужен чтобы быстро воспроизвести
+    // поломку селектора без нового запроса к zakupki.
+    [HttpGet("parser-snapshot")]
+    public async Task<IActionResult> ReadParserSnapshot([FromQuery] string parser, [FromQuery] string file)
+    {
+        if (!_env.IsDevelopment()) return NotFound();
+        if (string.IsNullOrWhiteSpace(parser) || string.IsNullOrWhiteSpace(file))
+            return BadRequest(new { error = "parser and file required" });
+        if (!file.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { error = "only .html snapshots are supported" });
+
+        var path = Path.Combine(ParserSnapshotRoot(), SanitizePathSegment(parser), SanitizePathSegment(file));
+        if (!System.IO.File.Exists(path)) return NotFound(new { error = $"{path} not found" });
+
+        var html = await System.IO.File.ReadAllTextAsync(path);
+        return Content(html, "text/html; charset=utf-8");
+    }
+
     // GET /api/_debug/html/fetch?url=...&saveAs=zakupki_223
     // Качает страницу с zakupki и сохраняет в /tmp/{saveAs}.html
     [HttpGet("fetch")]
@@ -109,6 +170,20 @@ public class HtmlDebugController : ControllerBase
             _log.LogError(ex, "fetch-html failed for {Url}", url);
             return StatusCode(500, new { error = ex.Message, type = ex.GetType().Name });
         }
+    }
+
+    private string ParserSnapshotRoot()
+    {
+        return _config.GetValue<string?>("ParserHealth:SnapshotRootPath")
+            ?? Path.Combine(Path.GetTempPath(), "tenderai-parser-snapshots");
+    }
+
+    private static string SanitizePathSegment(string value)
+    {
+        var fileName = Path.GetFileName(value);
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains(".."))
+            return "invalid";
+        return fileName;
     }
 
     // POST /api/_debug/html/download-and-extract?file=zakupki_223&lawType=223-ФЗ&take=2

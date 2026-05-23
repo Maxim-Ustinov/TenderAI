@@ -2,7 +2,7 @@ using HtmlAgilityPack;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 
-namespace TenderAI.Infrastructure.ExternalServices
+namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
 {
     internal sealed class Zakupki223CommonParser : IZakupkiTemplateParser
     {
@@ -16,17 +16,17 @@ namespace TenderAI.Infrastructure.ExternalServices
 
         public void EnrichTender(Tender tender, HtmlDocument doc)
         {
-            HtmlParser.EnrichFrom223(tender, doc);
+            GoszakupkiParser.EnrichFrom223(tender, doc);
         }
 
         public List<TenderLot> ExtractLots(Tender tender, HtmlDocument doc)
         {
-            return HtmlParser.ExtractLots223(tender, doc);
+            return GoszakupkiParser.ExtractLots223(tender, doc);
         }
 
         public List<DocumentLink> ExtractDocumentLinks(HtmlDocument doc, string baseUrl)
         {
-            return HtmlParser.ExtractDocumentLinks223(doc, baseUrl);
+            return GoszakupkiParser.ExtractDocumentLinks223(doc, baseUrl);
         }
     }
 }

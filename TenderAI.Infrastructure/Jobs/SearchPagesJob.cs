@@ -1,13 +1,17 @@
 using HtmlAgilityPack;
+using Hangfire;
+using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
+using TenderAI.Core.Interfaces;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 using Microsoft.Extensions.Logging;
 
 namespace TenderAI.Infrastructure.Jobs
 {
-    // Orchestrator: дёргает HTML-страницу поиска zakupki.gov.ru → SearchCardParser → дедуп → SaveChanges.
-    // Парсинг HTML-карточек инкапсулирован в SearchCardParser; job сам ничего не разбирает.
+    // Orchestrator: дёргает HTML-страницу поиска zakupki.gov.ru → GoszakupkiSearchCardParser → дедуп → SaveChanges.
+    // Парсинг HTML-карточек инкапсулирован в GoszakupkiSearchCardParser; job сам ничего не разбирает.
     public class SearchPagesJob
     {
         // ВНИМАНИЕ: recordsPerPage=_10 для dev (экономия GPT-бюджета).
@@ -19,21 +23,27 @@ namespace TenderAI.Infrastructure.Jobs
 
         private readonly HttpClient _httpClient;
         private readonly AppDbContext _db;
-        private readonly SearchCardParser _cardParser;
+        private readonly GoszakupkiSearchCardParser _cardParser;
         private readonly IRawHtmlStore _rawHtmlStore;
+        private readonly IParserHealthMonitor _parserHealth;
+        private readonly IParserHtmlSnapshotStore _parserSnapshots;
         private readonly ILogger<SearchPagesJob> _logger;
 
         public SearchPagesJob(
             HttpClient httpClient,
             AppDbContext db,
-            SearchCardParser cardParser,
+            GoszakupkiSearchCardParser cardParser,
             IRawHtmlStore rawHtmlStore,
+            IParserHealthMonitor parserHealth,
+            IParserHtmlSnapshotStore parserSnapshots,
             ILogger<SearchPagesJob> logger)
         {
             _httpClient = httpClient;
             _db = db;
             _cardParser = cardParser;
             _rawHtmlStore = rawHtmlStore;
+            _parserHealth = parserHealth;
+            _parserSnapshots = parserSnapshots;
             _logger = logger;
         }
 
@@ -86,8 +96,21 @@ namespace TenderAI.Infrastructure.Jobs
 
             _db.Tenders.AddRange(newTenders);
             await _db.SaveChangesAsync();
+            EnqueueCustomerProfiles(newTenders);
             _logger.LogInformation("Search-pages: {New} new, {Updated} updated", newTenders.Count, updatedCount);
             return newTenders;
+        }
+
+        private static void EnqueueCustomerProfiles(IEnumerable<Tender> tenders)
+        {
+            foreach (var inn in tenders
+                         .Select(t => t.Customer?.Inn)
+                         .Where(i => !string.IsNullOrWhiteSpace(i))
+                         .Select(i => i!)
+                         .Distinct())
+            {
+                BackgroundJob.Enqueue<UpsertCustomerJob>(j => j.Run(inn));
+            }
         }
 
         private async Task<List<Tender>> FetchAndParse(string lawQuery)
@@ -101,6 +124,24 @@ namespace TenderAI.Infrastructure.Jobs
             catch (Exception e)
             {
                 _logger.LogError(e, "Failed to fetch search page ({LawQuery})", lawQuery);
+                _parserHealth.Report(new ParseResult<List<Tender>>
+                {
+                    Success = false,
+                    ParserName = "GoszakupkiSearchCardParser",
+                    SourceUrl = url,
+                    FailureCategory = ParseFailureCategory.Transport,
+                    FieldsMissing = ["SearchPage"],
+                    Issues =
+                    [
+                        new ParseIssue
+                        {
+                            Field = "SearchPage",
+                            Severity = ParseIssueSeverity.Error,
+                            Message = e.Message,
+                            RawValue = e.GetType().Name
+                        }
+                    ]
+                });
                 return new List<Tender>();
             }
 
@@ -125,6 +166,52 @@ namespace TenderAI.Infrastructure.Jobs
                     Html: html,
                     LawType: lawType,
                     Reason: "no-search-cards"));
+
+                var snapshotPath = await _parserSnapshots.SaveAsync(
+                    "GoszakupkiSearchCardParser",
+                    url,
+                    html,
+                    "no-search-cards",
+                    [
+                        new ParseIssue
+                        {
+                            Field = "SearchCards",
+                            Severity = ParseIssueSeverity.Error,
+                            Message = "Search page contains no registry cards",
+                            SelectorXPath = "//div[contains(@class, 'search-registry-entry-block')]"
+                        }
+                    ]);
+
+                _parserHealth.Report(new ParseResult<List<Tender>>
+                {
+                    Success = false,
+                    ParserName = "GoszakupkiSearchCardParser",
+                    SourceUrl = url,
+                    FailureCategory = ParseFailureCategory.Structural,
+                    FieldsMissing = ["SearchCards"],
+                    RawHtmlSnapshotPath = snapshotPath,
+                    Issues =
+                    [
+                        new ParseIssue
+                        {
+                            Field = "SearchCards",
+                            Severity = ParseIssueSeverity.Error,
+                            Message = "Search page contains no registry cards",
+                            SelectorXPath = "//div[contains(@class, 'search-registry-entry-block')]"
+                        }
+                    ]
+                });
+            }
+            else
+            {
+                _parserHealth.Report(new ParseResult<List<Tender>>
+                {
+                    Success = true,
+                    ParserName = "GoszakupkiSearchCardParser",
+                    SourceUrl = url,
+                    Item = tenders,
+                    FieldsExtracted = ["SearchCards", "ExternalId", "Title", "Url"]
+                });
             }
 
             return tenders;

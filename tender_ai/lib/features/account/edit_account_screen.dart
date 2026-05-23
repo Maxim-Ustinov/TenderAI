@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:go_router/go_router.dart';
 import 'package:tender_ai/core/services/auth_service.dart';
+import 'package:tender_ai/core/services/push_service.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:tender_ai/main.dart';
@@ -54,6 +55,8 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
   }
 
   Future<void> _clearLocalAccountData() async {
+    // unregister до deleteToken — иначе бэк ответит 401.
+    await PushService().unregisterToken();
     await _tokenStorage.deleteToken();
     const storage = FlutterSecureStorage();
     final all = await storage.readAll();

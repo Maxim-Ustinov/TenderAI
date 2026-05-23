@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
 namespace TenderAI.Infrastructure.Jobs
 {
@@ -17,7 +18,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly ILogger<UpdateCheckJob> _log;
         private readonly AppDbContext _db;
         private readonly HttpClient _http;
-        private readonly HtmlParser _parser;
+        private readonly GoszakupkiParser _parser;
         private readonly IRawHtmlStore _rawHtmlStore;
         private readonly int _batchSize;
         private readonly int _maxTenderAgeDays;
@@ -27,7 +28,7 @@ namespace TenderAI.Infrastructure.Jobs
             ILogger<UpdateCheckJob> log,
             AppDbContext db,
             HttpClient http,
-            HtmlParser parser,
+            GoszakupkiParser parser,
             IRawHtmlStore rawHtmlStore,
             IConfiguration config)
         {

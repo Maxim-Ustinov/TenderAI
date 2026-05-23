@@ -52,6 +52,16 @@ class PushService {
     }
   }
 
+  Future<void> unregisterToken() async {
+    try {
+      await _apiClient.delete('/api/notifications/register-token');
+    } catch (e) {
+      // Logout не должен ломаться из-за сетевой ошибки или уже протухшей
+      // сессии. В худшем случае новый логин перезапишет токен на бэке.
+      debugPrint('PushService: unregister-token failed: $e');
+    }
+  }
+
   void _attachMessageHandlers() {
     if (_messageHandlersAttached) return;
     _messageHandlersAttached = true;

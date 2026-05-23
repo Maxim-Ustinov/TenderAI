@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:tender_ai/core/services/push_service.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:tender_ai/features/saved/savedTenders_screen.dart';
@@ -45,6 +46,7 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _logout() async {
+    await PushService().unregisterToken();
     await tokenStorage.deleteToken();
     const storage = FlutterSecureStorage();
     final all = await storage.readAll();

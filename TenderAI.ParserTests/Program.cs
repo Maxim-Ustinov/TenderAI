@@ -1,5 +1,6 @@
 using TenderAI.Core.Entities;
 using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
 var tests = new (string Name, Action Run)[]
 {
@@ -11,6 +12,12 @@ var tests = new (string Name, Action Run)[]
     ("223-ФЗ lot-list: lots and compact classifiers", HtmlParserFixtureTests.ExtractLots223CompactsClassifierDescriptions),
     ("223-ФЗ documents: document links", HtmlParserFixtureTests.ExtractDocumentLinks223ExtractsFiles),
     ("parse coverage: tender flags", HtmlParserFixtureTests.ParseCoverageDetectsFilledFields),
+    ("44-ФЗ contracts list: parse cards", Contracts44ListFixtureTests.ParseSearchPage_ExtractsCards),
+    ("44-ФЗ contracts list: tretyakov fixture", Contracts44ListFixtureTests.ParseSearchPage_Tretyakov),
+    ("44-ФЗ contracts list: termination flag", Contracts44ListFixtureTests.IsTerminatedComputedFromStage),
+    ("223-ФЗ contracts list: parse cards", Contracts223ListFixtureTests.ParseSearchPage_ExtractsCards),
+    ("223-ФЗ contracts list: extracts SourceInternalId", Contracts223ListFixtureTests.ParseSearchPage_ExtractsSourceInternalId),
+    ("223-ФЗ contracts list: rzd fixture", Contracts223ListFixtureTests.ParseSearchPage_Rzd),
 };
 
 var failures = 0;
@@ -42,7 +49,7 @@ Console.WriteLine($"Parser fixture tests passed: {tests.Length}/{tests.Length}")
 
 internal static class HtmlParserFixtureTests
 {
-    private static readonly HtmlParser Parser = new();
+    private static readonly GoszakupkiParser Parser = new();
 
     public static void EnrichTender44ExtractsCoreFields()
     {
@@ -223,6 +230,127 @@ internal static class HtmlParserFixtureTests
             throw new FileNotFoundException($"Fixture not found: {path}", path);
         return File.ReadAllText(path);
     }
+}
+
+internal static class Contracts44ListFixtureTests
+{
+    private const string MosZhilNiiInn = "9710075487";
+    private const string TretyakovInn = "7706018988";
+    private static readonly Contracts44ListParser Parser = new();
+
+    public static void ParseSearchPage_ExtractsCards()
+    {
+        var html = ReadFixture("contracts44_moszhilnii_p1.html");
+        var url = Contracts44ListParser.BuildSearchUrl(MosZhilNiiInn);
+
+        var result = Parser.ParseSearchPage(html, url, MosZhilNiiInn);
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal(10, result.Item!.Count, "contracts.Count");
+
+        var first = result.Item[0];
+        Check.Equal("3244304268426000009", first.RegistryNumber, "first.RegistryNumber");
+        Check.Equal(44, first.LawType, "first.LawType");
+        Check.Equal(MosZhilNiiInn, first.CustomerInn, "first.CustomerInn");
+        Check.Equal("Исполнение", first.Stage, "first.Stage");
+        Check.Equal(134_850.00m, first.FinalPrice, "first.FinalPrice");
+        Check.NotNull(first.ConcludedAt, "first.ConcludedAt");
+        Check.NotNull(first.ExecutionEndAt, "first.ExecutionEndAt");
+        Check.True(first.IsTerminated == false, "first.IsTerminated == false");
+        Check.StartsWith("https://zakupki.gov.ru/", first.Url!, "first.Url absolute");
+    }
+
+    public static void ParseSearchPage_Tretyakov()
+    {
+        var html = ReadFixture("contracts44_tretyakov_p1.html");
+        var url = Contracts44ListParser.BuildSearchUrl(TretyakovInn);
+
+        var result = Parser.ParseSearchPage(html, url, TretyakovInn);
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.True(result.Item!.Count >= 5, "contracts.Count >= 5");
+        Check.True(result.Item.All(c => c.LawType == 44), "all LawType == 44");
+        Check.True(result.Item.All(c => c.CustomerInn == TretyakovInn), "all CustomerInn match");
+        Check.True(result.Item.All(c => !string.IsNullOrWhiteSpace(c.RegistryNumber)),
+            "all have RegistryNumber");
+    }
+
+    public static void IsTerminatedComputedFromStage()
+    {
+        var html = ReadFixture("contracts44_moszhilnii_p1.html");
+        var url = Contracts44ListParser.BuildSearchUrl(MosZhilNiiInn);
+
+        var result = Parser.ParseSearchPage(html, url, MosZhilNiiInn);
+
+        Check.True(result.Item!.All(c =>
+                c.IsTerminated == (c.Stage?.StartsWith("Исполнение прекращено",
+                    StringComparison.OrdinalIgnoreCase) ?? false)),
+            "IsTerminated matches Stage prefix");
+    }
+
+    private static string ReadFixture(string name)
+        => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "contracts", name));
+}
+
+internal static class Contracts223ListFixtureTests
+{
+    private const string ArcticInn = "8706007098";
+    private const string RzdInn = "7708503727";
+    private static readonly Contracts223ListParser Parser = new();
+
+    public static void ParseSearchPage_ExtractsCards()
+    {
+        var html = ReadFixture("contracts223_arctic_p1.html");
+        var url = Contracts223ListParser.BuildSearchUrl(ArcticInn);
+
+        var result = Parser.ParseSearchPage(html, url, ArcticInn);
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal(10, result.Item!.Count, "contracts.Count");
+
+        var first = result.Item[0];
+        Check.Equal("58621005550260000210000", first.RegistryNumber, "first.RegistryNumber");
+        Check.Equal(223, first.LawType, "first.LawType");
+        Check.Equal(ArcticInn, first.CustomerInn, "first.CustomerInn");
+        Check.Equal("Исполнение", first.Stage, "first.Stage");
+        Check.Equal(793_132.14m, first.FinalPrice, "first.FinalPrice");
+        Check.NotNull(first.ConcludedAt, "first.ConcludedAt");
+    }
+
+    public static void ParseSearchPage_ExtractsSourceInternalId()
+    {
+        var html = ReadFixture("contracts223_arctic_p1.html");
+        var url = Contracts223ListParser.BuildSearchUrl(ArcticInn);
+
+        var result = Parser.ParseSearchPage(html, url, ArcticInn);
+
+        var first = result.Item![0];
+        Check.Equal("24283104", first.SourceInternalId, "first.SourceInternalId");
+        Check.True(result.Item.All(c => !string.IsNullOrWhiteSpace(c.SourceInternalId)),
+            "all 223 cards must have SourceInternalId");
+    }
+
+    public static void ParseSearchPage_Rzd()
+    {
+        var html = ReadFixture("contracts223_rzd_p1.html");
+        var url = Contracts223ListParser.BuildSearchUrl(RzdInn);
+
+        var result = Parser.ParseSearchPage(html, url, RzdInn);
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.True(result.Item!.Count >= 5, "contracts.Count >= 5");
+        Check.True(result.Item.All(c => c.LawType == 223), "all LawType == 223");
+        Check.True(result.Item.All(c => c.CustomerInn == RzdInn), "all CustomerInn match");
+        Check.True(result.Item.All(c => !string.IsNullOrWhiteSpace(c.SourceInternalId)),
+            "all RZD cards must have SourceInternalId");
+    }
+
+    private static string ReadFixture(string name)
+        => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "contracts", name));
 }
 
 internal static class Check

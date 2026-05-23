@@ -1,4 +1,4 @@
-namespace TenderAI.Infrastructure.ExternalServices
+namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
 {
     internal static class ZakupkiTemplateParserCatalog
     {

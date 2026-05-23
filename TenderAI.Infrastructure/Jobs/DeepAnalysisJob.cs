@@ -10,6 +10,7 @@ using TenderAI.Core.Interfaces;
 using TenderAI.Core.Services;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
 namespace TenderAI.Infrastructure.Jobs
 {
@@ -24,7 +25,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly ILogger<DeepAnalysisJob> _log;
         private readonly AppDbContext _db;
         private readonly HttpClient _http;
-        private readonly HtmlParser _parser;
+        private readonly GoszakupkiParser _parser;
         private readonly IRawHtmlStore _rawHtmlStore;
         private readonly IDocumentDownloader _downloader;
         private readonly IDocumentTextExtractor _extractor;
@@ -41,7 +42,7 @@ namespace TenderAI.Infrastructure.Jobs
             ILogger<DeepAnalysisJob> log,
             AppDbContext db,
             HttpClient http,
-            HtmlParser parser,
+            GoszakupkiParser parser,
             IRawHtmlStore rawHtmlStore,
             IDocumentDownloader downloader,
             IDocumentTextExtractor extractor,
@@ -187,7 +188,7 @@ namespace TenderAI.Infrastructure.Jobs
                 _log.LogWarning("Tender {Id}: no Url, skipping", tender.Id);
                 return;
             }
-            var docsUrl = HtmlParser.BuildDocumentsUrl(tender.Url);
+            var docsUrl = GoszakupkiParser.BuildDocumentsUrl(tender.Url);
 
             // 7. Скачать HTML вкладки документов и извлечь ссылки
             string docsHtml;

@@ -46,6 +46,242 @@ namespace TenderAI.Infrastructure.Migrations
                     b.ToTable("Alerts");
                 });
 
+            modelBuilder.Entity("TenderAI.Core.Entities.Contract", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ConcludedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CustomerInn")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime?>("ExecutionEndAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ExecutionStartAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("FinalPrice")
+                        .HasColumnType("numeric(20,2)");
+
+                    b.Property<decimal?>("InitialPrice")
+                        .HasColumnType("numeric(20,2)");
+
+                    b.Property<bool>("IsSmp")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsTerminated")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("LastSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("LawType")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("OkpdCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OkpdName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RegistryNumber")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<decimal?>("SavingsPercent")
+                        .HasColumnType("numeric(6,2)");
+
+                    b.Property<string>("SourceInternalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Stage")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SupplierInn")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("SupplierName")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Url")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LastSyncedAt");
+
+                    b.HasIndex("Stage");
+
+                    b.HasIndex("CustomerInn", "ConcludedAt");
+
+                    b.HasIndex("LawType", "RegistryNumber")
+                        .IsUnique();
+
+                    b.ToTable("Contracts");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.CustomerProfile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Address")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ContactEmail")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ContactPhone")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ContractsSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IcoCodesJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Inn")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Kpp")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Ogrn")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OkatoCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OkpoCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OktmoCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OkvedsJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("ProfileSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RegisteredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ShortName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SyncStatus")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractsSyncedAt");
+
+                    b.HasIndex("Inn")
+                        .IsUnique();
+
+                    b.HasIndex("ProfileSyncedAt");
+
+                    b.ToTable("CustomerProfiles");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.CustomerProfileStats", b =>
+                {
+                    b.Property<Guid>("CustomerProfileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AiSummary")
+                        .HasColumnType("text");
+
+                    b.Property<int>("AiSummaryBasedOnContractCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("AiSummaryGeneratedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("AiSummaryTokensUsed")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("AvgContractValue")
+                        .HasColumnType("numeric(20,2)");
+
+                    b.Property<decimal?>("AvgParticipantsPerContract")
+                        .HasColumnType("numeric(6,2)");
+
+                    b.Property<decimal?>("AvgSavingsPercent")
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<DateTime>("CalculatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ContractsLast12Months")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("ContractsWithoutSavingsPercent")
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<string>("RedFlagsJson")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ReliabilityScore")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SmpContractsCount")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("SmpContractsPercent")
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<int>("TerminatedContractsCount")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("TerminatedContractsPercent")
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<string>("TopOkpdJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TopSuppliersJson")
+                        .HasColumnType("text");
+
+                    b.Property<int>("TotalContracts")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("TotalContractsValue")
+                        .HasColumnType("numeric(20,2)");
+
+                    b.Property<int>("UniqueSuppliersCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("CustomerProfileId");
+
+                    b.ToTable("CustomerProfileStats");
+                });
+
             modelBuilder.Entity("TenderAI.Core.Entities.DailyTokenUsage", b =>
                 {
                     b.Property<DateOnly>("Date")
@@ -127,6 +363,60 @@ namespace TenderAI.Infrastructure.Migrations
                     b.HasIndex("TenderId");
 
                     b.ToTable("FinancialAssuranceItems");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.ParserHealthSample", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("AttemptsTotal")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("FailedSemantic")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("FailedStructural")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("FailedTransport")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FieldsExtractionStatsJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("IssuesJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LastSnapshotPath")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("ParserName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int>("SuccessTotal")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("WindowEnd")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("WindowStart")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("ParserName", "WindowEnd");
+
+                    b.ToTable("ParserHealthSamples");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.Payment", b =>
@@ -283,6 +573,12 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.Property<string>("RegionCode")
                         .HasColumnType("text");
+
+                    b.Property<string>("SourcePlatform")
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasDefaultValue("ЕИС zakupki.gov.ru");
 
                     b.Property<string>("Stage")
                         .HasColumnType("text");
@@ -645,6 +941,29 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Navigation("Tender");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.Contract", b =>
+                {
+                    b.HasOne("TenderAI.Core.Entities.CustomerProfile", "CustomerProfile")
+                        .WithMany("Contracts")
+                        .HasForeignKey("CustomerInn")
+                        .HasPrincipalKey("Inn")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CustomerProfile");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.CustomerProfileStats", b =>
+                {
+                    b.HasOne("TenderAI.Core.Entities.CustomerProfile", "CustomerProfile")
+                        .WithOne("Stats")
+                        .HasForeignKey("TenderAI.Core.Entities.CustomerProfileStats", "CustomerProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CustomerProfile");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.FinancialAssuranceItem", b =>
@@ -1060,6 +1379,13 @@ namespace TenderAI.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Tender");
+                });
+
+            modelBuilder.Entity("TenderAI.Core.Entities.CustomerProfile", b =>
+                {
+                    b.Navigation("Contracts");
+
+                    b.Navigation("Stats");
                 });
 
             modelBuilder.Entity("TenderAI.Core.Entities.Tender", b =>

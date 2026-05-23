@@ -6,14 +6,15 @@ using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
 namespace TenderAI.Infrastructure.Jobs
 {
     // Orchestrator: для свежих тендеров без списка документов в БД
-    // дёргает страницу /documents.html → HtmlParser.ExtractDocumentLinks → сохраняет в TenderDocuments.
+    // дёргает страницу /documents.html → GoszakupkiParser.ExtractDocumentLinks → сохраняет в TenderDocuments.
     //
-    // Архитектурно тонкий: HTTP + парсер (HtmlParser) + repo (ITenderDocumentRepository).
-    // Бизнес-логика парсинга — в HtmlParser; персистенция — в repo. Job только связывает.
+    // Архитектурно тонкий: HTTP + парсер (GoszakupkiParser) + repo (ITenderDocumentRepository).
+    // Бизнес-логика парсинга — в GoszakupkiParser; персистенция — в repo. Job только связывает.
     public class DocumentLinksParseJob
     {
         private const int BatchSize = 30;
@@ -23,7 +24,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly ILogger<DocumentLinksParseJob> _log;
         private readonly AppDbContext _db;
         private readonly HttpClient _http;
-        private readonly HtmlParser _parser;
+        private readonly GoszakupkiParser _parser;
         private readonly ITenderDocumentRepository _repo;
         private readonly IRawHtmlStore _rawHtmlStore;
         private readonly int _minProfitability;
@@ -32,7 +33,7 @@ namespace TenderAI.Infrastructure.Jobs
             ILogger<DocumentLinksParseJob> log,
             AppDbContext db,
             HttpClient http,
-            HtmlParser parser,
+            GoszakupkiParser parser,
             ITenderDocumentRepository repo,
             IRawHtmlStore rawHtmlStore,
             IConfiguration config)
@@ -72,7 +73,7 @@ namespace TenderAI.Infrastructure.Jobs
             {
                 try
                 {
-                    var docsUrl = HtmlParser.BuildDocumentsUrl(tender.Url!);
+                    var docsUrl = GoszakupkiParser.BuildDocumentsUrl(tender.Url!);
                     var html = await _http.GetStringAsync(docsUrl);
                     await _rawHtmlStore.SaveRecentAsync(new RawHtmlSnapshot(
                         Source: "document-links",

@@ -6,18 +6,18 @@ using System.Text.RegularExpressions;
 using System.Globalization;
 using TenderAI.Core.Constants;
 
-namespace TenderAI.Infrastructure.ExternalServices
+namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
 {
-    public class HtmlParser
+    public class GoszakupkiParser
     {
         private readonly IReadOnlyList<IZakupkiTemplateParser> _templateParsers;
 
-        public HtmlParser()
+        public GoszakupkiParser()
             : this(ZakupkiTemplateParserCatalog.Create())
         {
         }
 
-        internal HtmlParser(IReadOnlyList<IZakupkiTemplateParser> templateParsers)
+        internal GoszakupkiParser(IReadOnlyList<IZakupkiTemplateParser> templateParsers)
         {
             _templateParsers = templateParsers;
         }
@@ -65,7 +65,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             tender.Customer.AdditionalInformation = FindSectionValue(sections,
                 "Дополнительная информация",
                 "Дополнительные сведения");
-            // ??= а не =: SearchCardParser мог уже выставить RegionCode из карточки
+            // ??= а не =: GoszakupkiSearchCardParser мог уже выставить RegionCode из карточки
             // поиска. Если на детальной странице нет поля "Регион", ResolveCode
             // вернёт null — плейн '=' затёр бы корректное значение карточки.
             // Финальный резолвинг (в т.ч. из адресов) делает ResolveTenderRegion ниже.

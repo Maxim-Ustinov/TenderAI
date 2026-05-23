@@ -103,6 +103,7 @@ class TenderScreen extends StatelessWidget {
       ('Способ закупки', tender.tenderType),
       ('Этап', tender.stage),
       ('Регион', region),
+      ('Первоисточник', tender.sourcePlatform),
       ('Место поставки', tender.contractConditions?.deliveryPlace),
       ('Дата публикации', _formatDateTime(tender.publishedAt)),
       ('Обновлено', _formatDateTime(tender.updatedAt)),

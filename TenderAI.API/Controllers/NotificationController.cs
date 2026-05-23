@@ -35,4 +35,20 @@ public class NotificationController : ControllerBase
         _userRepository.Update(user);
         return NoContent();
     }
+
+    // Выход из аккаунта на устройстве: отвязываем FCM-токен, пока JWT ещё
+    // доступен. Иначе старый пользователь мог бы продолжить получать push на
+    // это устройство после logout.
+    [HttpDelete("register-token")]
+    [HttpPost("unregister-token")]
+    public IActionResult UnregisterToken()
+    {
+        var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        var user = _userRepository.GetById(userId);
+        if (user == null) return Unauthorized();
+
+        user.FcmToken = null;
+        _userRepository.Update(user);
+        return NoContent();
+    }
 }

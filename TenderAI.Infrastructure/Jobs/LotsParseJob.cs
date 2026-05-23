@@ -5,19 +5,20 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
 namespace TenderAI.Infrastructure.Jobs
 {
     // Recurring job (раз в 10 минут): обходит тендеры у которых ещё нет ни одного лота
     // и парсит их.
-    //  - 223-ФЗ: качает lot-list.html → HtmlParser.ExtractLots
+    //  - 223-ФЗ: качает lot-list.html → GoszakupkiParser.ExtractLots
     //  - 44-ФЗ:  качает common-info.html → синтезирует один лот + строки объекта закупки
     public class LotsParseJob
     {
         private readonly ILogger<LotsParseJob> _log;
         private readonly AppDbContext _db;
         private readonly HttpClient _http;
-        private readonly HtmlParser _parser;
+        private readonly GoszakupkiParser _parser;
         private readonly IRawHtmlStore _rawHtmlStore;
         private readonly int _batchSize;
         private readonly int _maxTenderAgeDays;
@@ -27,7 +28,7 @@ namespace TenderAI.Infrastructure.Jobs
             ILogger<LotsParseJob> log,
             AppDbContext db,
             HttpClient http,
-            HtmlParser parser,
+            GoszakupkiParser parser,
             IRawHtmlStore rawHtmlStore,
             IConfiguration config)
         {
@@ -91,7 +92,7 @@ namespace TenderAI.Infrastructure.Jobs
 
                 try
                 {
-                    // Собираем минимальный Tender чтобы передать в HtmlParser.ExtractLots.
+                    // Собираем минимальный Tender чтобы передать в GoszakupkiParser.ExtractLots.
                     // Полный entity подгружать не надо — парсеру нужны Id/LawType/Title/Price.
                     var stub = new Core.Entities.Tender
                     {

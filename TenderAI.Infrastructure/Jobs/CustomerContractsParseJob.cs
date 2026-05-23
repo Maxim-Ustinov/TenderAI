@@ -1,0 +1,186 @@
+using Hangfire;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using TenderAI.Core.DTOs;
+using TenderAI.Core.Entities;
+using TenderAI.Core.Interfaces;
+using TenderAI.Infrastructure.ExternalServices;
+using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
+
+namespace TenderAI.Infrastructure.Jobs
+{
+    // On-demand job, парсит реестр контрактов одного заказчика по конкретному
+    // закону (44 или 223). Триггерится из UpsertCustomerJob после успешного
+    // апсерта профиля заказчика.
+    //
+    // Стратегия пагинации:
+    //   - идём страницами _50 (recordsPerPage), до MaxPagesPerLaw (default 10);
+    //   - на каждой странице сравниваем set реестровых номеров с уже известными
+    //     в БД через GetExistingRegistryNumbersAsync;
+    //   - **если ВСЕ карточки страницы уже известны — break** (incremental sync);
+    //   - контракты старше Customer:MaxContractAgeYears (3 года) выбрасываем
+    //     до записи (но НЕ прерываем пагинацию — могут быть новые контракты
+    //     дальше из-за UPDATE_DATE-сортировки).
+    //
+    // Что НЕ делаем:
+    //   - не лезем на детальные страницы контракта (это Блок 3.2);
+    //   - не вычисляем SavingsPercent (без InitialPrice из родительского
+    //     тендера это бессмысленно);
+    //   - не обновляем CustomerProfile.ContractsSyncedAt — это будет общий
+    //     координатор в Блоке 5, когда оба закона (44 + 223) пройдут.
+    public class CustomerContractsParseJob
+    {
+        private readonly HttpClient _httpClient;
+        private readonly IContractRepository _contracts;
+        private readonly Contracts44ListParser _parser44;
+        private readonly Contracts223ListParser _parser223;
+        private readonly IParserHealthMonitor _parserHealth;
+        private readonly IParserHtmlSnapshotStore _snapshots;
+        private readonly IConfiguration _config;
+        private readonly ILogger<CustomerContractsParseJob> _logger;
+
+        public CustomerContractsParseJob(
+            HttpClient httpClient,
+            IContractRepository contracts,
+            Contracts44ListParser parser44,
+            Contracts223ListParser parser223,
+            IParserHealthMonitor parserHealth,
+            IParserHtmlSnapshotStore snapshots,
+            IConfiguration config,
+            ILogger<CustomerContractsParseJob> logger)
+        {
+            _httpClient = httpClient;
+            _contracts = contracts;
+            _parser44 = parser44;
+            _parser223 = parser223;
+            _parserHealth = parserHealth;
+            _snapshots = snapshots;
+            _config = config;
+            _logger = logger;
+        }
+
+        [DisableConcurrentExecution(timeoutInSeconds: 1800)]
+        [AutomaticRetry(Attempts = 1, OnAttemptsExceeded = AttemptsExceededAction.Delete)]
+        public async Task Run(string customerInn, int lawType)
+        {
+            customerInn = NormalizeInn(customerInn);
+            if (string.IsNullOrWhiteSpace(customerInn) || (lawType != 44 && lawType != 223))
+                return;
+
+            var maxPages = Math.Max(1, _config.GetValue<int?>("Customer:MaxPagesPerLaw") ?? 10);
+            var recordsPerPage = Math.Clamp(_config.GetValue<int?>("Customer:RecordsPerPage") ?? 50, 10, 100);
+            var maxAgeYears = Math.Max(1, _config.GetValue<int?>("Customer:MaxContractAgeYears") ?? 3);
+            var delayMs = Math.Max(0, _config.GetValue<int?>("Customer:DelayBetweenRequestsMs") ?? 2000);
+
+            var ageThreshold = DateTime.UtcNow.AddYears(-maxAgeYears);
+            var totalNew = 0;
+
+            for (var page = 1; page <= maxPages; page++)
+            {
+                var url = BuildSearchUrl(customerInn, lawType, page, recordsPerPage);
+                string html;
+                try
+                {
+                    html = await _httpClient.GetStringAsync(url);
+                }
+                catch (Exception e)
+                {
+                    _logger.LogWarning(e,
+                        "CustomerContractsParseJob: fetch failed (inn={Inn}, law={Law}, page={Page})",
+                        customerInn, lawType, page);
+                    ReportTransport(lawType, url, e);
+                    return;
+                }
+
+                var result = lawType == 44
+                    ? _parser44.ParseSearchPage(html, url, customerInn)
+                    : _parser223.ParseSearchPage(html, url, customerInn);
+
+                if (!result.Success)
+                {
+                    result.RawHtmlSnapshotPath = await _snapshots.SaveAsync(
+                        result.ParserName,
+                        url,
+                        html,
+                        result.FailureCategory.ToString().ToLowerInvariant(),
+                        result.Issues);
+                }
+                _parserHealth.Report(result);
+
+                var parsed = result.Item ?? new List<Contract>();
+                if (parsed.Count == 0)
+                    break;
+
+                var registryNumbers = parsed.Select(c => c.RegistryNumber).ToHashSet();
+                var existing = await _contracts.GetExistingRegistryNumbersAsync(lawType, registryNumbers);
+
+                var newOnPage = parsed
+                    .Where(c => !existing.Contains(c.RegistryNumber))
+                    .Where(c => c.ConcludedAt == null || c.ConcludedAt > ageThreshold)
+                    .ToList();
+
+                if (newOnPage.Count > 0)
+                {
+                    await _contracts.AddRangeAsync(newOnPage);
+                    totalNew += newOnPage.Count;
+                }
+
+                // Incremental sync: если все номера на странице уже в БД,
+                // нет смысла пагинировать дальше — сортировка по UPDATE_DATE
+                // гарантирует, что старее не будет ничего нового.
+                if (existing.Count == parsed.Count)
+                {
+                    _logger.LogInformation(
+                        "CustomerContractsParseJob: incremental stop on page {Page} (inn={Inn}, law={Law}, all {Count} known)",
+                        page, customerInn, lawType, parsed.Count);
+                    break;
+                }
+
+                if (delayMs > 0 && page < maxPages)
+                    await Task.Delay(delayMs);
+            }
+
+            _logger.LogInformation(
+                "CustomerContractsParseJob: done (inn={Inn}, law={Law}, new={New})",
+                customerInn, lawType, totalNew);
+        }
+
+        private static string BuildSearchUrl(string inn, int lawType, int page, int recordsPerPage)
+        {
+            return lawType == 44
+                ? Contracts44ListParser.BuildSearchUrl(inn, page, recordsPerPage)
+                : Contracts223ListParser.BuildSearchUrl(inn, page, recordsPerPage);
+        }
+
+        private void ReportTransport(int lawType, string url, Exception e)
+        {
+            var parserName = lawType == 44
+                ? Contracts44ListParser.ParserName
+                : Contracts223ListParser.ParserName;
+
+            _parserHealth.Report(new ParseResult<List<Contract>>
+            {
+                Success = false,
+                ParserName = parserName,
+                SourceUrl = url,
+                FailureCategory = ParseFailureCategory.Transport,
+                FieldsMissing = ["HtmlPage"],
+                Issues =
+                [
+                    new ParseIssue
+                    {
+                        Field = "HtmlPage",
+                        Severity = ParseIssueSeverity.Error,
+                        Message = e.Message,
+                        RawValue = e.GetType().Name
+                    }
+                ]
+            });
+        }
+
+        private static string NormalizeInn(string inn)
+        {
+            return System.Text.RegularExpressions.Regex.Replace(inn ?? "", @"\D+", "");
+        }
+    }
+}

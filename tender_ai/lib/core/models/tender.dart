@@ -20,6 +20,7 @@ class Tender {
   String? tenderType;
   String? regionCode;
   String? url;
+  String? sourcePlatform;
   String? lawType;
   String? stage;
   DateTime? publishedAt;
@@ -50,6 +51,7 @@ class Tender {
     this.tenderType,
     this.regionCode,
     this.url,
+    this.sourcePlatform,
     this.lawType,
     this.stage,
     this.publishedAt,
@@ -81,6 +83,7 @@ class Tender {
       tenderType: json['tenderType'],
       regionCode: json['regionCode'],
       url: json['url'],
+      sourcePlatform: json['sourcePlatform'],
       lawType: json['lawType'],
       stage: json['stage'],
       publishedAt: json['publishedAt'] != null

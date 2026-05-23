@@ -11,15 +11,15 @@
 
 ## Ключевые архитектурные решения
 
-**Гибридный двухступенчатый парсинг.** `SearchPagesJob` парсит HTML-страницу поиска `extendedsearch/results.html` через HtmlAgilityPack и извлекает базовые поля (Title, Stage, TenderType, Customer.Organization, ContractPrice.StartPrice, Currency, PublishedAt, UpdatedAt) прямо с карточек результатов — этого достаточно для отображения тендера в ленте и AI-скоринга. `HtmlParser` запускается фоновым `HtmlParseJob` и **догоняет детальные поля** (Email, Phone, PostalAddress, Location, ResponsiblePerson, TenderProcedure-даты, Region/RegionCode) когда zakupki публикует детальную HTML-страницу. Ключевые особенности:
+**Гибридный двухступенчатый парсинг.** `SearchPagesJob` парсит HTML-страницу поиска `extendedsearch/results.html` через HtmlAgilityPack и извлекает базовые поля (Title, Stage, TenderType, Customer.Organization, ContractPrice.StartPrice, Currency, PublishedAt, UpdatedAt) прямо с карточек результатов — этого достаточно для отображения тендера в ленте и AI-скоринга. `GoszakupkiParser` (бывш. `HtmlParser`) запускается фоновым `HtmlParseJob` и **догоняет детальные поля** (Email, Phone, PostalAddress, Location, ResponsiblePerson, TenderProcedure-даты, Region/RegionCode) когда zakupki публикует детальную HTML-страницу. Парсеры ЕИС живут в `ExternalServices/Sources/Goszakupki/` — папка готова под расширение на другие источники (B2B-Center, Roseltorg и т.п.). Ключевые особенности:
 - **Почему не RSS:** zakupki RSS отдаёт максимум 10 записей независимо от `recordsPerPage`, плюс игнорирует комбинацию `fz44+fz223` (отдаёт только 223). HTML-поиск нормально работает с `recordsPerPage=_100` и фильтрами стадий.
 - Парсер дёргает search-страницу дважды за тик: `?fz44=on&af=on&ca=on&pc=on&pa=on&recordsPerPage=_10&sortBy=UPDATE_DATE` и аналогично для `fz223` в dev-режиме; перед продом поднять до `_100`. Все 4 стадии (Подача заявок / Работа комиссии / Завершена / Отменена) включены.
 - Селекторы: `//div[contains(@class, 'search-registry-entry-block')]` → карточка, внутри `registry-entry__header-top__title` (закон+тип), `registry-entry__header-mid__number/a` (regNumber+URL), `registry-entry__header-mid__title` (стадия), `registry-entry__body-block` пары title/value (Объект закупки, Заказчик), `price-block__value`, `data-block__title`+`data-block__value` (даты).
 - При совпадении `ExternalId` — обновляем `UpdatedAt`/`Stage` если на странице поиска свежее (это сигнал для `UpdateCheckJob` про переанализ).
 - HTML-страница свежего тендера может быть **недоступна часами** после появления в поиске — это нормально. `HtmlParseJob` ретраит каждые 5 минут.
 - Через 2 дня по PublishedAt — сдаёмся (`PublishedAt > now - 2d` в query).
-- В `HtmlParser.EnrichFrom*` каждое поле через `??=` — данные со страницы поиска **не перезаписываются** null'ами.
-- В `HtmlParser` early return при `sections.Count == 0` — если страница пустая ("Информация не найдена"), ничего не трогаем.
+- В `GoszakupkiParser.EnrichFrom*` каждое поле через `??=` — данные со страницы поиска **не перезаписываются** null'ами.
+- В `GoszakupkiParser` early return при `sections.Count == 0` — если страница пустая ("Информация не найдена"), ничего не трогаем.
 - 223-ФЗ и 44-ФЗ имеют **разные шаблоны** страниц → две ветки: `EnrichFrom44` (`section__info`/`blockInfo__section`), `EnrichFrom223` (`common-text__title`/`common-text__value`/`registry-entry__*`/`price-block__*`). Роутинг по `tender.LawType`, который проставляется в `SearchPagesJob` по тексту в `header-top__title` (fallback по `/223/` в URL).
 - 44-ФЗ ea615 (`/epz/order/notice/ea615/...`) парсится частично — другая вёрстка. Точечно дописать после MVP.
 
@@ -71,10 +71,12 @@ SmartTender/
       RegionMap.cs                        ← static. NameToCode dict (85+ регионов РФ), GetCode()
     Entities/
       User.cs                             ← + DailyChatCount, ChatCountResetAt, IsPro, ProExpiresAt, NotificationsEnabled
-      Tender.cs                           ← Id, ExternalId, Title, TenderType, RegionCode, Url, LawType, Stage,
-                                            PublishedAt, UpdatedAt, NationalRegime, BankingSupport, nav:
-                                            Customer, TenderProcedure, ContractPrice, TenderScore, Lots,
-                                            FinancialAssurance, Documents
+      Tender.cs                           ← Id, ExternalId, SourcePlatform (first-party источник данных,
+                                            не путать с ElectronicPlatform — там ЭТП проведения закупки.
+                                            Default в БД "ЕИС zakupki.gov.ru"), Title, TenderType, RegionCode,
+                                            Url, LawType, Stage, PublishedAt, UpdatedAt, NationalRegime,
+                                            BankingSupport, nav: Customer, TenderProcedure, ContractPrice,
+                                            TenderScore, Lots, FinancialAssurance, Documents
       Customer.cs                         ← OWNED. Organization, PostalAddress, Location, ResponsiblePerson,
                                             Email, PhoneNumber, AdditionalInformation, Region, Inn, Ogrn, Kpp
       TenderProcedure.cs                  ← OWNED. ApplicationStartAt, ApplicationDeadline, ProposalDate,
@@ -96,6 +98,21 @@ SmartTender/
       PersonalTenderScore.cs              ← Id, ProfileId (FK), TenderId (FK), WinChance (int 0-100), Reasoning, CreatedAt.
                                             PER-PROFILE. Уникальный индекс (ProfileId, TenderId), каскад от SearchProfile/Tender.
       Alert, Payment, SavedTender         ← стандартные
+      CustomerProfile.cs                  ← Customer Analytics (см. п.8.5). Справочник заказчиков по ИНН
+                                            (НЕ owned Customer внутри Tender — это разные сущности).
+                                            Парсится с /epz/organization/view, держит ОКВЭДы (JSON),
+                                            ИКУ, ProfileSyncedAt, ContractsSyncedAt, SyncStatus. nav: Stats, Contracts.
+      Contract.cs                         ← Лёгкая запись контракта (44-ФЗ) / договора (223-ФЗ).
+                                            unique (LawType, RegistryNumber), CustomerInn (FK),
+                                            SupplierInn, InitialPrice/FinalPrice/SavingsPercent (materialized),
+                                            OkpdCode, Stage, ConcludedAt, IsTerminated, IsSmp, LastSyncedAt.
+                                            Намеренно БЕЗ ТЗ/документов/объектов закупки.
+      CustomerProfileStats.cs             ← 1:1 с CustomerProfile (shared PK). Кеш агрегатов
+                                            (TotalContracts, AvgSavingsPercent, UniqueSuppliersCount,
+                                            TopSuppliersJson, TopOkpdJson, etc.) + AI (AiSummary,
+                                            ReliabilityScore, RedFlagsJson, AiSummaryBasedOnContractCount).
+      ParserHealthSample.cs               ← Parser Observability (см. п.8.5, Блок 2.0):
+                                            окно метрик парсера, field coverage, issues, snapshot path.
     DTOs/
       AuthResult, RegisterRequest (с DataAnnotations), LoginRequest, UserDTO,
       SearchProfileDTO, UpdateSearchProfileDTO,
@@ -105,6 +122,8 @@ SmartTender/
       ChatMessageDTO                      ← Role ("user"/"assistant"), Content
       ChatRequestDTO                      ← Message [Required, MaxLength(250)], History[]
       ChatHistoryDTO                      ← History[]
+      ParseResult<T>, ParseIssue          ← единый контракт результата парсера: Success, category
+                                            (Transport/Structural/Semantic), FieldsExtracted/Missing, Issues.
     Interfaces/
       IUserRepository                     ← Add, GetByEmail, GetById, Update, UpdateNotifications, GetUsersWithNotifications
       ISearchRepository                   ← Add, GetByUserId, GetByIdForUser (IDOR), Delete(id, userId), Update
@@ -113,6 +132,15 @@ SmartTender/
       ISavedRepository                    ← AddTender, Delete(userId, tenderId), GetByUserId, Exists
       IPersonalScoreRepository            ← ReplaceForProfile(profileId, scores), GetByProfileAndTender, GetByProfile
       ITenderDocumentRepository           ← ReplaceForTenderAsync, HasAnyAsync
+      ICustomerProfileRepository          ← GetByInnAsync (с Include Stats), GetByInnLightAsync, AddAsync,
+                                            UpdateAsync, GetStaleActiveInnsAsync(staleDays, activityDays, limit).
+      IContractRepository                 ← GetByRegistryNumberAsync(lawType, registryNumber),
+                                            GetExistingRegistryNumbersAsync(lawType, set) (массовый дедуп),
+                                            AddRangeAsync, UpdateRangeAsync, QueryByCustomerInn (IQueryable),
+                                            GetActiveContractsForRefreshAsync.
+      ICustomerProfileStatsRepository     ← GetAsync(customerProfileId), UpsertAggregatesAsync(stats),
+                                            UpdateAiSummaryAsync(...). Агрегаты и AI-поля обновляются раздельно.
+      IParserHealthMonitor                ← Report(ParseResult<T>), GetSnapshots(), DrainSamples(now).
     Services/
       AuthService                         ← Register (создаёт default "Все тендеры" профиль), Login. JWT 7 дней (костыль)
       SearchProfileService                ← CRUD + auto-recreate default при удалении последнего.
@@ -134,17 +162,24 @@ SmartTender/
                                             ContractExecution, ParticipantRequirements, ContractConditions,
                                             BidAssurance, ExecutionAssurance, QualityWarranty).
                                             DbSet: TenderLots, TenderPurchaseObjects, FinancialAssuranceItems, TenderDocuments,
-                                            TenderAttachments, DailyTokenUsages.
+                                            TenderAttachments, DailyTokenUsages,
+                                            CustomerProfiles, Contracts, CustomerProfileStats.
                                             Unique index ExternalId. FK indexes (Alert, SavedTender, SearchProfile, TenderScore).
                                             Unique composite index PersonalTenderScores (ProfileId, TenderId).
                                             Cascade User → SearchProfile, SearchProfile → PersonalTenderScore,
                                             Tender → PersonalTenderScore.
+                                            Customer Analytics: CustomerProfile.Inn unique + AlternateKey (для FK от Contract),
+                                            CustomerProfile → CustomerProfileStats 1:1 shared PK (Cascade),
+                                            CustomerProfile → Contract 1:N (FK по Inn, Cascade),
+                                            Contract.(LawType, RegistryNumber) unique, индексы (CustomerInn, ConcludedAt) / LastSyncedAt / Stage.
+                                            ParserHealthSamples: индексы (ParserName, WindowEnd), CreatedAt.
     Migrations/                            ← много миграций включая RestructureTenderWithOwnedEntities, AddSavedTenders,
                                               AddChatLimitAndProFields, ConfigureRelationshipsAndIndexes,
                                               AddPersonalScoreAndProfitabilityToInt, ...
     Repositories/                          ← реализации интерфейсов
     ExternalServices/
-      HtmlParser.cs                       ← EnrichTender(Tender, html) — публичный роутер по tender.LawType.
+      Sources/Goszakupki/
+        GoszakupkiParser.cs               ← EnrichTender(Tender, html) — публичный роутер по tender.LawType.
                                             EnrichFrom44 / EnrichFrom223 — приватные ветки с разными селекторами.
                                             Все присваивания через ??= (не перезатирают RSS-данные).
                                             Early return при пустом sections.
@@ -155,6 +190,24 @@ SmartTender/
                                             гарантия, банковское сопровождение. ExtractLots + ExtractDocumentLinks.
                                             Хелперы ParseDecimal (с HtmlEntity.DeEntitize для `&#8381;`), ParseDate.
                                             Использует RegionMap.GetCode().
+        GoszakupkiSearchCardParser.cs     ← Парсит карточки страницы поиска extendedsearch/results.html.
+                                            Извлекает базовые поля для ленты/скоринга. Константа SourcePlatformName
+                                            проставляется в новые Tender.SourcePlatform.
+        Parsing/                          ← Шаблонные парсеры (IZakupkiTemplateParser, ZakupkiTemplateParserCatalog,
+                                            Zakupki44TemplateParsers, Zakupki223CommonParser, ZakupkiTemplate).
+        CustomerOrganizationParser.cs     ← Customer Analytics. Парсит /epz/organization/view{44,223}/info.html
+                                            → ParseResult<CustomerProfile>. Поля: ИНН/КПП/ОГРН, Name, Address,
+                                            RegisteredAt, ОКПО/ОКАТО/ОКТМО, Email/Phone, OkvedsJson, IcoCodesJson.
+                                            OkvedsJson — regex только внутри секции "Виды деятельности по ОКВЭД2"
+                                            (через ExtractSection helper), не на всём документе.
+        Contracts44ListParser.cs          ← Парсит реестр контрактов 44-ФЗ с поиска по customerInn=NNN.
+                                            Возвращает ParseResult<List<Contract>> с лёгкими полями
+                                            (RegistryNumber, Stage, FinalPrice, ConcludedAt, ExecutionEndAt,
+                                            Url, IsTerminated). LawType=44. CustomerInn передаётся снаружи.
+        Contracts223ListParser.cs         ← Аналогично для 223-ФЗ. URL `/epz/contractfz223/search/results.html`,
+                                            label "Заключение договора", "Цена договора", RegistryNumber берётся
+                                            из inner-text ссылки (href = card/contract-info.html?id=N).
+                                            Дополнительно извлекает SourceInternalId (для построения URL деталки).
     Jobs/
       SearchPagesJob                      ← class SearchPagesJob, метод Run(). Реальный HTTP к
                                             https://zakupki.gov.ru/epz/order/extendedsearch/results.html
@@ -193,6 +246,15 @@ SmartTender/
       DocumentLinksParseJob               ← recurring */10 мин. Заполняет TenderDocuments для UI; если документы
                                             появились у DeepStatus=skipped тендера, requeue'ит DeepAnalysisJob(force).
       EmailCodeCleanupJob                 ← recurring */10 мин. Чистит просроченные email-коды.
+      ParserHealthFlushJob                ← recurring */5 мин. Сбрасывает IParserHealthMonitor в ParserHealthSamples.
+      ParserHealthAlertJob                ← recurring */5 мин. Email warning при transport/structural/semantic деградации.
+      ParserSnapshotsCleanupJob           ← recurring 0 4 * * *. Чистит parser snapshots, оставляя последние N.
+      UpsertCustomerJob                   ← on-demand по ИНН. Ищет карточку организации, парсит view44/view223,
+                                            upsert'ит CustomerProfile, репортит ParseResult в ParserHealth.
+                                            После успеха enqueue'ит CustomerContractsParseJob для 44 и 223.
+      CustomerContractsParseJob           ← on-demand `Run(inn, lawType)`. Pagination до MaxPagesPerLaw,
+                                            recordsPerPage=50, incremental stop когда вся страница в БД.
+                                            Лимит ConcludedAt > now-3y. AutomaticRetry(1).
 ```
 
 **Hangfire recurring jobs** (Program.cs):
@@ -205,6 +267,9 @@ SmartTender/
 - `update-check` — 0 * * * *
 - `lots-parse` — */10 мин
 - `document-links` — */10 мин
+- `parser-health-flush` — */5 мин
+- `parser-health-alert` — */5 мин
+- `parser-snapshots-cleanup` — 0 4 * * *
 
 ---
 
@@ -478,13 +543,471 @@ SmartTender/
 
    Параллельно zakupki.gov.ru добавляем B2B-Center, Roseltorg, Сбербанк-АСТ, Газпромбанк-ЭТП. Архитектура к этому готова (см. "Готовность к мульти-источнику" в начале CLAUDE.md). Каждая площадка = свой SearchParser/HtmlParser + Hangfire job. По одному дню на площадку. **Юридический аудит** перед запуском — некоторые ToS запрещают парсинг.
 
-8.5. **🏢 Карточка организации заказчика (после MVP)**
+8.5. **🏢 Customer Analytics — досье заказчика с AI-описанием (после MVP, ~2-3 недели)**
 
-   *Источник:* `zakupki.gov.ru/epz/organization/view{LawType}/info.html?agencyId={id}` — отдельная страница на каждого заказчика. Сейчас в `Customer` (owned в Tender) храним только базовые поля (Organization, Inn, Ogrn, Kpp, адрес, контакты).
+   ### Цель и обоснование
 
-   *Что даёт:* (а) ОКВЭДы заказчика — кросс-проверка с ОКПД лота, флаг «закупает не своё»; (б) дата регистрации организации — свежие конторы (<1 года) = повышенный риск, можно учитывать в DeepAnalysis; (в) ОКПО/ОКАТО, ИКУ — служебные коды на будущее; (г) база для будущей фичи **«досье заказчика»** — история тендеров (сколько провёл, сколько отменил, средняя цена контракта) → сигнал для `customerReliability` в Deep Analysis вместо текущей грубой оценки по названию.
+   DeepAnalysis сейчас оценивает `customerReliability` и `expectedBidders` на основе **текста ТЗ и названия заказчика** — это догадки. Реальная информация (средний % снижения у заказчика, число уникальных поставщиков, доля расторгнутых контрактов, типичный размер контракта) лежит в **реестре контрактов/договоров zakupki.gov.ru**. Цель фичи — собрать эти данные по каждому заказчику и подкладывать их GPT в DeepAnalysis, чтобы он считал, а не угадывал.
 
-   *Реализация:* отдельная сущность `CustomerProfile` (не owned), keyed by `Inn` (или `agencyId`). Парсер `OrganizationCardParser` + Hangfire job (раз в неделю обновлять). На фронте — экран «Профиль заказчика» по клику на название в TenderScreen. **1-2 дня работы.** Делать когда DeepAnalysis наберёт стабильность и понадобится улучшать customerReliability.
+   **Конкурентный контекст:** tenderplan/Контур показывают эти агрегаты пользователю в виде красивых дашбордов с диаграммами. Наше преимущество — **GPT использует эти цифры** для конкретной рекомендации "участвовать/не участвовать", а не показывает их пользователю напрямую. Дашборды мы не повторяем — это лишний UX и работа.
+
+   ### Архитектура: 3 новые сущности
+
+   ```
+   CustomerProfile (справочник по ИНН — справочные поля заказчика)
+     1:1 CustomerProfileStats (кеш агрегатов + AI-описание)
+     1:N Contract (лёгкие записи без тяжёлого контента)
+   ```
+
+   **Именование:** `CustomerProfile`, а не `Customer` — последнее уже занято owned-сущностью внутри `Tender` (снимок заказчика с тендера). `CustomerProfile` — единый профиль по ИНН.
+
+   Связь `Tender → CustomerProfile` — **мягкая** через `Tender.Customer.Inn = CustomerProfile.Inn` (owned `Customer` остаётся как есть, не ломаем). `CustomerProfile.Inn` — уникальный индекс. Это позволяет: (а) не переделывать существующий пайплайн тендеров, (б) `Tender` остаётся самодостаточным если по ИНН ничего не нашли.
+
+   ### Pipeline
+
+   ```
+   SearchPagesJob → Tender (есть CustomerInn)
+        ↓
+   UpsertCustomerJob (on-demand) → Customer (карточка организации)
+        ↓
+   CustomerContractsParseJob (on-demand) → парсит 44-ФЗ + 223-ФЗ реестры → Contract[]
+        ↓
+   CustomerStatsCalculator → пересчитывает все числовые поля CustomerStats
+        ↓
+   CustomerAiSummaryJob (по триггеру дельты) → GPT → CustomerStats.AiSummary
+        ↓
+   DeepAnalysisJob использует CustomerStats в BuildTenderFactsBlock
+   ```
+
+   Дополнительно — `CustomerContractsRefreshJob` (recurring, раз в день) обновляет устаревшие заказчики (статусы контрактов меняются: Исполняется → Расторгнут, цена меняется через допсоглашения).
+
+   ---
+
+   ### Блок 1 — Сущности и БД ✅ ВЫПОЛНЕНО (23.05.2026)
+
+   Что сделано:
+   - Entities: `CustomerProfile.cs`, `Contract.cs`, `CustomerProfileStats.cs` в `TenderAI.Core/Entities/`
+   - Interfaces: `ICustomerProfileRepository`, `IContractRepository`, `ICustomerProfileStatsRepository`
+   - Реализации в `TenderAI.Infrastructure/Repositories/`
+   - `AppDbContext`: DbSet'ы + OnModelCreating блок с индексами, FK (Cascade) и numeric-типами
+   - DI: 3 `AddScoped<>` в `Program.cs`
+   - Миграция `20260523112041_AddCustomerAnalytics` (3 таблицы, индексы, FK)
+
+   Поля entities (для справки):
+
+   **`TenderAI.Core/Entities/CustomerProfile.cs`** (новая, не owned):
+   ```
+   Id (Guid, PK)
+   Inn (string, unique index)
+   Kpp, Ogrn, Name, ShortName
+   Address (string?)
+   RegisteredAt (DateTime?)        — дата постановки в ЕИС
+   OkveDsJson (string)              — список ОКВЭДов как JSON-массив
+   OkpoCode, OkatoCode, OktmoCode  — служебные коды
+   ContactEmail, ContactPhone
+   IcoCode (string?)                — Идентификационный код заказчика
+   ProfileSyncedAt (DateTime)       — когда последний раз дёргали /organization/view
+   ContractsSyncedAt (DateTime?)    — когда последний раз дёргали реестры контрактов/договоров
+   CreatedAt
+   ```
+
+   **`TenderAI.Core/Entities/Contract.cs`** (новая, **лёгкая** — без ТЗ, документов, длинных описаний):
+   ```
+   Id (Guid, PK)
+   RegistryNumber (string)                 — реестровый номер контракта на zakupki
+   LawType (int: 44 / 223)                 — вместе с RegistryNumber образует уникальный ключ
+   CustomerInn (FK → Customer.Inn)
+   SupplierInn (string?)                    — победитель (может быть null если контракт расторгнут на ранней стадии)
+   SupplierName (string?)                   — короткое название для AI-контекста
+   InitialPrice (decimal?)                  — НМЦК
+   FinalPrice (decimal?)                    — цена контракта (после торгов; обновляется при допсоглашениях)
+   SavingsPercent (decimal?)                — computed в коде: (InitialPrice - FinalPrice) / InitialPrice * 100
+   OkpdCode (string?)                       — основной ОКПД2
+   OkpdName (string?)                       — короткое название категории
+   Stage (string)                           — "Исполнение" / "Исполнение прекращено" / "Исполнение завершено" / "Заключение"
+   ConcludedAt (DateTime?)                  — дата заключения
+   ExecutionStartAt, ExecutionEndAt (DateTime?)
+   IsTerminated (bool)                      — расторгнут или нет
+   IsSmp (bool)                             — закупка для СМП
+   Url (string)
+   LastSyncedAt (DateTime)                  — когда последний раз перепроверяли на zakupki
+   CreatedAt, UpdatedAt
+   ```
+
+   **Что не храним** (намеренно): ТЗ контракта, спецификации, документы (PDF/DOCX/ссылки на них), полные адреса поставки, имена контактных лиц, описание объектов закупки построчно, историю изменений (только финальное состояние).
+
+   **`TenderAI.Core/Entities/CustomerProfileStats.cs`** (1:1 с CustomerProfile, shared PK):
+   ```
+   CustomerId (PK, FK)
+   TotalContracts (int)
+   TotalContractsValue (decimal)            — сумма FinalPrice по всем
+   ContractsLast12Months (int)
+   AvgSavingsPercent (decimal?)             — средний % снижения цены
+   AvgParticipantsPerContract (decimal?)    — отложено: для этого нужны протоколы рассмотрения, не на первом этапе
+   UniqueSuppliersCount (int)
+   ContractsWithoutSavingsPercent (decimal) — доля контрактов где FinalPrice == InitialPrice
+   SmpContractsCount (int)
+   SmpContractsPercent (decimal)
+   TerminatedContractsCount (int)
+   TerminatedContractsPercent (decimal)
+   AvgContractValue (decimal?)
+   TopSuppliersJson (string)                — JSON: топ-5 поставщиков с суммой/количеством для AI-контекста
+   TopOkpdJson (string)                     — JSON: топ-5 ОКПД2-категорий
+   AiSummary (string?)                      — текст от GPT, 2-3 параграфа
+   AiSummaryGeneratedAt (DateTime?)
+   AiSummaryBasedOnContractCount (int)      — на скольких контрактах основан текущий AiSummary
+   AiSummaryTokensUsed (int)                — для бюджета
+   CalculatedAt (DateTime)                  — когда числовые поля пересчитывались
+   ```
+
+   **Миграции `AddCustomerAnalytics` + `FixCustomerAnalyticsFoundation`:**
+   - Таблицы CustomerProfiles, Contracts, CustomerProfileStats
+   - Индексы: CustomerProfile.Inn (unique/alternate key), Contract.(LawType, RegistryNumber) (unique), Contract.(CustomerInn, ConcludedAt) для быстрых агрегатов, Contract.Stage для refresh-job'а
+   - Каскад: CustomerProfile → CustomerProfileStats (CASCADE), CustomerProfile → Contract (CASCADE)
+   - `CustomerProfile.ProfileSyncedAt`, `CustomerProfile.ContractsSyncedAt`, `Contract.LastSyncedAt`, `CustomerStats.CalculatedAt` — индексы для refresh-логики
+
+   **Интерфейсы и репозитории:**
+   - `ICustomerProfileRepository`: `GetByInnAsync`, `GetByInnLightAsync`, `AddAsync`, `UpdateAsync`, `GetStaleActiveInnsAsync(staleDays, activityDays, limit)` — "активный" определяется наличием Tender за последние N дней
+   - `IContractRepository`: `GetByRegistryNumberAsync(lawType, registryNumber)`, `GetExistingRegistryNumbersAsync(lawType, set)` (массовый дедуп), `AddRangeAsync`, `UpdateRangeAsync`, `QueryByCustomerInn` (IQueryable для агрегатов), `GetActiveContractsForRefreshAsync` (Stage IN "Исполнение"/"Заключение", LastSyncedAt < threshold)
+   - `ICustomerProfileStatsRepository`: `GetAsync(customerProfileId)`, `UpsertAggregatesAsync(stats)`, `UpdateAiSummaryAsync(...)` — числовой пересчёт не стирает `AiSummary`
+
+   ---
+
+   ### Блок 2.0 — Parser Observability Framework ✅ ВЫПОЛНЕНО (23.05.2026)
+
+   Цель: если zakupki.gov.ru поменял HTML или начал отдавать 403/429/пустые страницы, бэк должен быстро дать сигнал, показать причину и сохранить HTML для локального воспроизведения.
+
+   **Что сделано:**
+   - Core DTO: `ParseResult<T>`, `ParseIssue`, `ParseFailureCategory`, `ParseIssueSeverity`, `ParserHealthSnapshot`, `ParserFieldHealthStats`, `ParserIssueHealthStats`.
+   - Entity: `ParserHealthSample` — persisted окно метрик парсера.
+   - `IParserHealthMonitor` + `ParserHealthMonitor` (singleton): in-memory counters per parser, field coverage, issues.
+   - `IParserHtmlSnapshotStore` + `FileParserHtmlSnapshotStore`: сохраняет проблемный HTML в `ParserHealth:SnapshotRootPath` (default `/tmp/tenderai-parser-snapshots`), хранит `.html` + `.json` metadata, чистит старые файлы.
+   - Jobs:
+     - `ParserHealthFlushJob` (`*/5 * * * *`) — сбрасывает in-memory окна в `ParserHealthSamples`.
+     - `ParserHealthAlertJob` (`*/5 * * * *`) — email alert через `IEmailSender.SendAsync` на `ParserHealth:AlertEmail`.
+     - `ParserSnapshotsCleanupJob` (`0 4 * * *`) — чистит snapshot folders, оставляет последние N на parser.
+   - Admin endpoint: `GET /api/admin/parser-health` — JWT + whitelist email (`ParserHealth:AdminEmails`), отдаёт текущие in-memory snapshots и последние samples из БД.
+   - Debug endpoints (dev only):
+     - `GET /api/_debug/html/parser-snapshots?parser=...`
+     - `GET /api/_debug/html/parser-snapshot?parser=...&file=...`
+   - Подключено к текущим jobs:
+     - `SearchPagesJob`: transport error + no search cards.
+     - `HtmlParseJob`: coverage по Region/Customer/Deadline/Contacts, low coverage snapshots, parse exceptions.
+   - Миграция `20260523123825_AddParserHealth` создаёт таблицу `ParserHealthSamples`.
+
+   **Категории отказов:**
+   - `Transport` — timeout, DNS, 403/429/5xx, невозможно достучаться.
+   - `Structural` — HTML есть, но селектор/поле не найдено.
+   - `Semantic` — поле найдено, но парсер упал или значение невозможно интерпретировать.
+
+   **Alert thresholds (appsettings):**
+   - `TransportFailurePctThreshold`: 30%
+   - `StructuralFailurePctThreshold`: 50%
+   - `SemanticFailurePctThreshold`: 50%
+   - `FieldCoverageDropPctThreshold`: 30 процентных пунктов относительно baseline за 7 дней
+   - `AlertCooldownMinutes`: 60, чтобы не спамить почту одной проблемой.
+
+   **Правило для новых парсеров Customer Analytics:** каждый новый parser (`CustomerOrganizationParser`, `Contracts44ListParser`, `Contracts223ListParser`) сразу должен возвращать/репортить `ParseResult<T>` и сохранять snapshot при structural/semantic failures. Старые `GoszakupkiParser`/`GoszakupkiSearchCardParser` мигрируются постепенно; базовая observability уже подключена на уровне jobs.
+
+   ---
+
+   ### Блок 2 — Парсер карточки организации ✅ ВЫПОЛНЕНО (23.05.2026)
+
+   Что сделано:
+   - `ExternalServices/Sources/Goszakupki/CustomerOrganizationParser.cs`
+     - `BuildSearchUrl(inn)` для `/epz/organization/search/results.html?searchString={INN}`
+     - `ExtractOrganizationInfoUrls(searchHtml)` вытаскивает ссылки `/epz/organization/view...info.html?agencyId=...`
+     - `ParseInfoPage(html, sourceUrl, expectedInn)` возвращает `ParseResult<CustomerProfile>`
+     - Парсит: Inn, Kpp, Ogrn, Name, ShortName, Address, RegisteredAt, Okpo/Okato/Oktmo, ContactEmail, ContactPhone, OkvedsJson, IcoCodesJson
+   - `Jobs/UpsertCustomerJob.cs`
+     - Проверяет свежесть `CustomerProfile.ProfileSyncedAt` (7 дней) и skip'ает свежие профили
+     - По ИНН ищет карточки организации, парсит до 4 ссылок (44/223), merge'ит данные в один `CustomerProfile`
+     - Сохраняет `SyncStatus = ok/not_found`
+     - При transport/structural/semantic проблемах репортит `ParseResult` в `IParserHealthMonitor` и сохраняет snapshot через `IParserHtmlSnapshotStore`
+   - DI:
+     - `CustomerOrganizationParser` scoped
+     - `AddHttpClient<UpsertCustomerJob>` с UA и timeout 30s
+     - `UpsertCustomerJob` scoped
+   - Триггеры:
+     - `SearchPagesJob` enqueue'ит `UpsertCustomerJob` для новых тендеров, если в карточке уже есть `Customer.Inn`
+     - `HtmlParseJob` после `EnrichTender` собирает найденные `Customer.Inn` и enqueue'ит `UpsertCustomerJob`
+
+   **Важно:** отдельной миграции для блока 2 нет — он использует таблицы из Блока 1 (`CustomerProfiles`) и поля `ProfileSyncedAt/ContractsSyncedAt`.
+
+   **`ExternalServices/Sources/Goszakupki/CustomerOrganizationParser.cs`:**
+   - Endpoint: `https://zakupki.gov.ru/epz/organization/view44/info.html?agencyId={id}` и `view223/info.html?agencyId={id}`
+   - Поиск по ИНН: сначала через `/epz/organization/search/results.html?searchString={INN}` — получаем agencyId, дальше переход на карточку
+   - Альтернатива: если поиск по ИНН возвращает несколько записей (44 и 223 раздельно) — собираем оба agencyId и парсим обе карточки
+   - Извлечение: Name, Kpp, Ogrn, ОКПО/ОКАТО/ОКТМО, ОКВЭДы (массив), Address, ContactEmail, ContactPhone, IcoCode, дата постановки в ЕИС
+   - Хелперы — переиспользуем `ParseDate`, `RegionMap.GetCode()` из существующего `GoszakupkiParser`
+   - **Тонкость:** один и тот же ИНН может быть зарегистрирован как заказчик и по 44, и по 223 раздельно (разные agencyId, разные ИКУ). Объединяем в одного Customer по ИНН, ИКУ — массив (новое поле `IcoCodes` JSON если важно).
+
+   **`Jobs/UpsertCustomerJob.cs`:**
+   - Триггер: `SearchPagesJob` сохраняет новый Tender → `BackgroundJob.Enqueue<UpsertCustomerJob>(j => j.Run(inn))`
+   - Дедуп: если `CustomerProfile.ProfileSyncedAt > now - 7 days` → skip
+   - HTTP через `AddHttpClient<UpsertCustomerJob>` с UA, timeout 30s
+   - Сохраняет/обновляет Customer
+   - После успеха — enqueue `CustomerContractsParseJob(inn)` (если `CustomerStats.CalculatedAt` отсутствует или старее 30 дней)
+
+   ---
+
+   ### Блок 3.1 — Парсеры списка контрактов (44 + 223) ✅ ВЫПОЛНЕНО (23.05.2026)
+
+   Что сделано:
+   - Поле `Contract.SourceInternalId (string?, maxLen 64)` — нужен для 223-ФЗ ID детальной страницы (`/card/contract-info.html?id=N`). У 44-ФЗ остаётся null.
+   - Миграция `20260523xxxxxx_AddContractSourceInternalId` (одна колонка).
+   - `ExternalServices/Sources/Goszakupki/Contracts44ListParser.cs` — список 44-ФЗ.
+   - `ExternalServices/Sources/Goszakupki/Contracts223ListParser.cs` — список 223-ФЗ.
+   - `Jobs/CustomerContractsParseJob.cs` — on-demand, принимает `(inn, lawType)`. `[AutomaticRetry(Attempts=1)]`, `[DisableConcurrentExecution]`.
+   - DI: `AddScoped<Contracts44ListParser>`, `AddScoped<Contracts223ListParser>`, `AddHttpClient<CustomerContractsParseJob>` (UA + 30s timeout), `AddScoped<CustomerContractsParseJob>`.
+   - Триггер: `UpsertCustomerJob.Run` после успешного апсерта профиля enqueue'ит `CustomerContractsParseJob(inn, 44)` + `CustomerContractsParseJob(inn, 223)`.
+   - Fixtures: `TenderAI.ParserTests/Fixtures/contracts/contracts{44,223}_*.html` × 4 (MosZhilNII + Tretyakov для 44, Arctic + RZD для 223).
+   - 6 новых fixture-тестов в `TenderAI.ParserTests/Program.cs`. Всего 14/14 pass.
+
+   **Ключевой URL-параметр:** `customerInn=NNN` (БЕЗ `searchString=`). zakupki ищет контракты по ИНН заказчика только так; `searchString` ищет по тексту/регномеру и для ИНН **не работает** (даёт 0 результатов).
+
+   **Что парсер списка извлекает из карточки:**
+   `RegistryNumber, Stage, FinalPrice, ConcludedAt, ExecutionEndAt, Url, IsTerminated (computed из Stage), SourceInternalId (только 223)`.
+
+   **Что в карточке списка НЕТ** (берётся в Блоке 3.2 с детальных страниц):
+   `SupplierInn, SupplierName, InitialPrice (НМЦК — из родительского Tender по regNumber), OkpdCode, IsSmp`.
+
+   **Pagination job:**
+   - `MaxPagesPerLaw = 10` × `RecordsPerPage = 50` → до 500 контрактов на закон.
+   - `MaxContractAgeYears = 3` — карточки с `ConcludedAt < now - 3y` отфильтровываются после парсинга страницы.
+   - `DelayBetweenRequestsMs = 2000` между страницами.
+   - **Incremental stop:** если на странице все RegistryNumber уже в БД (через `GetExistingRegistryNumbersAsync(lawType, set)`) — пагинация прекращается.
+
+   **`ContractsSyncedAt` НЕ обновляется** в этой job — будет общий координатор в Блоке 5, когда оба закона пройдут.
+
+   ---
+
+   ### Блок 3.2 — Парсеры деталей контракта (после 3.1)
+
+   Цель: дополнить лёгкие Contract'ы из Блока 3.1 недостающими полями (SupplierInn, OkpdCode, InitialPrice через родительский Tender) → дать возможность вычислить `SavingsPercent`.
+
+   **Парсеры детальной страницы:**
+   - `Contract44DetailParser` — парсит `/epz/contract/contractCard/common-info.html?reestrNumber={RegistryNumber}` (общая инфо, поставщик, обеспечение) + `/payment-info-and-target-of-order.html?reestrNumber={RegistryNumber}` (ОКПД2 в объектах закупки).
+   - `Contract223DetailParser` — парсит `/epz/contractfz223/card/contract-info.html?id={SourceInternalId}` + `/contract-subject.html?id={SourceInternalId}` (ОКПД2 в объектах закупки).
+   - Селекторы 44 совпадают с `GoszakupkiParser.EnrichFrom44` (`section__title`/`section__info`/`blockInfo__*`) — можно переиспользовать helpers.
+   - Селекторы 223 — смесь `section__title/section__info` + `common-text__title-inn`/`common-text__value` + `rightBlock__price`.
+
+   **Что парсер деталки извлекает:**
+   - 44: `SupplierInn`, `SupplierName`, `OkpdCode`, `IsSmp` (если виден в обеспечении/способе закупки), точные `ExecutionStartAt`/`ExecutionEndAt`, `TenderRegNumber` (из ссылки на извещение).
+   - 223: `OkpdCode`, точные даты, `TenderRegNumber` (опц.). `SupplierInn` **часто null** — 223-ФЗ закон не обязывает раскрывать поставщика.
+
+   **InitialPrice (НМЦК) — БЕЗ дополнительного HTTP-запроса:**
+   На странице контракта **НМЦК отсутствует** (ни в 44, ни в 223). Берётся из родительского `Tender.ContractPrice.StartPrice` look-up по `Tenders.ExternalId == TenderRegNumber`. Если тендер не в нашей БД — `InitialPrice = null`, `SavingsPercent = null`. Это нормально: мы не парсим все тендеры РФ.
+
+   **`SavingsPercent` computed:** `(InitialPrice - FinalPrice) / InitialPrice * 100` в `ContractDetailParseJob` если оба значения известны.
+
+   **`ContractDetailParseJob`:**
+   - Recurring `*/10 минут` — берёт Contract'ы с `SupplierInn == null AND OkpdCode == null` (т.е. ещё не обогащённые).
+   - Take(30) за тик, `DelayBetweenRequestsMs = 2000`.
+   - `[DisableConcurrentExecution]`, `[AutomaticRetry(Attempts = 1)]`.
+
+   ---
+
+   ### Блок 4 — (зарезервировано — может быть объединён с 3.2 или отдельные парсеры подзакупочной аналитики)
+
+   ---
+
+   ### Блок 5 — Hangfire jobs
+
+   **`CustomerContractsParseJob.cs`** (on-demand):
+   - Параметры: `Run(string inn)`
+   - Парсит 44-ФЗ и 223-ФЗ реестры по очереди (две HTTP-сессии, не параллельно — единый rate limit на zakupki)
+   - Pagination до условий выхода (см. Блок 3)
+   - **Дедуп по `(LawType, RegistryNumber)`:** существующие записи обновляем (Stage, FinalPrice, ExecutionEndAt, IsTerminated, LastSyncedAt) — статусы и цены могут меняться
+   - После прохода → enqueue `CustomerStatsRecalcJob(customerId)`
+   - `[DisableConcurrentExecution(timeoutInSeconds: 600)]` на уровне job per-Inn (через `JobMutex`)
+   - DelayBetweenRequestsMs = 2000 между HTTP-запросами
+
+   **`CustomerContractsRefreshJob.cs`** (recurring, `0 3 * * *` — раз в сутки в 3 ночи):
+   - Выбирает Customers где `CustomerStats.CalculatedAt < now - RefreshIntervalDays` (по умолчанию 7 для активных, 30 для остальных)
+   - Активный = `Customer.Id IN (SELECT CustomerInn FROM Tenders WHERE PublishedAt > now - 30d)` — заказчики чьи тендеры мы видели за месяц
+   - Берёт батч `RefreshBatchSize` (по умолчанию 50), enqueue'ит `CustomerContractsParseJob` для каждого
+   - Hangfire очередь обработает их sequentially благодаря DisableConcurrentExecution
+
+   **`CustomerStatsRecalcJob.cs`** (триггерится после ContractsParseJob):
+   - Чисто SQL/LINQ агрегация — без HTTP, без LLM
+   - Использует `CustomerStatsCalculator` (см. Блок 6)
+   - После пересчёта проверяет триггер AiSummary (см. Блок 7) — если сработал, enqueue `CustomerAiSummaryJob`
+
+   ---
+
+   ### Блок 6 — Расчёт статистики
+
+   **`Services/CustomerStatsCalculator.cs`** (static, чистая функция):
+   ```csharp
+   public static CustomerStats Calculate(Guid customerId, IQueryable<Contract> contracts)
+   ```
+   - Все агрегаты через LINQ-проекции с пушдауном в SQL
+   - SavingsPercent считается на лету: `WHERE InitialPrice > 0 AND FinalPrice IS NOT NULL`, потом `AVG((InitialPrice - FinalPrice) / InitialPrice * 100)`
+   - TopSuppliersJson: `GroupBy(SupplierInn).OrderByDescending(g => g.Sum(c => c.FinalPrice)).Take(5)` → JSON `[{inn, name, count, totalValue}, ...]`
+   - TopOkpdJson: аналогично по OkpdCode
+   - Контракты старше 3 лет включаем в TotalContracts/TotalValue но не в свежие агрегаты (ContractsLast12Months)
+   - Защита от деления на ноль: если InitialPrice = 0 (бывает у "иной способ" 223-ФЗ) → пропускаем в SavingsPercent
+   - `CalculatedAt = now`
+
+   **Триггер пересчёта AiSummary (после `CustomerStatsRecalcJob`):**
+   ```csharp
+   bool ShouldRegenerateAiSummary(CustomerStats stats)
+   {
+       int delta = stats.TotalContracts - stats.AiSummaryBasedOnContractCount;
+       int threshold = Math.Max(
+           Config.AiSummaryDeltaMinAbsolute,            // 20
+           stats.TotalContracts / Config.AiSummaryDeltaPercentageInverse); // /20 = 5%
+       
+       // Аномалия: % снижения изменился на 5+ п.п. от прошлой генерации
+       bool anomaly = Math.Abs(stats.AvgSavingsPercent - prevAvgSavings) >= 5m;
+       
+       return delta >= threshold || anomaly;
+   }
+   ```
+   На любом размере базы стоимость одного заказчика — копейки в год (см. таблицу в обсуждении выше; вкратце: при 10 контрактах — никогда не пересчитываем чаще чем через 20, при 10k — каждые 500).
+
+   ---
+
+   ### Блок 7 — AI-описание (AiSummary)
+
+   **`Services/CustomerAiSummaryService.cs`:**
+   - Метод: `Task<AiSummaryResult> Generate(CustomerStats stats, int recentSampleSize = 0)`
+   - **Что подаём в user-message:** не сами контракты (их сотни-тысячи), а **готовые агрегаты** в виде структурированного JSON. Это ~500 input-токенов вместо 50 000.
+   - Опционально (при первом запуске для заказчика): 5-10 примеров последних контрактов с Title/Supplier/Price для качественного первого описания
+   - **System prompt:** "Ты аналитик госзакупок. На основе статистики госзаказчика напиши краткое (3-5 предложений) описание паттернов его работы для участников торгов. Что закупает, какая конкуренция, есть ли проблемы (расторжения, аномальные снижения). Без воды, конкретно."
+   - **Response format:** `JsonObject` со схемой `{summary: string, reliabilityScore: int 0-100, redFlags: string[]}`
+   - `reliabilityScore` используется в DeepAnalysis как готовый customerReliability компонент
+   - `redFlags` — список красных флагов (например: "Высокая доля расторгнутых контрактов (15%)"), для использования в Risks DeepAnalysis
+   - Стоимость: ~500 input + 2000 output ≈ **0.13₽ через proxyapi, ~0.05₽ через прямой OpenAI**
+   - Один глобальный SemaphoreSlim (уже есть в GptService) ограничивает параллелизм
+
+   **`Jobs/CustomerAiSummaryJob.cs`:**
+   - Параметры: `Run(Guid customerId)`
+   - Загружает CustomerStats, вызывает `CustomerAiSummaryService.Generate`
+   - Сохраняет: AiSummary, AiSummaryGeneratedAt, AiSummaryBasedOnContractCount = TotalContracts, AiSummaryTokensUsed
+   - Учёт в `DailyTokenUsage` через `TokenUsageTracker`
+   - Budget guard: если `DailyTokenUsage > 80% DailyBudgetRub` — пропускаем (несрочно, дождётся следующего дня)
+
+   ---
+
+   ### Блок 8 — Интеграция в DeepAnalysis
+
+   **`GptService.BuildTenderFactsBlock`** дополняется блоком "**ИСТОРИЯ ЗАКАЗЧИКА**":
+   ```
+   ИСТОРИЯ ЗАКАЗЧИКА (анализ за последние 3 года):
+   - Всего контрактов: 1835 на 75 млрд ₽
+   - Средний % снижения цены: 15.3%
+   - Уникальных поставщиков: 820
+   - Контрактов без снижения: 17% (низкая конкуренция)
+   - Доля СМП-контрактов: 34%
+   - Расторгнутых контрактов: 0.2%
+   
+   КРАСНЫЕ ФЛАГИ:
+   - [из CustomerStats.RedFlags]
+   
+   КРАТКИЙ ПОРТРЕТ ЗАКАЗЧИКА:
+   [CustomerStats.AiSummary]
+   ```
+
+   **Изменения в DeepAnalyzeAggregator:**
+   - `competition.expectedBidders` — теперь имеет вход: `customerStats.AvgParticipantsPerContract` (если доступно) или эвристика на основе доли контрактов без снижения
+   - `competition.customerReliability` — берётся из `CustomerStats.ReliabilityScore` напрямую (если есть), иначе fallback на текущую эвристику по названию
+   - В формулу OverallScore: вход `customerReliability` теперь точнее → итоговый Score точнее
+
+   **Промпт DeepAnalyze:** обновить системный промпт чтобы упомянуть что блок "ИСТОРИЯ ЗАКАЗЧИКА" — это **точные** данные, не угадывания. GPT должен опираться на цифры, а не переоценивать тексты ТЗ.
+
+   ---
+
+   ### Блок 9 — Конфигурация
+
+   В `appsettings.json` (defaults в коде):
+   ```
+   Customer:OrganizationRefreshDays = 7
+   Customer:ContractsRefreshDays = 7
+   Customer:ContractsRefreshBatchSize = 50
+   Customer:MaxPagesPerLaw = 10
+   Customer:MaxContractAgeYears = 3
+   Customer:DelayBetweenRequestsMs = 2000
+   Customer:HttpTimeoutSeconds = 30
+   Customer:AiSummaryDeltaMinAbsolute = 20
+   Customer:AiSummaryDeltaPercentageInverse = 20  (= 5%)
+   Customer:AiSummaryAnomalyThreshold = 5         (п.п. для AvgSavingsPercent)
+   ```
+
+   ---
+
+   ### Блок 10 — Edge cases и устойчивость
+
+   - **Капча/бан по IP:** ловим HTTP 403/429 → exponential backoff, ретрай через Hangfire. После 5 неудач помечаем `CustomerStats.SyncStatus = "blocked"`, ждём сутки.
+   - **Несуществующий ИНН** (опечатка в карточке тендера): парсер карточки организации возвращает 0 результатов → `Customer.SyncStatus = "not_found"`, повторно не дёргаем.
+   - **Пустой реестр контрактов:** новый заказчик, ещё нет контрактов → `CustomerStats.TotalContracts = 0`, AiSummary не генерируется. В DeepAnalysis блок "История заказчика" заменяется на "Новый заказчик, истории нет".
+   - **Заказчик с 1-2 контрактами:** статистика недостоверна. Минимум 5 контрактов для генерации AiSummary, иначе пишем дефолтный "Недостаточно данных для анализа".
+   - **Разница 44 vs 223 у одного ИНН:** объединяем контракты в общий пул для агрегатов, но в TopOkpdJson разделяем по LawType (44 и 223 разные классификации).
+   - **Допсоглашения 44-ФЗ меняют цену:** `CustomerContractsRefreshJob` ловит изменения `FinalPrice` при следующем sync — пересчитываем агрегаты.
+   - **Расторжение:** Stage меняется на "Исполнение прекращено" → `IsTerminated = true` → попадает в TerminatedContractsCount при следующем пересчёте.
+
+   ---
+
+   ### Блок 11 — Тесты (fixture-driven)
+
+   Под существующий паттерн `TenderAI.ParserTests/`:
+   - `CustomerOrganizationParser` — fixture HTML карточки организации (44-ФЗ и 223-ФЗ)
+   - `Contracts44ListParser` — fixture HTML страницы поиска контрактов 44-ФЗ
+   - `Contracts223ListParser` — fixture HTML страницы поиска договоров 223-ФЗ
+   - `CustomerStatsCalculator` — unit tests на синтетических Contract[] (пустой, 1 контракт, 100 контрактов, мульти-поставщик)
+   - `ShouldRegenerateAiSummary` — таблица сценариев (delta меньше порога / больше / аномалия / без аномалии)
+
+   Запуск как сейчас: `dotnet run --project TenderAI.ParserTests/`.
+
+   ---
+
+   ### Блок 12 — Фронт (отложен после бэка)
+
+   Высокоуровнево:
+   - На `TenderScreen` рядом с названием заказчика — кликабельная иконка "Профиль заказчика"
+   - Новый экран `CustomerScreen`:
+     - Хедер: Name, Inn, регион, ОКВЭДы
+     - **Главный блок "Анализ заказчика"** — большая карточка с `AiSummary` + красные флаги
+     - **Ключевые метрики** — простой grid 2x3: TotalContracts, AvgSavingsPercent, UniqueSuppliersCount, ContractsWithoutSavingsPercent, SmpContractsPercent, TerminatedContractsPercent
+     - **Топ-поставщиков** — список (из TopSuppliersJson)
+     - **Топ-категорий ОКПД** — список (из TopOkpdJson)
+   - **Никаких диаграмм, карт России, графиков сезонности** — мы не tenderplan, наша ценность в AI-описании, а не в визуализации. Цифры даём как простой текст. Это сильно режет работу.
+   - На бэке: `GET /api/customers/{inn}` — возвращает Customer + CustomerStats. Pro-only.
+
+   ---
+
+   ### Блок 13 — Free/Pro разделение
+
+   - **Free:** видит только Customer базу (Name, Inn, ОКВЭДы) на CustomerScreen, без CustomerStats и AiSummary. Текст "Полный анализ заказчика — в Pro" с CTA на paywall.
+   - **Pro:** полный CustomerScreen + блок "ИСТОРИЯ ЗАКАЗЧИКА" в DeepAnalysis.
+   - На уровне API: `GET /api/customers/{inn}` для Free возвращает только базовые поля, для Pro — со stats.
+   - На уровне DeepAnalysis: `BuildTenderFactsBlock` подкладывает CustomerStats только если запрашивающий — Pro. Free получает упрощённый анализ.
+
+   ---
+
+   ### Блок 14 — Последовательность работы
+
+   Реализуем строго по порядку, каждый блок проверяем на проде до перехода к следующему:
+
+   1. **Неделя 1: Блок 1 (сущности+миграция) + Блок 2 (парсер карточки) + UpsertCustomerJob.** В конце недели — все новые тендеры обогащают Customer базу. Контракты ещё не парсятся.
+   2. **Неделя 2: Блок 3 + Блок 4 (парсеры контрактов 44 и 223) + Блок 5 (jobs).** В конце недели — Contract таблица наполняется, видим реальные данные.
+   3. **Неделя 3: Блок 6 (CustomerStatsCalculator) + Блок 7 (CustomerAiSummary) + Блок 8 (интеграция в DeepAnalysis).** В конце — GPT в DeepAnalysis получает историю заказчика, видим качественное улучшение скоринга.
+   4. **Параллельно блокам 1-3:** Блок 10 (edge cases) и Блок 11 (тесты).
+   5. **Отдельный заход после бэка:** Блок 12 (фронт) — ~1 неделя.
+   6. **Финальный заход:** Блок 13 (Free/Pro разделение) — ~1 день после фронта.
+
+   **Общая оценка:** 3 недели бэка + 1 неделя фронта + полировка. Не пытаться сделать всё за раз — каждая неделя должна заканчиваться рабочим состоянием на проде.
+
+   ---
+
+   ### Зависимости и риски
+
+   - **Risk:** zakupki может ввести капчу / rate-limiting на поиск контрактов (статья CNews от 10.01.2025). Mitigation: низкий темп (2 сек между запросами), on-demand парсинг (не качаем "всю РФ"), готовность переехать на SOAP API ЕИС с КЭП в крайнем случае.
+   - **Risk:** AI описание может галлюцинировать ("у заказчика проблемы с поставщиками" без оснований). Mitigation: явно требуем `redFlags[]` со ссылкой на конкретные цифры; в системном промпте — "если данных мало или они противоречивы, прямо скажи об этом".
+   - **Risk:** При большом потоке новых заказчиков (>1000/день) GPT-бюджет на AiSummary может вырасти. Mitigation: budget guard + порог в 5+ контрактов до первой генерации.
+   - **Risk:** Расхождение между HTML-парсером и реальной структурой страницы поиска контрактов после рефакторинга zakupki. Mitigation: fixture-тесты + monitoring на `Contract.LastSyncedAt` — если массовый рост `SyncStatus = "failed"`, алерт.
+   - **Зависимость:** Этот блок имеет смысл **только после** того как DeepAnalysis работает стабильно (он уже работает с 16.05.2026). Customer Analytics — это **усилитель** DeepAnalysis, не замена.
 
 9. **💎 Разделение фич Free / Pro в коде (после MVP)**
 
