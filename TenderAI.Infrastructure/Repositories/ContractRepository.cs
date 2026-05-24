@@ -32,6 +32,16 @@ namespace TenderAI.Infrastructure.Repositories
             return new HashSet<string>(found);
         }
 
+        public Task<List<Contract>> GetByRegistryNumbersAsync(int lawType, IEnumerable<string> registryNumbers)
+        {
+            var list = registryNumbers.ToList();
+            if (list.Count == 0) return Task.FromResult(new List<Contract>());
+
+            return _db.Contracts
+                .Where(c => c.LawType == lawType && list.Contains(c.RegistryNumber))
+                .ToListAsync();
+        }
+
         public async Task AddRangeAsync(IEnumerable<Contract> contracts)
         {
             _db.Contracts.AddRange(contracts);

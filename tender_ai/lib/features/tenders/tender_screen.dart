@@ -16,6 +16,7 @@ import 'package:tender_ai/core/models/tender_document.dart';
 import 'package:tender_ai/core/models/personal_score.dart';
 import 'package:tender_ai/core/constants/region_map.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/features/customers/customer_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class TenderScreen extends StatelessWidget {
@@ -510,6 +511,16 @@ class TenderScreen extends StatelessWidget {
                       name: customer!.organization!,
                       inn: customer.inn,
                       publishedAt: tender.publishedAt,
+                      onTap: customer.inn == null || customer.inn!.isEmpty
+                          ? null
+                          : () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => CustomerScreen(
+                                    inn: customer.inn!,
+                                  ),
+                                ),
+                              ),
                     ),
                   const SizedBox(height: 18),
                   _PriceCard(
@@ -732,10 +743,12 @@ class _CustomerBlock extends StatelessWidget {
     required this.name,
     required this.inn,
     required this.publishedAt,
+    this.onTap,
   });
   final String name;
   final String? inn;
   final DateTime? publishedAt;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -748,61 +761,75 @@ class _CustomerBlock extends StatelessWidget {
         '${publishedAt!.month.toString().padLeft(2, '0')}.${publishedAt!.year}',
       );
     }
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.surface,
+    return Material(
+      color: p.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.border),
+        side: BorderSide(color: p.border),
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: p.accent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: p.accent.withValues(alpha: 0.22)),
-            ),
-            child: Icon(
-              Icons.account_balance_outlined,
-              size: 18,
-              color: p.accent2,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'Manrope',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: p.ink,
-                  ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: p.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: p.accent.withValues(alpha: 0.22)),
                 ),
-                if (parts.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    parts.join(' · '),
-                    style: TextStyle(
-                      fontFamily: 'Manrope',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: p.inkDim,
+                child: Icon(
+                  Icons.account_balance_outlined,
+                  size: 18,
+                  color: p.accent2,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: p.ink,
+                      ),
                     ),
-                  ),
-                ],
+                    if (parts.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        parts.join(' · '),
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: p.inkDim,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 22,
+                  color: p.inkMute,
+                ),
               ],
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

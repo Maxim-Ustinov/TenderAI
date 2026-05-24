@@ -1,6 +1,9 @@
+using System.Text.Json;
+using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
+using TenderAI.Infrastructure.Services;
 
 var tests = new (string Name, Action Run)[]
 {
@@ -18,6 +21,23 @@ var tests = new (string Name, Action Run)[]
     ("223-ФЗ contracts list: parse cards", Contracts223ListFixtureTests.ParseSearchPage_ExtractsCards),
     ("223-ФЗ contracts list: extracts SourceInternalId", Contracts223ListFixtureTests.ParseSearchPage_ExtractsSourceInternalId),
     ("223-ФЗ contracts list: rzd fixture", Contracts223ListFixtureTests.ParseSearchPage_Rzd),
+    ("44-ФЗ detail: common-info supplier and tender ref", Contract44DetailFixtureTests.ParseCommonInfo_ExtractsSupplierAndTender),
+    ("44-ФЗ detail: payment-info okpd", Contract44DetailFixtureTests.ParsePaymentInfo_ExtractsOkpd),
+    ("223-ФЗ detail: contract-info parses safely", Contract223DetailFixtureTests.ParseContractInfo_LenientOnMissingFields),
+    ("223-ФЗ detail: contract-subject okpd", Contract223DetailFixtureTests.ParseContractSubject_ExtractsOkpd),
+    ("stats calculator: empty list returns zeros", CustomerStatsCalculatorTests.Empty_ReturnsZeros),
+    ("stats calculator: single contract full data", CustomerStatsCalculatorTests.Single_FullData),
+    ("stats calculator: mix smp + terminated counts", CustomerStatsCalculatorTests.Many_MixSmpAndTerminated),
+    ("stats calculator: missing savings excluded from avg", CustomerStatsCalculatorTests.MissingSavings_AvgFromNonNull),
+    ("stats calculator: top suppliers ordered by value", CustomerStatsCalculatorTests.TopSuppliers_OrderedByValue),
+    ("stats calculator: 44+223 combined into one aggregate", CustomerStatsCalculatorTests.Mix_44_And_223_Combined),
+    ("ai summary trigger: below min contracts skips", CustomerAiSummaryTriggerTests.BelowMinContracts_Skips),
+    ("ai summary trigger: missing previous summary generates", CustomerAiSummaryTriggerTests.MissingPreviousSummary_Generates),
+    ("ai summary trigger: small delta skips", CustomerAiSummaryTriggerTests.SmallDelta_Skips),
+    ("ai summary trigger: large delta generates", CustomerAiSummaryTriggerTests.LargeDelta_Generates),
+    ("ai summary trigger: savings anomaly generates", CustomerAiSummaryTriggerTests.SavingsAnomaly_Generates),
+    ("deep analysis aggregator: customer reliability from stats", DeepAnalysisAggregatorTests.CustomerReliability_UsesStatsScore),
+    ("deep analysis aggregator: no stats keeps gpt component", DeepAnalysisAggregatorTests.NoStats_KeepsGptComponent),
 };
 
 var failures = 0;
@@ -351,6 +371,410 @@ internal static class Contracts223ListFixtureTests
 
     private static string ReadFixture(string name)
         => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "contracts", name));
+}
+
+internal static class Contract44DetailFixtureTests
+{
+    private static readonly Contract44DetailParser Parser = new();
+
+    public static void ParseCommonInfo_ExtractsSupplierAndTender()
+    {
+        var html = ReadFixture("contract44_detail_moszhilnii.html");
+        var result = Parser.ParseCommonInfo(html, "test://44/common");
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal("246524797561", result.Item!.SupplierInn, "SupplierInn");
+        Check.Contains("ГАЛУЦКАЯ", result.Item.SupplierName, "SupplierName");
+        Check.Equal("0119300000125000457", result.Item.TenderRegNumber, "TenderRegNumber");
+        Check.Equal("Электронный аукцион", result.Item.ProcurementMethod, "ProcurementMethod");
+        Check.NotNull(result.Item.ExecutionEndAt, "ExecutionEndAt");
+    }
+
+    public static void ParsePaymentInfo_ExtractsOkpd()
+    {
+        var html = ReadFixture("contract44_payment_moszhilnii.html");
+        var result = Parser.ParsePaymentInfo(html, "test://44/payment");
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal("10.32.21.000", result.Item!.OkpdCode, "OkpdCode");
+        Check.True(!string.IsNullOrWhiteSpace(result.Item.OkpdName), "OkpdName non-empty");
+    }
+
+    private static string ReadFixture(string name)
+        => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "contracts", name));
+}
+
+internal static class Contract223DetailFixtureTests
+{
+    private static readonly Contract223DetailParser Parser = new();
+
+    public static void ParseContractInfo_LenientOnMissingFields()
+    {
+        // 223-ФЗ часто не публикует SupplierInn / TenderRegNumber — парсер
+        // должен возвращать Success=true, ProcurementMethod должен быть найден.
+        var html = ReadFixture("contract223_detail_arctic.html");
+        var result = Parser.ParseContractInfo(html, "test://223/contract-info");
+
+        Check.True(result.Success, "result.Success (223 lenient)");
+        Check.NotNull(result.Item, "result.Item");
+        Check.True(!string.IsNullOrWhiteSpace(result.Item!.ProcurementMethod),
+            "ProcurementMethod non-empty");
+        // TenderRegNumber и SupplierInn могут быть null — это норма для 223.
+    }
+
+    public static void ParseContractSubject_ExtractsOkpd()
+    {
+        var html = ReadFixture("contract223_subject_arctic.html");
+        var result = Parser.ParseContractSubject(html, "test://223/contract-subject");
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal("35.30.21.000", result.Item!.OkpdCode, "OkpdCode");
+        Check.True(!string.IsNullOrWhiteSpace(result.Item.OkpdName), "OkpdName non-empty");
+    }
+
+    private static string ReadFixture(string name)
+        => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "contracts", name));
+}
+
+internal static class CustomerStatsCalculatorTests
+{
+    private static readonly Guid ProfileId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    private static readonly DateTime Now =
+        DateTime.SpecifyKind(new DateTime(2026, 5, 24, 12, 0, 0), DateTimeKind.Utc);
+
+    public static void Empty_ReturnsZeros()
+    {
+        var stats = CustomerStatsCalculator.Calculate(ProfileId, [], Now);
+
+        Check.Equal(0, stats.TotalContracts, "TotalContracts");
+        Check.Equal(0m, stats.TotalContractsValue, "TotalContractsValue");
+        Check.Equal(0, stats.UniqueSuppliersCount, "UniqueSuppliersCount");
+        Check.True(stats.AvgSavingsPercent == null, "AvgSavingsPercent is null");
+        Check.True(stats.TopSuppliersJson == null, "TopSuppliersJson is null");
+        Check.True(stats.TopOkpdJson == null, "TopOkpdJson is null");
+    }
+
+    public static void Single_FullData()
+    {
+        var contracts = new List<Contract>
+        {
+            new()
+            {
+                Id = Guid.NewGuid(),
+                RegistryNumber = "1",
+                LawType = 44,
+                CustomerInn = "9710075487",
+                SupplierInn = "246524797561",
+                SupplierName = "ИП Галуцкая",
+                InitialPrice = 150_000m,
+                FinalPrice = 134_850m,
+                SavingsPercent = 10.10m,
+                OkpdCode = "10.32.21.000",
+                OkpdName = "Нектары",
+                Stage = "Исполнение",
+                ConcludedAt = Now.AddMonths(-2),
+                IsSmp = true,
+                IsTerminated = false
+            }
+        };
+
+        var stats = CustomerStatsCalculator.Calculate(ProfileId, contracts, Now);
+
+        Check.Equal(1, stats.TotalContracts, "TotalContracts");
+        Check.Equal(134_850m, stats.TotalContractsValue, "TotalContractsValue");
+        Check.Equal(1, stats.ContractsLast12Months, "ContractsLast12Months");
+        Check.Equal(10.10m, stats.AvgSavingsPercent, "AvgSavingsPercent");
+        Check.Equal(1, stats.UniqueSuppliersCount, "UniqueSuppliersCount");
+        Check.Equal(1, stats.SmpContractsCount, "SmpContractsCount");
+        Check.Equal(100m, stats.SmpContractsPercent, "SmpContractsPercent");
+        Check.Equal(0, stats.TerminatedContractsCount, "TerminatedContractsCount");
+        Check.Equal(134_850m, stats.AvgContractValue, "AvgContractValue");
+        Check.True(!string.IsNullOrEmpty(stats.TopSuppliersJson), "TopSuppliersJson not empty");
+        Check.True(!string.IsNullOrEmpty(stats.TopOkpdJson), "TopOkpdJson not empty");
+    }
+
+    public static void Many_MixSmpAndTerminated()
+    {
+        // 100 контрактов: 30 СМП, 5 расторгнутых
+        var list = new List<Contract>();
+        for (var i = 0; i < 100; i++)
+        {
+            list.Add(new Contract
+            {
+                Id = Guid.NewGuid(),
+                RegistryNumber = $"R{i}",
+                LawType = 44,
+                CustomerInn = "1234567890",
+                SupplierInn = $"S{i % 10}",  // 10 уникальных поставщиков
+                FinalPrice = 1000m,
+                IsSmp = i < 30,
+                IsTerminated = i >= 95,
+                Stage = i >= 95 ? "Исполнение прекращено" : "Исполнение"
+            });
+        }
+
+        var stats = CustomerStatsCalculator.Calculate(ProfileId, list, Now);
+
+        Check.Equal(100, stats.TotalContracts, "TotalContracts");
+        Check.Equal(30, stats.SmpContractsCount, "SmpContractsCount");
+        Check.Equal(30m, stats.SmpContractsPercent, "SmpContractsPercent");
+        Check.Equal(5, stats.TerminatedContractsCount, "TerminatedContractsCount");
+        Check.Equal(5m, stats.TerminatedContractsPercent, "TerminatedContractsPercent");
+        Check.Equal(10, stats.UniqueSuppliersCount, "UniqueSuppliersCount");
+    }
+
+    public static void MissingSavings_AvgFromNonNull()
+    {
+        // 40 контрактов без SavingsPercent + 10 с известным = AvgSavingsPercent
+        // должен считаться только по 10.
+        var list = new List<Contract>();
+        for (var i = 0; i < 40; i++)
+            list.Add(new Contract
+            {
+                Id = Guid.NewGuid(), RegistryNumber = $"N{i}",
+                LawType = 223, CustomerInn = "1",
+                SavingsPercent = null
+            });
+        for (var i = 0; i < 10; i++)
+            list.Add(new Contract
+            {
+                Id = Guid.NewGuid(), RegistryNumber = $"S{i}",
+                LawType = 44, CustomerInn = "1",
+                SavingsPercent = 20m  // среднее очевидно = 20
+            });
+
+        var stats = CustomerStatsCalculator.Calculate(ProfileId, list, Now);
+        Check.Equal(50, stats.TotalContracts, "TotalContracts");
+        Check.Equal(20m, stats.AvgSavingsPercent, "AvgSavingsPercent uses only non-null");
+    }
+
+    public static void TopSuppliers_OrderedByValue()
+    {
+        var list = new List<Contract>
+        {
+            // Поставщик A: 1 контракт на 1 млн
+            new() { Id = Guid.NewGuid(), RegistryNumber = "A1", LawType = 44,
+                    CustomerInn = "1", SupplierInn = "AAA", SupplierName = "ООО А",
+                    FinalPrice = 1_000_000m },
+            // Поставщик B: 3 контракта на 300к каждый = 900к
+            new() { Id = Guid.NewGuid(), RegistryNumber = "B1", LawType = 44,
+                    CustomerInn = "1", SupplierInn = "BBB", SupplierName = "ООО Б",
+                    FinalPrice = 300_000m },
+            new() { Id = Guid.NewGuid(), RegistryNumber = "B2", LawType = 44,
+                    CustomerInn = "1", SupplierInn = "BBB", SupplierName = "ООО Б",
+                    FinalPrice = 300_000m },
+            new() { Id = Guid.NewGuid(), RegistryNumber = "B3", LawType = 44,
+                    CustomerInn = "1", SupplierInn = "BBB", SupplierName = "ООО Б",
+                    FinalPrice = 300_000m },
+            // Поставщик C: 1 контракт на 500к
+            new() { Id = Guid.NewGuid(), RegistryNumber = "C1", LawType = 44,
+                    CustomerInn = "1", SupplierInn = "CCC", SupplierName = "ООО В",
+                    FinalPrice = 500_000m },
+        };
+
+        var stats = CustomerStatsCalculator.Calculate(ProfileId, list, Now);
+        Check.NotNull(stats.TopSuppliersJson, "TopSuppliersJson");
+
+        using var doc = JsonDocument.Parse(stats.TopSuppliersJson!);
+        var arr = doc.RootElement.EnumerateArray().ToList();
+        Check.Equal(3, arr.Count, "top suppliers count");
+        // Порядок по убыванию суммы: A=1M, B=900k, C=500k
+        Check.Equal("AAA", arr[0].GetProperty("inn").GetString(), "first by value");
+        Check.Equal("BBB", arr[1].GetProperty("inn").GetString(), "second by value");
+        Check.Equal("CCC", arr[2].GetProperty("inn").GetString(), "third by value");
+    }
+
+    public static void Mix_44_And_223_Combined()
+    {
+        var list = new List<Contract>
+        {
+            new() { Id = Guid.NewGuid(), RegistryNumber = "44-1", LawType = 44,
+                    CustomerInn = "1", FinalPrice = 100m,
+                    SupplierInn = "S1", SavingsPercent = 10m },
+            new() { Id = Guid.NewGuid(), RegistryNumber = "223-1", LawType = 223,
+                    CustomerInn = "1", FinalPrice = 200m,
+                    SupplierInn = "S2", SavingsPercent = null },  // 223 без поставщика бывает
+            new() { Id = Guid.NewGuid(), RegistryNumber = "223-2", LawType = 223,
+                    CustomerInn = "1", FinalPrice = 300m,
+                    SavingsPercent = null },  // вообще без поставщика
+        };
+
+        var stats = CustomerStatsCalculator.Calculate(ProfileId, list, Now);
+        Check.Equal(3, stats.TotalContracts, "TotalContracts combined");
+        Check.Equal(600m, stats.TotalContractsValue, "TotalContractsValue combined");
+        Check.Equal(2, stats.UniqueSuppliersCount, "Unique suppliers (без null)");
+        Check.Equal(10m, stats.AvgSavingsPercent, "Avg savings from only one known");
+    }
+}
+
+internal static class CustomerAiSummaryTriggerTests
+{
+    private static readonly Guid ProfileId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+
+    public static void BelowMinContracts_Skips()
+    {
+        var current = Stats(total: 4, basedOn: 0, summary: null, avgSavings: null);
+
+        var should = CustomerAiSummaryService.ShouldRegenerate(
+            current,
+            previousStats: null,
+            minContracts: 5,
+            deltaMinAbsolute: 20,
+            deltaPercentageInverse: 20,
+            anomalyThreshold: 5m);
+
+        Check.True(!should, "below min contracts should skip");
+    }
+
+    public static void MissingPreviousSummary_Generates()
+    {
+        var current = Stats(total: 5, basedOn: 0, summary: null, avgSavings: null);
+
+        var should = CustomerAiSummaryService.ShouldRegenerate(
+            current,
+            previousStats: null,
+            minContracts: 5,
+            deltaMinAbsolute: 20,
+            deltaPercentageInverse: 20,
+            anomalyThreshold: 5m);
+
+        Check.True(should, "missing previous summary should generate");
+    }
+
+    public static void SmallDelta_Skips()
+    {
+        var previous = Stats(total: 100, basedOn: 100, summary: "готово", avgSavings: 10m);
+        var current = Stats(total: 105, basedOn: 0, summary: null, avgSavings: 11m);
+
+        var should = CustomerAiSummaryService.ShouldRegenerate(
+            current,
+            previous,
+            minContracts: 5,
+            deltaMinAbsolute: 20,
+            deltaPercentageInverse: 20,
+            anomalyThreshold: 5m);
+
+        Check.True(!should, "small delta should skip");
+    }
+
+    public static void LargeDelta_Generates()
+    {
+        var previous = Stats(total: 100, basedOn: 100, summary: "готово", avgSavings: 10m);
+        var current = Stats(total: 121, basedOn: 0, summary: null, avgSavings: 11m);
+
+        var should = CustomerAiSummaryService.ShouldRegenerate(
+            current,
+            previous,
+            minContracts: 5,
+            deltaMinAbsolute: 20,
+            deltaPercentageInverse: 20,
+            anomalyThreshold: 5m);
+
+        Check.True(should, "large delta should generate");
+    }
+
+    public static void SavingsAnomaly_Generates()
+    {
+        var previous = Stats(total: 100, basedOn: 100, summary: "готово", avgSavings: 10m);
+        var current = Stats(total: 101, basedOn: 0, summary: null, avgSavings: 16m);
+
+        var should = CustomerAiSummaryService.ShouldRegenerate(
+            current,
+            previous,
+            minContracts: 5,
+            deltaMinAbsolute: 20,
+            deltaPercentageInverse: 20,
+            anomalyThreshold: 5m);
+
+        Check.True(should, "savings anomaly should generate");
+    }
+
+    private static CustomerProfileStats Stats(
+        int total,
+        int basedOn,
+        string? summary,
+        decimal? avgSavings)
+    {
+        return new CustomerProfileStats
+        {
+            CustomerProfileId = ProfileId,
+            TotalContracts = total,
+            AvgSavingsPercent = avgSavings,
+            AiSummary = summary,
+            AiSummaryBasedOnContractCount = basedOn,
+            CalculatedAt = DateTime.UtcNow
+        };
+    }
+}
+
+internal static class DeepAnalysisAggregatorTests
+{
+    public static void CustomerReliability_UsesStatsScore()
+    {
+        var dto = NewDeepAnalysisDto(customerReliability: 45);
+        var stats = new CustomerProfileStats
+        {
+            CustomerProfileId = Guid.NewGuid(),
+            TotalContracts = 120,
+            ReliabilityScore = 82,
+            UniqueSuppliersCount = 37,
+            TerminatedContractsPercent = 1.5m
+        };
+
+        DeepAnalysisAggregator.ApplyCustomerStats(dto, stats);
+        DeepAnalysisAggregator.FillAggregates(dto);
+
+        var component = dto.Scores!.Profitability!.Components!["customerReliability"];
+        Check.Equal(82, component.Score, "customerReliability score");
+        Check.Contains("120 контрактов", component.Reasoning, "customerReliability reasoning");
+        // 60*0.45 + 82*0.30 + 70*0.25 = 69.1 → 69
+        Check.Equal(69, dto.Scores.Profitability.Total, "Profitability total with customer stats");
+    }
+
+    public static void NoStats_KeepsGptComponent()
+    {
+        var dto = NewDeepAnalysisDto(customerReliability: 45);
+
+        DeepAnalysisAggregator.ApplyCustomerStats(dto, stats: null);
+        DeepAnalysisAggregator.FillAggregates(dto);
+
+        Check.Equal(45, dto.Scores!.Profitability!.Components!["customerReliability"].Score,
+            "customerReliability unchanged");
+        // 60*0.45 + 45*0.30 + 70*0.25 = 58
+        Check.Equal(58, dto.Scores.Profitability.Total, "Profitability total without customer stats");
+    }
+
+    private static DeepAnalysisDTO NewDeepAnalysisDto(int customerReliability)
+    {
+        return new DeepAnalysisDTO
+        {
+            Confidence = 70,
+            Scores = new ScoreBreakdownDTO
+            {
+                Profitability = new ScoreDetailDTO
+                {
+                    Components = new Dictionary<string, ComponentScoreDTO>
+                    {
+                        ["marginPotential"] = new() { Score = 60, Reasoning = "test" },
+                        ["customerReliability"] = new() { Score = customerReliability, Reasoning = "gpt" },
+                        ["executionSimplicity"] = new() { Score = 70, Reasoning = "test" }
+                    }
+                },
+                Competition = new ScoreDetailDTO
+                {
+                    Components = new Dictionary<string, ComponentScoreDTO>
+                    {
+                        ["expectedBidders"] = new() { Score = 50, Reasoning = "test" },
+                        ["requirementsStrictness"] = new() { Score = 40, Reasoning = "test" },
+                        ["regionalAvailability"] = new() { Score = 60, Reasoning = "test" }
+                    }
+                }
+            }
+        };
+    }
 }
 
 internal static class Check

@@ -1,4 +1,5 @@
 using TenderAI.Core.DTOs;
+using TenderAI.Core.Entities;
 
 namespace TenderAI.Infrastructure.ExternalServices
 {
@@ -6,6 +7,24 @@ namespace TenderAI.Infrastructure.ExternalServices
     // из компонентов которые вернул GPT. Детерминированно, без участия модели.
     public static class DeepAnalysisAggregator
     {
+        public static void ApplyCustomerStats(DeepAnalysisDTO dto, CustomerProfileStats? stats)
+        {
+            if (stats?.ReliabilityScore is not int reliabilityScore)
+                return;
+
+            if (dto.Scores?.Profitability?.Components == null)
+                return;
+
+            dto.Scores.Profitability.Components["customerReliability"] = new ComponentScoreDTO
+            {
+                Score = Math.Clamp(reliabilityScore, 0, 100),
+                Reasoning = "Заменено точной историей заказчика: "
+                    + $"{stats.TotalContracts} контрактов, "
+                    + $"расторгнутых {stats.TerminatedContractsPercent:0.##}%, "
+                    + $"уникальных поставщиков {stats.UniqueSuppliersCount}."
+            };
+        }
+
         public static void FillAggregates(DeepAnalysisDTO dto)
         {
             if (dto.Scores == null) return;

@@ -229,6 +229,9 @@ namespace TenderAI.Infrastructure.Database
                 .HasIndex(c => c.LastSyncedAt);
             modelBuilder.Entity<Contract>()
                 .HasIndex(c => c.Stage);
+            // ContractDetailParseJob выбирает контракты по c.DetailsParsedAt == null.
+            modelBuilder.Entity<Contract>()
+                .HasIndex(c => c.DetailsParsedAt);
             modelBuilder.Entity<Contract>()
                 .Property(c => c.CustomerInn)
                 .HasMaxLength(20);

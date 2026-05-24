@@ -310,6 +310,8 @@ namespace TenderAI.Infrastructure.Jobs
             }
 
             var fingerprint = AttachmentsFingerprintCalculator.Compute(attachments.Select(a => a.FileHash));
+            var customerStats = await LoadCustomerStatsAsync(tender);
+            var customerInn = NormalizeInn(tender.Customer?.Inn);
 
             // 9.4. Самопроверка: если форс-переанализ, но fingerprint совпал с прошлым — документы
             //      не менялись с последнего анализа, GPT не вызываем. UpdateCheckJob увидел
@@ -330,12 +332,30 @@ namespace TenderAI.Infrastructure.Jobs
             // 9.5. Кеш по fingerprint — если идентичный набор файлов уже был проанализирован
             //      на другом тендере, копируем результат без GPT-вызова. Это спасает например
             //      когда один тендер опубликован на двух площадках с одинаковым пакетом.
-            var cached = await _db.TenderScores
+            var cachedQuery = _db.TenderScores
                 .AsNoTracking()
-                .FirstOrDefaultAsync(s =>
+                .Where(s =>
                     s.AttachmentsFingerprint == fingerprint
                     && s.DeepStatus == "done"
                     && s.TenderId != tender.Id);
+
+            // После Блока 8 deep-analysis зависит не только от документов,
+            // но и от истории заказчика. Поэтому cache можно брать только
+            // для того же ИНН, иначе перетащим чужой customerReliability.
+            if (!string.IsNullOrWhiteSpace(customerInn))
+            {
+                cachedQuery = cachedQuery.Where(s =>
+                    s.Tender != null
+                    && s.Tender.Customer != null
+                    && s.Tender.Customer.Inn == customerInn);
+            }
+
+            // Если AI-портрет заказчика был сгенерирован позже старого deep-analysis,
+            // старый cache не содержит новый customer history context.
+            if (customerStats?.AiSummaryGeneratedAt is DateTime aiGeneratedAt)
+                cachedQuery = cachedQuery.Where(s => s.DeepAnalyzedAt != null && s.DeepAnalyzedAt >= aiGeneratedAt);
+
+            var cached = await cachedQuery.FirstOrDefaultAsync();
 
             if (cached != null)
             {
@@ -380,7 +400,7 @@ namespace TenderAI.Infrastructure.Jobs
             }
 
             // 10. GPT
-            var analysis = await _gpt.DeepAnalyze(tender, documentsText);
+            var analysis = await _gpt.DeepAnalyze(tender, documentsText, customerStats);
             if (analysis == null)
             {
                 score.DeepStatus = "failed";
@@ -399,7 +419,8 @@ namespace TenderAI.Infrastructure.Jobs
             var tokensOut = analysis.TokensOut ?? (total - tokensIn);
             await _usageTracker.RecordUsageAsync(tokensIn, tokensOut);
 
-            // 10.2. Считаем агрегаты в коде (GPT даёт только компоненты)
+            // 10.2. Применяем точные агрегаты заказчика и считаем totals в коде
+            DeepAnalysisAggregator.ApplyCustomerStats(analysis, customerStats);
             DeepAnalysisAggregator.FillAggregates(analysis);
 
             // 11. Запись результата в TenderScore
@@ -454,6 +475,25 @@ namespace TenderAI.Infrastructure.Jobs
                 }
             }
             await _db.SaveChangesAsync();
+        }
+
+        private Task<CustomerProfileStats?> LoadCustomerStatsAsync(Tender tender)
+        {
+            var inn = NormalizeInn(tender.Customer?.Inn);
+            if (string.IsNullOrWhiteSpace(inn))
+                return Task.FromResult<CustomerProfileStats?>(null);
+
+            return _db.CustomerProfileStats
+                .AsNoTracking()
+                .Include(s => s.CustomerProfile)
+                .FirstOrDefaultAsync(s => s.CustomerProfile != null && s.CustomerProfile.Inn == inn);
+        }
+
+        private static string NormalizeInn(string? inn)
+        {
+            return string.IsNullOrWhiteSpace(inn)
+                ? ""
+                : Regex.Replace(inn, @"\D+", "");
         }
 
     }

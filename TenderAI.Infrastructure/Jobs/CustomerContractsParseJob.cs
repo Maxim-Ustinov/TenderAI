@@ -26,8 +26,9 @@ namespace TenderAI.Infrastructure.Jobs
     //   - не лезем на детальные страницы контракта (это Блок 3.2);
     //   - не вычисляем SavingsPercent (без InitialPrice из родительского
     //     тендера это бессмысленно);
-    //   - не обновляем CustomerProfile.ContractsSyncedAt — это будет общий
-    //     координатор в Блоке 5, когда оба закона (44 + 223) пройдут.
+    //   - не обновляем CustomerProfile.ContractsSyncedAt — это делает
+    //     CustomerContractsRefreshJob, чтобы recurring-координатор не
+    //     enqueue'ил одного и того же заказчика каждый день.
     public class CustomerContractsParseJob
     {
         private readonly HttpClient _httpClient;
@@ -74,6 +75,7 @@ namespace TenderAI.Infrastructure.Jobs
 
             var ageThreshold = DateTime.UtcNow.AddYears(-maxAgeYears);
             var totalNew = 0;
+            var totalUpdatedForStats = 0;
 
             for (var page = 1; page <= maxPages; page++)
             {
@@ -112,18 +114,33 @@ namespace TenderAI.Infrastructure.Jobs
                     break;
 
                 var registryNumbers = parsed.Select(c => c.RegistryNumber).ToHashSet();
-                var existing = await _contracts.GetExistingRegistryNumbersAsync(lawType, registryNumbers);
+                var existingContracts = await _contracts.GetByRegistryNumbersAsync(lawType, registryNumbers);
+                var existingByRegistry = existingContracts.ToDictionary(c => c.RegistryNumber);
+                var existing = existingByRegistry.Keys.ToHashSet();
 
                 var newOnPage = parsed
                     .Where(c => !existing.Contains(c.RegistryNumber))
                     .Where(c => c.ConcludedAt == null || c.ConcludedAt > ageThreshold)
                     .ToList();
+                var existingTouched = new List<Contract>();
+                foreach (var incoming in parsed)
+                {
+                    if (!existingByRegistry.TryGetValue(incoming.RegistryNumber, out var current))
+                        continue;
+
+                    if (ApplyListFields(current, incoming))
+                        totalUpdatedForStats++;
+                    current.LastSyncedAt = DateTime.UtcNow;
+                    existingTouched.Add(current);
+                }
 
                 if (newOnPage.Count > 0)
                 {
                     await _contracts.AddRangeAsync(newOnPage);
                     totalNew += newOnPage.Count;
                 }
+                if (existingTouched.Count > 0)
+                    await _contracts.UpdateRangeAsync(existingTouched);
 
                 // Incremental sync: если все номера на странице уже в БД,
                 // нет смысла пагинировать дальше — сортировка по UPDATE_DATE
@@ -141,8 +158,13 @@ namespace TenderAI.Infrastructure.Jobs
             }
 
             _logger.LogInformation(
-                "CustomerContractsParseJob: done (inn={Inn}, law={Law}, new={New})",
-                customerInn, lawType, totalNew);
+                "CustomerContractsParseJob: done (inn={Inn}, law={Law}, new={New}, updated={Updated})",
+                customerInn, lawType, totalNew, totalUpdatedForStats);
+
+            // Триггерим пересчёт CustomerProfileStats только если реально добавили
+            // контракты или поменялись поля, влияющие на агрегаты.
+            if (totalNew > 0 || totalUpdatedForStats > 0)
+                BackgroundJob.Enqueue<CustomerStatsRecalcJob>(j => j.Run(customerInn));
         }
 
         private static string BuildSearchUrl(string inn, int lawType, int page, int recordsPerPage)
@@ -150,6 +172,65 @@ namespace TenderAI.Infrastructure.Jobs
             return lawType == 44
                 ? Contracts44ListParser.BuildSearchUrl(inn, page, recordsPerPage)
                 : Contracts223ListParser.BuildSearchUrl(inn, page, recordsPerPage);
+        }
+
+        private static bool ApplyListFields(Contract current, Contract incoming)
+        {
+            var changed = false;
+
+            if (!string.IsNullOrWhiteSpace(incoming.Stage) && current.Stage != incoming.Stage)
+            {
+                current.Stage = incoming.Stage;
+                changed = true;
+            }
+            if (incoming.FinalPrice.HasValue && current.FinalPrice != incoming.FinalPrice)
+            {
+                current.FinalPrice = incoming.FinalPrice;
+                changed = true;
+            }
+            if (incoming.ConcludedAt.HasValue && current.ConcludedAt != incoming.ConcludedAt)
+            {
+                current.ConcludedAt = incoming.ConcludedAt;
+                changed = true;
+            }
+            if (incoming.ExecutionEndAt.HasValue && current.ExecutionEndAt != incoming.ExecutionEndAt)
+            {
+                current.ExecutionEndAt = incoming.ExecutionEndAt;
+                changed = true;
+            }
+            if (!string.IsNullOrWhiteSpace(incoming.Url) && current.Url != incoming.Url)
+            {
+                current.Url = incoming.Url;
+            }
+            if (!string.IsNullOrWhiteSpace(incoming.SourceInternalId)
+                && current.SourceInternalId != incoming.SourceInternalId)
+            {
+                current.SourceInternalId = incoming.SourceInternalId;
+            }
+            if (!string.IsNullOrWhiteSpace(incoming.Stage) && current.IsTerminated != incoming.IsTerminated)
+            {
+                current.IsTerminated = incoming.IsTerminated;
+                changed = true;
+            }
+
+            var savingsPercent = ComputeSavingsPercent(current.InitialPrice, current.FinalPrice);
+            if (current.SavingsPercent != savingsPercent)
+            {
+                current.SavingsPercent = savingsPercent;
+                changed = true;
+            }
+
+            if (changed)
+                current.UpdatedAt = DateTime.UtcNow;
+            return changed;
+        }
+
+        private static decimal? ComputeSavingsPercent(decimal? initial, decimal? final)
+        {
+            if (!initial.HasValue || !final.HasValue) return null;
+            if (initial.Value <= 0) return null;
+            var pct = (initial.Value - final.Value) / initial.Value * 100m;
+            return Math.Round(pct, 2);
         }
 
         private void ReportTransport(int lawType, string url, Exception e)

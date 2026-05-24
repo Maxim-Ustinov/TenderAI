@@ -107,7 +107,10 @@ namespace TenderAI.Core.Services
             }
         }
 
-        public async Task<DeepAnalysisDTO?> DeepAnalyze(Tender tender, string documentsText)
+        public async Task<DeepAnalysisDTO?> DeepAnalyze(
+            Tender tender,
+            string documentsText,
+            CustomerProfileStats? customerStats = null)
         {
             var options = new ChatCompletionOptions
             {
@@ -116,7 +119,7 @@ namespace TenderAI.Core.Services
             };
 
             var lotsBlock = BuildLotsBlock(tender);
-            var factsBlock = BuildTenderFactsBlock(tender);
+            var factsBlock = BuildTenderFactsBlock(tender, customerStats);
 
             var userMessage = $"""
             Тендер для глубокого анализа:
@@ -172,6 +175,121 @@ namespace TenderAI.Core.Services
             catch (Exception e)
             {
                 Console.WriteLine($"DeepAnalyze failed: {e.Message}");
+                return null;
+            }
+            finally
+            {
+                _semaphore.Release();
+            }
+        }
+
+        public async Task<CustomerAiSummaryResult?> GenerateCustomerAiSummary(
+            CustomerProfile profile,
+            CustomerProfileStats stats,
+            IReadOnlyList<Contract> recentContracts)
+        {
+            var options = new ChatCompletionOptions
+            {
+                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat(),
+                Temperature = 0.4f
+            };
+
+            var payload = JsonSerializer.Serialize(new
+            {
+                customer = new
+                {
+                    inn = profile.Inn,
+                    name = profile.Name,
+                    shortName = profile.ShortName,
+                    regionOrAddress = profile.Address,
+                    okvedsJson = profile.OkvedsJson
+                },
+                stats = new
+                {
+                    stats.TotalContracts,
+                    stats.TotalContractsValue,
+                    stats.ContractsLast12Months,
+                    stats.AvgSavingsPercent,
+                    stats.UniqueSuppliersCount,
+                    stats.ContractsWithoutSavingsPercent,
+                    stats.SmpContractsCount,
+                    stats.SmpContractsPercent,
+                    stats.TerminatedContractsCount,
+                    stats.TerminatedContractsPercent,
+                    stats.AvgContractValue,
+                    stats.TopSuppliersJson,
+                    stats.TopOkpdJson
+                },
+                recentContracts = recentContracts.Select(c => new
+                {
+                    c.RegistryNumber,
+                    c.LawType,
+                    c.SupplierName,
+                    c.SupplierInn,
+                    c.FinalPrice,
+                    c.SavingsPercent,
+                    c.OkpdCode,
+                    c.OkpdName,
+                    c.Stage,
+                    c.ConcludedAt,
+                    c.IsTerminated,
+                    c.IsSmp
+                })
+            });
+
+            var messages = new List<ChatMessage>
+            {
+                new SystemChatMessage("""
+                Ты аналитик госзакупок РФ для малого и среднего бизнеса.
+
+                На основе статистики заказчика напиши короткий портрет его поведения в закупках.
+                Аудитория — поставщик, который решает, стоит ли участвовать в тендерах этого заказчика.
+
+                Верни ТОЛЬКО валидный JSON:
+                {
+                  "summary": "<3-5 предложений на русском>",
+                  "reliabilityScore": <0-100>,
+                  "redFlags": ["<конкретный красный флаг>", "..."]
+                }
+
+                Правила:
+                - Без воды и маркетинговых фраз. Только выводы из переданных чисел.
+                - Не придумывай факты, которых нет в статистике.
+                - Если данных мало или они неполные, прямо скажи об этом в summary.
+                - reliabilityScore оценивает предсказуемость/надёжность заказчика для поставщика:
+                  80-100 — много контрактов, низкие расторжения, здоровая конкуренция;
+                  55-79 — обычный заказчик без ярких проблем;
+                  30-54 — есть заметные риски или мало данных;
+                  0-29 — высокая доля проблем/расторжений или статистика крайне слабая.
+                - redFlags должны ссылаться на конкретные цифры: расторжения, нулевая экономия,
+                  слишком узкий круг поставщиков, мало данных.
+                - Если серьёзных красных флагов нет, верни пустой массив.
+                """),
+                new UserChatMessage("Статистика заказчика JSON:\n" + payload)
+            };
+
+            await _semaphore.WaitAsync();
+            try
+            {
+                var chat = _client.GetChatClient(CHAT_MODEL);
+                var response = await chat.CompleteChatAsync(messages, options);
+                var json = response.Value.Content[0].Text;
+
+                var parsed = JsonSerializer.Deserialize<CustomerAiSummaryResult>(
+                    json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (parsed == null) return null;
+
+                parsed.ReliabilityScore = Math.Clamp(parsed.ReliabilityScore, 0, 100);
+                parsed.RedFlags ??= [];
+                parsed.TokensIn = response.Value.Usage?.InputTokenCount;
+                parsed.TokensOut = response.Value.Usage?.OutputTokenCount;
+                parsed.TokensUsed = response.Value.Usage?.TotalTokenCount;
+                return parsed;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"GenerateCustomerAiSummary failed: {e.Message}");
                 return null;
             }
             finally
@@ -533,7 +651,7 @@ namespace TenderAI.Core.Services
 
         // Собирает официальные метаданные тендера (поля Фаз 1-5) в текстовый блок
         // для user-message DeepAnalyze. Пустые поля пропускаются — экономия токенов.
-        private static string BuildTenderFactsBlock(Tender tender)
+        private static string BuildTenderFactsBlock(Tender tender, CustomerProfileStats? customerStats = null)
         {
             var lines = new List<string>();
 
@@ -609,12 +727,64 @@ namespace TenderAI.Core.Services
                     lines.Add($"Финансирование по годам: {string.Join("; ", byYear)}");
             }
 
-            if (lines.Count == 0)
-                return "ОФИЦИАЛЬНЫЕ МЕТАДАННЫЕ ТЕНДЕРА: детальные поля ещё не загружены";
+            var facts = lines.Count == 0
+                ? "ОФИЦИАЛЬНЫЕ МЕТАДАННЫЕ ТЕНДЕРА: детальные поля ещё не загружены"
+                : "ОФИЦИАЛЬНЫЕ МЕТАДАННЫЕ ТЕНДЕРА (с карточки zakupki — точные данные, "
+                    + "при противоречии с документами верь этим полям):\n"
+                    + string.Join("\n", lines.Select(l => "- " + l));
 
-            return "ОФИЦИАЛЬНЫЕ МЕТАДАННЫЕ ТЕНДЕРА (с карточки zakupki — точные данные, "
-                + "при противоречии с документами верь этим полям):\n"
-                + string.Join("\n", lines.Select(l => "- " + l));
+            return facts + "\n\n" + BuildCustomerHistoryBlock(customerStats);
+        }
+
+        private static string BuildCustomerHistoryBlock(CustomerProfileStats? stats)
+        {
+            if (stats == null)
+                return "ИСТОРИЯ ЗАКАЗЧИКА: данных по прошлым контрактам пока нет.";
+
+            if (stats.TotalContracts == 0)
+                return "ИСТОРИЯ ЗАКАЗЧИКА: в базе нет контрактов для статистики.";
+
+            var lines = new List<string>
+            {
+                $"Всего контрактов/договоров в истории: {stats.TotalContracts}",
+                $"За последние 12 месяцев: {stats.ContractsLast12Months}",
+                $"Общая сумма контрактов: {stats.TotalContractsValue:N0} ₽",
+                $"Уникальных поставщиков: {stats.UniqueSuppliersCount}",
+                $"Контрактов без снижения цены: {stats.ContractsWithoutSavingsPercent:0.##}%",
+                $"Доля СМП-контрактов: {stats.SmpContractsPercent:0.##}%",
+                $"Расторгнутых/прекращённых контрактов: {stats.TerminatedContractsPercent:0.##}%",
+                $"Средний размер контракта: {(stats.AvgContractValue.HasValue ? stats.AvgContractValue.Value.ToString("N0") + " ₽" : "нет данных")}"
+            };
+
+            if (stats.AvgSavingsPercent.HasValue)
+                lines.Add($"Средний процент снижения цены: {stats.AvgSavingsPercent.Value:0.##}%");
+            else
+                lines.Add("Средний процент снижения цены: нет данных");
+
+            if (stats.AvgParticipantsPerContract.HasValue)
+                lines.Add($"Среднее число участников на контракт: {stats.AvgParticipantsPerContract.Value:0.##}");
+
+            if (stats.ReliabilityScore.HasValue)
+                lines.Add($"ReliabilityScore заказчика: {stats.ReliabilityScore.Value}/100 (готовый компонент customerReliability)");
+
+            if (!string.IsNullOrWhiteSpace(stats.TopSuppliersJson))
+                lines.Add($"Топ поставщиков JSON: {stats.TopSuppliersJson}");
+
+            if (!string.IsNullOrWhiteSpace(stats.TopOkpdJson))
+                lines.Add($"Топ ОКПД2 JSON: {stats.TopOkpdJson}");
+
+            if (!string.IsNullOrWhiteSpace(stats.RedFlagsJson))
+                lines.Add($"Красные флаги из истории JSON: {stats.RedFlagsJson}");
+
+            if (!string.IsNullOrWhiteSpace(stats.AiSummary))
+            {
+                lines.Add("");
+                lines.Add("Краткий портрет заказчика:");
+                lines.Add(stats.AiSummary.Trim());
+            }
+
+            return "ИСТОРИЯ ЗАКАЗЧИКА (точные агрегаты по контрактам, используй как baseline):\n"
+                + string.Join("\n", lines.Select(l => string.IsNullOrEmpty(l) ? "" : "- " + l));
         }
 
         private static string BuildDeepAnalysisSystemPrompt()
@@ -744,6 +914,33 @@ namespace TenderAI.Core.Services
 
 НЕ дублируй метаданные в risks, если поле нейтрально. Риск добавляй
 только когда поле реально создаёт проблему для подрядчика.
+
+═══════════════════════════════════════════════════════
+ИСТОРИЯ ЗАКАЗЧИКА — КАК ЕЁ ИСПОЛЬЗОВАТЬ:
+═══════════════════════════════════════════════════════
+В user-message может быть блок "ИСТОРИЯ ЗАКАЗЧИКА". Это точные агрегаты
+по прошлым контрактам/договорам заказчика, а не догадки. Используй их как
+baseline при оценке заказчика:
+
+▶ ReliabilityScore заказчика:
+  - если указан, считай его главным источником для компонента
+    customerReliability. Не угадывай надёжность только по названию заказчика.
+
+▶ Средний % снижения, доля контрактов без снижения, число поставщиков:
+  - это исторический сигнал конкуренции у этого заказчика.
+  - высокая доля контрактов без снижения обычно означает низкую конкуренцию
+    или устойчивый круг поставщиков. Учитывай это в expectedBidders, но
+    не игнорируй специфику текущего ОКПД/ТЗ.
+
+▶ Расторжения и redFlags:
+  - если есть красные флаги из истории, добавь их в risks только когда они
+    реально важны для подрядчика в этом тендере. Не дублируй нейтральные
+    статистические факты как риски.
+
+▶ AiSummary:
+  - это краткий портрет заказчика, уже подготовленный отдельным анализом.
+    Используй его для summary и reasoning, но не выдумывай сверх переданных
+    чисел.
 
 ═══════════════════════════════════════════════════════
 КРИТИЧЕСКИ ВАЖНОЕ ПРАВИЛО ПО ЧИСЛАМ:

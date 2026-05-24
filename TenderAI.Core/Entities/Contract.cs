@@ -33,6 +33,12 @@ namespace TenderAI.Core.Entities
         public string? SupplierInn { get; set; }
         public string? SupplierName { get; set; }
 
+        // Реестровый номер тендера-родителя (от него этот контракт заключён).
+        // Заполняется на этапе Блок 3.2 (Contract44DetailParser извлекает из
+        // ссылки `Номер извещения об осуществлении закупки`). У 223-ФЗ часто
+        // null — закон позволяет закупку без извещения.
+        public string? TenderRegNumber { get; set; }
+
         public decimal? InitialPrice { get; set; }   // НМЦК
         public decimal? FinalPrice { get; set; }      // цена контракта после торгов
                                                        // (обновляется при допсоглашениях)
@@ -64,6 +70,12 @@ namespace TenderAI.Core.Entities
         // обновляет активные контракты с LastSyncedAt < now - N days
         // (статусы и цены меняются: расторжение, допсоглашения).
         public DateTime LastSyncedAt { get; set; }
+
+        // Когда последний раз пробовали обогатить детали (SupplierInn, OkpdCode,
+        // InitialPrice). null = ещё не пробовали → ContractDetailParseJob возьмёт
+        // в работу. not null = пробовали, не возвращаемся (даже если ничего не
+        // нашли — у 223-ФЗ часто нет SupplierInn, это нормально).
+        public DateTime? DetailsParsedAt { get; set; }
 
         public DateTime CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }

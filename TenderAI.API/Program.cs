@@ -8,6 +8,7 @@ using System.Text;
 using Microsoft.IdentityModel.Tokens;
 using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
+using TenderAI.Infrastructure.Services;
 using TenderAI.Infrastructure.Storage;
 using Hangfire.PostgreSql;
 using Hangfire;
@@ -84,6 +85,8 @@ builder.Services.AddScoped<GoszakupkiSearchCardParser>();
 builder.Services.AddScoped<CustomerOrganizationParser>();
 builder.Services.AddScoped<Contracts44ListParser>();
 builder.Services.AddScoped<Contracts223ListParser>();
+builder.Services.AddScoped<Contract44DetailParser>();
+builder.Services.AddScoped<Contract223DetailParser>();
 builder.Services.AddSingleton<IRawHtmlStore, FileRawHtmlStore>();
 builder.Services.AddSingleton<IParserHealthMonitor, ParserHealthMonitor>();
 builder.Services.AddSingleton<IParserHtmlSnapshotStore, FileParserHtmlSnapshotStore>();
@@ -190,15 +193,23 @@ builder.Services.AddHttpClient<CustomerContractsParseJob>(client =>
     client.DefaultRequestHeaders.Add("User-Agent",
          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
 });
+builder.Services.AddHttpClient<ContractDetailParseJob>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.Add("User-Agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+});
 builder.Services.AddScoped<ITenderDocumentRepository, TenderDocumentRepository>();
 builder.Services.AddScoped<ICustomerProfileRepository, CustomerProfileRepository>();
 builder.Services.AddScoped<IContractRepository, ContractRepository>();
 builder.Services.AddScoped<ICustomerProfileStatsRepository, CustomerProfileStatsRepository>();
+builder.Services.AddScoped<CustomerAiSummaryService>();
 builder.Services.AddScoped<ParserHealthFlushJob>();
 builder.Services.AddScoped<ParserHealthAlertJob>();
 builder.Services.AddScoped<ParserSnapshotsCleanupJob>();
-builder.Services.AddScoped<UpsertCustomerJob>();
-builder.Services.AddScoped<CustomerContractsParseJob>();
+builder.Services.AddScoped<CustomerStatsRecalcJob>();
+builder.Services.AddScoped<CustomerAiSummaryJob>();
+builder.Services.AddScoped<CustomerContractsRefreshJob>();
 builder.Services.AddScoped<DeepAnalysisEnqueueJob>();
 
 builder.Services.AddAuthentication("Bearer")
@@ -266,6 +277,8 @@ RecurringJob.AddOrUpdate<DocumentLinksParseJob>("document-links", j => j.Run(), 
 RecurringJob.AddOrUpdate<ParserHealthFlushJob>("parser-health-flush", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<ParserHealthAlertJob>("parser-health-alert", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<ParserSnapshotsCleanupJob>("parser-snapshots-cleanup", j => j.Run(), "0 4 * * *");
+RecurringJob.AddOrUpdate<ContractDetailParseJob>("contract-detail-parse", j => j.Run(), "*/10 * * * *");
+RecurringJob.AddOrUpdate<CustomerContractsRefreshJob>("customer-contracts-refresh", j => j.Run(), "0 3 * * *");
 
 
 app.UseAuthentication();

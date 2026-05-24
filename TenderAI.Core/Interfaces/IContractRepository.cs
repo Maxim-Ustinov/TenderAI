@@ -12,6 +12,10 @@ namespace TenderAI.Core.Interfaces
         // проверка дедупа для CustomerContractsParseJob (за один SQL вместо N).
         Task<HashSet<string>> GetExistingRegistryNumbersAsync(int lawType, IEnumerable<string> registryNumbers);
 
+        // Полные существующие строки для upsert из реестра контрактов:
+        // список даёт свежие Stage / FinalPrice / ExecutionEndAt.
+        Task<List<Contract>> GetByRegistryNumbersAsync(int lawType, IEnumerable<string> registryNumbers);
+
         Task AddRangeAsync(IEnumerable<Contract> contracts);
 
         // Обновление существующих контрактов — для CustomerContractsRefreshJob:

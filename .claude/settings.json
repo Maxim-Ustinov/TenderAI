@@ -140,7 +140,15 @@
       "Bash(xxd)",
       "Bash(awk '/search-registry-entry-block box-shadow/{n++; printing=1} printing{print} printing && /registry-entry__header-mid__title/{exit}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contracts223_arctic_p1.html)",
       "Bash(awk '/search-registry-entry-block box-shadow/{n++; printing=1} printing && n==1{print}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contracts223_arctic_p1.html)",
-      "Bash(awk '/search-registry-entry-block box-shadow/{n++; if\\(n>1\\) exit} n==1' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contracts223_arctic_p1.html)"
+      "Bash(awk '/search-registry-entry-block box-shadow/{n++; if\\(n>1\\) exit} n==1' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contracts223_arctic_p1.html)",
+      "Bash(awk '{printf \" %d files\\\\n\", $1}')",
+      "Bash(awk '{printf \"  %d HTML files\\\\n\", $1}')",
+      "Bash(awk '/tableBlock__col_header\">Позиции по КТРУ, ОКПД2/{found=1} found{print; n++; if\\(n>50\\) exit}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_payment_moszhilnii.html)",
+      "Bash(awk '/<tbody class=\"tableBlock__body\">/{found=1; next} found{print; n++; if\\(/<\\\\/tr>/\\) trs++; if\\(trs>=2\\) exit}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_payment_moszhilnii.html)",
+      "Bash(awk '/<tbody class=\"tableBlock__body\">/{found=1; next} found{print}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_payment_moszhilnii.html)",
+      "Bash(grep -oE '<td[^>]*>[\\\\s\\\\n]*[0-9]{2}\\\\.[0-9]{2}\\\\.[0-9]{2}\\\\.[0-9]{2,3}|class=\"okpdInfo[^\"]*\"|ОКПД2.{0,300}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract223_subject_arctic.html)",
+      "Bash(grep -oiE '\\(малое|малого предприним|социально ориент|смп|нко\\)[^<]{0,80}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_detail_moszhilnii.html)",
+      "Bash(grep -oiE '\\(Способ определения[^<]*|МСП|субъект[^<]{0,50}\\)' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_detail_moszhilnii.html)"
     ]
   }
 }

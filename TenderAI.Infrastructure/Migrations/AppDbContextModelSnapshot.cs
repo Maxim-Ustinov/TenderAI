@@ -63,6 +63,9 @@ namespace TenderAI.Infrastructure.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<DateTime?>("DetailsParsedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("ExecutionEndAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -115,6 +118,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("SupplierName")
                         .HasColumnType("text");
 
+                    b.Property<string>("TenderRegNumber")
+                        .HasColumnType("text");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -122,6 +128,8 @@ namespace TenderAI.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DetailsParsedAt");
 
                     b.HasIndex("LastSyncedAt");
 
