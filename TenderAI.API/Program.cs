@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using TenderAI.API.Auth;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Core.Interfaces;
 using TenderAI.Core.Services;
@@ -73,6 +75,9 @@ builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ISearchRepository, SearchRepository>();
 builder.Services.AddScoped<SearchProfileService>();
+builder.Services.AddScoped<TenderAnalysisGptService>();
+builder.Services.AddScoped<TenderChatGptService>();
+builder.Services.AddScoped<CustomerAiSummaryGptService>();
 builder.Services.AddScoped<GptService>();
 builder.Services.AddScoped<ITenderRepository, TenderRepository>();
 builder.Services.AddScoped<TenderService>();
@@ -211,6 +216,10 @@ builder.Services.AddScoped<CustomerStatsRecalcJob>();
 builder.Services.AddScoped<CustomerAiSummaryJob>();
 builder.Services.AddScoped<CustomerContractsRefreshJob>();
 builder.Services.AddScoped<DeepAnalysisEnqueueJob>();
+builder.Services.AddScoped<ForceLogoutPushJob>();
+
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<TokenVersionValidator>();
 
 builder.Services.AddAuthentication("Bearer")
 .AddJwtBearer(options =>
@@ -223,6 +232,41 @@ builder.Services.AddAuthentication("Bearer")
         ValidateLifetime = true,
         IssuerSigningKey = new SymmetricSecurityKey(
             Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!))
+    };
+
+    options.Events = new JwtBearerEvents
+    {
+        // После стандартной валидации (подпись + lifetime + issuer) сверяем
+        // claim "tver" с актуальным User.TokenVersion. Это финальный шаг
+        // single-session: токен с устаревшим tver не пропускается дальше,
+        // даже если подпись и сроки в порядке.
+        OnTokenValidated = async ctx =>
+        {
+            var validator = ctx.HttpContext.RequestServices
+                .GetRequiredService<TokenVersionValidator>();
+            await validator.ValidateAsync(ctx);
+        },
+
+        // Кастомизируем 401 response, чтобы фронт мог отличить
+        // «вас вытеснили» от «токен протух / подпись не та».
+        OnChallenge = async ctx =>
+        {
+            // Прерываем стандартный 401 от middleware — будем писать сами.
+            ctx.HandleResponse();
+
+            var failureMessage = ctx.AuthenticateFailure?.Message ?? "";
+            var reason = failureMessage switch
+            {
+                "session_revoked" => "session_revoked",
+                "invalid_user" => "invalid_user",
+                "invalid_principal" => "invalid_principal",
+                _ => "token_invalid"
+            };
+
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            ctx.Response.ContentType = "application/json";
+            await ctx.Response.WriteAsync($"{{\"reason\":\"{reason}\"}}");
+        }
     };
 });
 

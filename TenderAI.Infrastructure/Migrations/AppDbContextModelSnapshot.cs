@@ -158,6 +158,18 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("ContactPhone")
                         .HasColumnType("text");
 
+                    b.Property<string>("Contracts223SyncStatus")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("Contracts223SyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Contracts44SyncStatus")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("Contracts44SyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("ContractsSyncedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -206,6 +218,10 @@ namespace TenderAI.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Contracts223SyncedAt");
+
+                    b.HasIndex("Contracts44SyncedAt");
 
                     b.HasIndex("ContractsSyncedAt");
 
@@ -263,6 +279,9 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.Property<decimal>("SmpContractsPercent")
                         .HasColumnType("numeric(5,2)");
+
+                    b.Property<DateTime?>("StatsCompletedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("TerminatedContractsCount")
                         .HasColumnType("integer");
@@ -926,6 +945,9 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.Property<DateTime?>("ProExpiresAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("TokenVersion")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

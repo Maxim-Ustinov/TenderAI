@@ -35,6 +35,18 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 "Заказчик",
                 "Наименование заказчика",
                 "Наименование организации");
+            tender.Customer.Inn ??= NormalizeTaxId(FindSectionValue(sections,
+                "ИНН",
+                "Идентификационный номер налогоплательщика"), 10, 12)
+                ?? ExtractInlineTaxValue223(doc, "ИНН");
+            tender.Customer.Kpp ??= NormalizeTaxId(FindSectionValue(sections,
+                "КПП",
+                "Код причины постановки на учет"), 9)
+                ?? ExtractInlineTaxValue223(doc, "КПП");
+            tender.Customer.Ogrn ??= NormalizeTaxId(FindSectionValue(sections,
+                "ОГРН",
+                "Основной государственный регистрационный номер"), 13, 15)
+                ?? ExtractInlineTaxValue223(doc, "ОГРН");
             tender.Customer.PostalAddress = FindSectionValue(sections,
                 "Почтовый адрес",
                 "Адрес для направления корреспонденции");
@@ -471,6 +483,63 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
             return Regex.Replace(text, @"\s+", " ").Trim();
         }
 
+        private static string? NormalizeTaxId(string? raw, params int[] allowedLengths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var groups = Regex.Matches(raw, @"\d+")
+                .Select(m => m.Value)
+                .ToList();
+            var exactGroup = groups.FirstOrDefault(g => allowedLengths.Contains(g.Length));
+            if (exactGroup != null) return exactGroup;
+
+            var digits = Regex.Replace(raw, @"\D+", "");
+            if (allowedLengths.Contains(digits.Length))
+                return string.IsNullOrWhiteSpace(digits) ? null : digits;
+
+            if (digits.Length == 19)
+            {
+                if (allowedLengths.Contains(10)) return digits[..10];
+                if (allowedLengths.Contains(9)) return digits[10..];
+            }
+
+            if (digits.Length == 21)
+            {
+                if (allowedLengths.Contains(12)) return digits[..12];
+                if (allowedLengths.Contains(9)) return digits[12..];
+            }
+
+            if (allowedLengths.Length == 0)
+                return string.IsNullOrWhiteSpace(digits) ? null : digits;
+
+            return null;
+        }
+
+        private static string? ExtractInlineTaxValue223(HtmlDocument doc, string label)
+        {
+            var labelNode = doc.DocumentNode
+                .Descendants()
+                .FirstOrDefault(n =>
+                    n.NodeType == HtmlNodeType.Element
+                    && n.GetAttributeValue("class", "").Contains("common-text__value--gray")
+                    && CleanText(n.InnerText).Equals(label, StringComparison.OrdinalIgnoreCase));
+
+            var valueNode = labelNode?.ParentNode
+                ?.ChildNodes
+                .FirstOrDefault(n =>
+                    n.NodeType == HtmlNodeType.Element
+                    && n != labelNode
+                    && n.GetAttributeValue("class", "").Contains("common-text__value"));
+
+            var lengths = label.Equals("ИНН", StringComparison.OrdinalIgnoreCase)
+                ? [10, 12]
+                : label.Equals("КПП", StringComparison.OrdinalIgnoreCase)
+                    ? [9]
+                    : label.Equals("ОГРН", StringComparison.OrdinalIgnoreCase)
+                        ? [13, 15]
+                        : Array.Empty<int>();
+            return NormalizeTaxId(valueNode == null ? null : CleanText(valueNode.InnerText), lengths);
+        }
+
         // Делит содержимое <span> по тегам <br>. Возвращает массив очищенных строк.
         // Альтернатива InnerText.Split() — она склеивает <br> в пробел и теряет разделитель.
         private static IEnumerable<string> SplitByLineBreaks(HtmlNode node)
@@ -683,6 +752,18 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 "Заказчик",
                 "Наименование заказчика",
                 "Организатор");
+            tender.Customer.Inn ??= NormalizeTaxId(FindSectionValue(sections,
+                "ИНН",
+                "Идентификационный номер налогоплательщика"), 10, 12)
+                ?? ExtractInlineTaxValue223(doc, "ИНН");
+            tender.Customer.Kpp ??= NormalizeTaxId(FindSectionValue(sections,
+                "КПП",
+                "Код причины постановки на учет"), 9)
+                ?? ExtractInlineTaxValue223(doc, "КПП");
+            tender.Customer.Ogrn ??= NormalizeTaxId(FindSectionValue(sections,
+                "ОГРН",
+                "Основной государственный регистрационный номер"), 13, 15)
+                ?? ExtractInlineTaxValue223(doc, "ОГРН");
             tender.Customer.Location = FindSectionValue(sections,
                 "Место нахождения",
                 "Фактический адрес",
@@ -1090,8 +1171,7 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
             return (title, NullIfEmpty(chars));
         }
 
-        private static string CleanText(string raw) =>
-            Regex.Replace(HtmlEntity.DeEntitize(raw ?? string.Empty), @"\s+", " ").Trim();
+        private static string CleanText(string raw) => GoszakupkiText.Clean(raw);
 
         private static string? NullIfEmpty(string? s) =>
             string.IsNullOrWhiteSpace(s) ? null : s;
@@ -1238,11 +1318,26 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 var title = titleNode.InnerText.Trim();
                 var valueNode = titleNode.ParentNode
                     .SelectSingleNode("./div[contains(@class,'common-text__value')]");
-                var value = valueNode?.InnerText.Trim();
+                var value = ExtractCommonTextValue223(title, valueNode);
                 if (!string.IsNullOrEmpty(title) && !string.IsNullOrEmpty(value))
                     result[title] = value;
             }
             return result;
+        }
+
+        private static string? ExtractCommonTextValue223(string title, HtmlNode? valueNode)
+        {
+            if (valueNode == null) return null;
+
+            if (NormalizeSectionTitle(title).Contains("наименование организации", StringComparison.Ordinal))
+            {
+                var nameNode = valueNode.SelectSingleNode(".//*[contains(@class,'common-text__value_no-padding')]")
+                    ?? valueNode.SelectSingleNode(".//a[contains(@href, '/epz/organization/view')]");
+                if (nameNode != null)
+                    return CleanText(nameNode.InnerText);
+            }
+
+            return CleanText(valueNode.InnerText);
         }
 
 

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Core.Services;
+using TenderAI.Core.Utils;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
@@ -16,6 +17,8 @@ namespace TenderAI.Infrastructure.Jobs
 {
     public class DeepAnalysisJob
     {
+        private const string WaitingCustomerStatsStatus = "waiting_customer_stats";
+
         // camelCase для JSON-полей в БД — Flutter-модели читают именно так
         private static readonly JsonSerializerOptions JsonOpts = new()
         {
@@ -30,7 +33,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly IDocumentDownloader _downloader;
         private readonly IDocumentTextExtractor _extractor;
         private readonly IAttachmentStorage _storage;
-        private readonly GptService _gpt;
+        private readonly TenderAnalysisGptService _gpt;
         private readonly ITokenUsageTracker _usageTracker;
 
         private readonly int _minProfitability;
@@ -47,7 +50,7 @@ namespace TenderAI.Infrastructure.Jobs
             IDocumentDownloader downloader,
             IDocumentTextExtractor extractor,
             IAttachmentStorage storage,
-            GptService gpt,
+            TenderAnalysisGptService gpt,
             ITokenUsageTracker usageTracker,
             IConfiguration config)
         {
@@ -71,7 +74,7 @@ namespace TenderAI.Infrastructure.Jobs
         // Hangfire ретраит 5 раз с базовой задержкой; при превышении — Failed-состояние видно в дашборде.
         // НЕТ DisableConcurrentExecution — он блокирует ВСЕ Run() по имени метода (даже с разными
         // tenderId), создавая глобальное узкое место. Параллельность ограничивается семафором
-        // внутри GptService (max 20 одновременных GPT-вызовов) — этого достаточно.
+        // внутри GptRuntime (max 20 одновременных GPT-вызовов) — этого достаточно.
         [AutomaticRetry(Attempts = 5, DelaysInSeconds = new[] { 300, 900, 1800, 3600, 7200 })]
         public async Task Run(Guid tenderId, bool forceReanalyze = false)
         {
@@ -148,6 +151,18 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
+            var customerStats = await LoadCustomerStatsAsync(tender);
+            if (!await IsCustomerStatsReadyAsync(tender, customerStats))
+            {
+                score.DeepStatus = WaitingCustomerStatsStatus;
+                await _db.SaveChangesAsync();
+                _log.LogInformation(
+                    "Tender {Id}: waiting for customer stats (inn={Inn})",
+                    tenderId,
+                    NormalizeInn(tender.Customer?.Inn));
+                return;
+            }
+
             // 5a. Ранний budget guard: не качаем файлы и не тратим S3 трафик
             //     если на сегодня лимит уже выбран. "failed_budget" подхватит
             //     DeepAnalysisEnqueueJob на следующий день (когда счётчик обнулится).
@@ -167,7 +182,7 @@ namespace TenderAI.Infrastructure.Jobs
 
             try
             {
-                await ProcessAsync(tender, score, forceReanalyze);
+                await ProcessAsync(tender, score, forceReanalyze, customerStats);
             }
             catch (Exception ex)
             {
@@ -178,7 +193,11 @@ namespace TenderAI.Infrastructure.Jobs
             }
         }
 
-        private async Task ProcessAsync(Tender tender, TenderScore score, bool forceReanalyze)
+        private async Task ProcessAsync(
+            Tender tender,
+            TenderScore score,
+            bool forceReanalyze,
+            CustomerProfileStats? customerStats)
         {
             // 6. Построение URL вкладки документов из основного URL тендера
             if (string.IsNullOrEmpty(tender.Url))
@@ -310,7 +329,6 @@ namespace TenderAI.Infrastructure.Jobs
             }
 
             var fingerprint = AttachmentsFingerprintCalculator.Compute(attachments.Select(a => a.FileHash));
-            var customerStats = await LoadCustomerStatsAsync(tender);
             var customerInn = NormalizeInn(tender.Customer?.Inn);
 
             // 9.4. Самопроверка: если форс-переанализ, но fingerprint совпал с прошлым — документы
@@ -342,12 +360,23 @@ namespace TenderAI.Infrastructure.Jobs
             // После Блока 8 deep-analysis зависит не только от документов,
             // но и от истории заказчика. Поэтому cache можно брать только
             // для того же ИНН, иначе перетащим чужой customerReliability.
+            // Если у текущего тендера ИНН пустой (редко, но бывает на 223) —
+            // источник тоже должен быть с пустым ИНН, иначе подтянем чужие
+            // данные из ApplyCustomerStats.
             if (!string.IsNullOrWhiteSpace(customerInn))
             {
                 cachedQuery = cachedQuery.Where(s =>
                     s.Tender != null
                     && s.Tender.Customer != null
                     && s.Tender.Customer.Inn == customerInn);
+            }
+            else
+            {
+                cachedQuery = cachedQuery.Where(s =>
+                    s.Tender == null
+                    || s.Tender.Customer == null
+                    || s.Tender.Customer.Inn == null
+                    || s.Tender.Customer.Inn == "");
             }
 
             // Если AI-портрет заказчика был сгенерирован позже старого deep-analysis,
@@ -494,6 +523,53 @@ namespace TenderAI.Infrastructure.Jobs
             return string.IsNullOrWhiteSpace(inn)
                 ? ""
                 : Regex.Replace(inn, @"\D+", "");
+        }
+
+        private async Task<bool> IsCustomerStatsReadyAsync(Tender tender, CustomerProfileStats? stats)
+        {
+            var inn = NormalizeInn(tender.Customer?.Inn);
+            if (!InnUtil.IsValid(inn))
+                return true;
+
+            if (stats == null)
+                return false;
+
+            if (!stats.StatsCompletedAt.HasValue)
+                return false;
+
+            // Один проход по контрактам заказчика вместо 4 отдельных запросов:
+            // есть ли незавершённые детали + самая поздняя отметка изменения.
+            // НЕ полагаемся на stats.TotalContracts — снапшот мог устареть (новые
+            // контракты уже в БД, а CustomerStatsRecalcJob ещё не отработал), иначе
+            // DeepAnalysis запустится по пустому baseline заказчика.
+            // GROUP BY константе: пустой набор → 0 строк → agg == null → ждать нечего.
+            var agg = await _db.Contracts
+                .AsNoTracking()
+                .Where(c => c.CustomerInn == inn)
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    PendingCount = g.Sum(c => c.DetailsParsedAt == null ? 1 : 0),
+                    MaxDetailsParsedAt = g.Max(c => c.DetailsParsedAt),
+                    MaxUpdatedAt = g.Max(c => c.UpdatedAt),
+                    MaxLastSyncedAt = g.Max(c => (DateTime?)c.LastSyncedAt)
+                })
+                .FirstOrDefaultAsync();
+
+            if (agg == null)
+                return true;
+            if (agg.PendingCount > 0)
+                return false;
+
+            var latestContractChangedAt = new[]
+            {
+                agg.MaxDetailsParsedAt,
+                agg.MaxUpdatedAt,
+                agg.MaxLastSyncedAt
+            }.Max();
+
+            return latestContractChangedAt == null
+                || stats.StatsCompletedAt.Value >= latestContractChangedAt.Value;
         }
 
     }

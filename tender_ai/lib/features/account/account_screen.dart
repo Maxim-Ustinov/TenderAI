@@ -588,39 +588,32 @@ class _ProBannerState extends State<_ProBanner>
                   decoration: decoration,
                   child: child,
                 ),
-                // Бегущий золотой блик поверх — только если активна
+                // Бегущий белый блик поверх — только если активна.
+                // Узкая диагональная полоса с прозрачными краями: вне блика
+                // gradient = transparent → видна базовая золотая decoration,
+                // в зоне блика — полупрозрачный белый. Без ShaderMask, потому
+                // что srcATop поверх белого child давал переливание всей
+                // площади, а не бегущий блик.
                 if (active)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(18),
-                        child: ShaderMask(
-                          blendMode: BlendMode.srcATop,
-                          shaderCallback: (rect) {
-                            return LinearGradient(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
                               begin: Alignment(-1.0 + shift, -1.0),
                               end: Alignment(0.0 + shift, 1.0),
                               colors: [
                                 Colors.transparent,
-                                p.gold.withValues(alpha: 0.0),
-                                p.gold.withValues(alpha: 0.35),
+                                Colors.white.withValues(alpha: 0.35),
                                 Colors.white.withValues(alpha: 0.55),
-                                p.gold.withValues(alpha: 0.35),
-                                p.gold.withValues(alpha: 0.0),
+                                Colors.white.withValues(alpha: 0.35),
                                 Colors.transparent,
                               ],
-                              stops: const [
-                                0.0,
-                                0.35,
-                                0.46,
-                                0.5,
-                                0.54,
-                                0.65,
-                                1.0,
-                              ],
-                            ).createShader(rect);
-                          },
-                          child: Container(color: Colors.white),
+                              stops: const [0.0, 0.45, 0.5, 0.55, 1.0],
+                            ),
+                          ),
                         ),
                       ),
                     ),

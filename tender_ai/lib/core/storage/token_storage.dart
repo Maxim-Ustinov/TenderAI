@@ -71,4 +71,15 @@ class TokenStorage {
     if (expiresAt == null) return false;
     return expiresAt.toUtc().isAfter(DateTime.now().toUtc());
   }
+
+  // Полная очистка пользовательских данных — для разлогина (401, ручной logout,
+  // force_logout push). Тему не трогаем: это глобальная настройка приложения,
+  // переживает разлогин.
+  Future<void> clearSession() async {
+    await _storage.delete(key: 'jwt_token');
+    await _storage.delete(key: 'user_name');
+    await _storage.delete(key: 'user_email');
+    await _storage.delete(key: 'is_pro');
+    await _storage.delete(key: 'pro_expires_at');
+  }
 }

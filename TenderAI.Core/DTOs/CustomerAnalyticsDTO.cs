@@ -94,6 +94,7 @@ namespace TenderAI.Core.DTOs
         public DateTime? AiSummaryGeneratedAt { get; set; }
         public int AiSummaryBasedOnContractCount { get; set; }
         public DateTime CalculatedAt { get; set; }
+        public DateTime? StatsCompletedAt { get; set; }
 
         public static CustomerProfileStatsDTO FromEntity(CustomerProfileStats stats)
         {
@@ -118,7 +119,8 @@ namespace TenderAI.Core.DTOs
                 RedFlags = ParseList<string>(stats.RedFlagsJson),
                 AiSummaryGeneratedAt = stats.AiSummaryGeneratedAt,
                 AiSummaryBasedOnContractCount = stats.AiSummaryBasedOnContractCount,
-                CalculatedAt = stats.CalculatedAt
+                CalculatedAt = stats.CalculatedAt,
+                StatsCompletedAt = stats.StatsCompletedAt
             };
         }
 

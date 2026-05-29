@@ -187,6 +187,10 @@ namespace TenderAI.Infrastructure.Database
                 .HasIndex(p => p.ProfileSyncedAt);
             modelBuilder.Entity<CustomerProfile>()
                 .HasIndex(p => p.ContractsSyncedAt);
+            modelBuilder.Entity<CustomerProfile>()
+                .HasIndex(p => p.Contracts44SyncedAt);
+            modelBuilder.Entity<CustomerProfile>()
+                .HasIndex(p => p.Contracts223SyncedAt);
 
             // 1:1 CustomerProfile → CustomerProfileStats (shared PK).
             modelBuilder.Entity<CustomerProfileStats>()

@@ -2,6 +2,7 @@ using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Infrastructure.Services;
 
@@ -64,6 +65,14 @@ namespace TenderAI.Infrastructure.Jobs
                 profile.Id,
                 contractsList,
                 DateTime.UtcNow);
+            stats.StatsCompletedAt = IsStatsComplete(
+                profile.Contracts44SyncedAt,
+                profile.Contracts223SyncedAt,
+                profile.Contracts44SyncStatus,
+                profile.Contracts223SyncStatus,
+                contractsList)
+                ? stats.CalculatedAt
+                : null;
             var shouldEnqueueAiSummary = CustomerAiSummaryService.ShouldRegenerate(
                 stats,
                 previousStats,
@@ -73,16 +82,38 @@ namespace TenderAI.Infrastructure.Jobs
                 Math.Max(0m, _config.GetValue<decimal?>("Customer:AiSummaryAnomalyThreshold") ?? 5m));
 
             await _stats.UpsertAggregatesAsync(stats);
-            if (shouldEnqueueAiSummary)
+            if (stats.StatsCompletedAt.HasValue && shouldEnqueueAiSummary)
                 BackgroundJob.Enqueue<CustomerAiSummaryJob>(j => j.Run(profile.Id));
 
             _logger.LogInformation(
-                "CustomerStatsRecalcJob: {Inn} → total={Total}, avgSavings={AvgSavings:0.##}%, uniqueSuppliers={UniqSup}, aiSummaryQueued={Queued}",
+                "CustomerStatsRecalcJob: {Inn} → total={Total}, avgSavings={AvgSavings:0.##}%, uniqueSuppliers={UniqSup}, completed={Completed}, aiSummaryQueued={Queued}",
                 customerInn,
                 stats.TotalContracts,
                 stats.AvgSavingsPercent ?? -1m,
                 stats.UniqueSuppliersCount,
-                shouldEnqueueAiSummary);
+                stats.StatsCompletedAt.HasValue,
+                stats.StatsCompletedAt.HasValue && shouldEnqueueAiSummary);
+        }
+
+        private static bool IsStatsComplete(
+            DateTime? contracts44SyncedAt,
+            DateTime? contracts223SyncedAt,
+            string? contracts44SyncStatus,
+            string? contracts223SyncStatus,
+            IReadOnlyList<Contract> contracts)
+        {
+            // Закон считается «известным» если либо был успешный проход (SyncedAt),
+            // либо парсер прочно ломается на DOM (SyncStatus = "parse_error") —
+            // тогда дальше ждать всё равно нечего и блокировать baseline нельзя.
+            if (!IsLawKnown(contracts44SyncedAt, contracts44SyncStatus)) return false;
+            if (!IsLawKnown(contracts223SyncedAt, contracts223SyncStatus)) return false;
+
+            return contracts.All(c => c.DetailsParsedAt.HasValue);
+        }
+
+        private static bool IsLawKnown(DateTime? syncedAt, string? syncStatus)
+        {
+            return syncedAt.HasValue || string.Equals(syncStatus, "parse_error", StringComparison.Ordinal);
         }
     }
 }

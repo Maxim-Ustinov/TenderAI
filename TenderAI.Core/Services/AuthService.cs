@@ -1,5 +1,6 @@
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 using System.Security.Claims;
@@ -15,17 +16,25 @@ namespace TenderAI.Core.Services
         private readonly IConfiguration _configuration;
         private readonly ISearchRepository _searchRepository;
         private readonly EmailVerificationService _emailVerification;
+        private readonly IMemoryCache _cache;
+
+        // Ключ кэша актуального TokenVersion для конкретного пользователя.
+        // Используется и здесь (для invalidate на логине), и в JwtBearerEvents
+        // (для проверки claim "tver" в каждом authed-запросе).
+        public static string TokenVersionCacheKey(Guid userId) => $"user-tver:{userId}";
 
         public AuthService(
             IUserRepository userRepository,
             IConfiguration configuration,
             ISearchRepository searchRepository,
-            EmailVerificationService emailVerification)
+            EmailVerificationService emailVerification,
+            IMemoryCache cache)
         {
             _userRepository = userRepository;
             _configuration = configuration;
             _searchRepository = searchRepository;
             _emailVerification = emailVerification;
+            _cache = cache;
         }
 
         public async Task<AuthResult> Register(string email, string name, string password, string code)
@@ -74,18 +83,25 @@ namespace TenderAI.Core.Services
                 return null;
             }
 
-            if (BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
-            {
-                return new AuthResult
-                {
-                    Token = GenerateToken(user),
-                    User = user
-                };
-            }
-            else
+            if (!BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
             {
                 return null;
             }
+
+            // Single-session: инкрементируем TokenVersion, чтобы все ранее
+            // выданные JWT этого юзера (на других устройствах) стали невалидны.
+            // Cache invalidate — чтобы JwtBearerEvents.OnTokenValidated на
+            // следующем запросе со старого устройства сразу увидел новую
+            // версию из БД, без ожидания TTL.
+            user.TokenVersion++;
+            _userRepository.Update(user);
+            _cache.Remove(TokenVersionCacheKey(user.Id));
+
+            return new AuthResult
+            {
+                Token = GenerateToken(user),
+                User = user
+            };
         }
 
         public async Task<DeleteAccountResult> DeleteAccount(Guid userId, string? password, string? confirmation)
@@ -118,7 +134,10 @@ namespace TenderAI.Core.Services
             var claims = new[]
             {
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-                new Claim("email", user.Email)
+                new Claim("email", user.Email),
+                // tver = User.TokenVersion. Сверяется в JwtBearerEvents.OnTokenValidated
+                // против актуального значения из БД/кэша — несовпадение = 401 session_revoked.
+                new Claim("tver", user.TokenVersion.ToString(System.Globalization.CultureInfo.InvariantCulture))
             };
 
             var token = new JwtSecurityToken(

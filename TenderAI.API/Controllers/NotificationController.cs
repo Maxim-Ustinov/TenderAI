@@ -1,8 +1,10 @@
+using Hangfire;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Interfaces;
+using TenderAI.Infrastructure.Jobs;
 
 [ApiController]
 [Route("api/notifications")]
@@ -31,7 +33,23 @@ public class NotificationController : ControllerBase
         var user = _userRepository.GetById(userId);
         if (user == null) return Unauthorized();
 
-        user.FcmToken = dto.Token.Trim();
+        var newToken = dto.Token.Trim();
+        var oldToken = user.FcmToken;
+
+        // Single-session force_logout: если на юзере уже висел FCM-токен ОТЛИЧНЫЙ
+        // от пришедшего — значит сейчас регистрируется новое устройство, а старое
+        // ещё активно с прошлым токеном. Шлём ему data-only push, чтобы оно
+        // мгновенно разлогинилось.
+        //
+        // Делаем именно ЗДЕСЬ, а не в AuthController.Login: на момент login бэк
+        // ещё не знает FCM-токен нового устройства, и если слать на user.FcmToken
+        // прямо там — попадём в собственный телефон при relogin / переустановке.
+        if (!string.IsNullOrWhiteSpace(oldToken) && oldToken != newToken)
+        {
+            BackgroundJob.Enqueue<ForceLogoutPushJob>(j => j.Run(oldToken));
+        }
+
+        user.FcmToken = newToken;
         _userRepository.Update(user);
         return NoContent();
     }

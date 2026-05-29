@@ -29,7 +29,7 @@
 
 **IQueryable + пагинация.** `TenderService.GetTendersForUser(userId, profileId, page, pageSize)` → `PagedResult<Tender>`. profileId обязателен, IDOR-защита через `GetByIdForUser`. `ApplyFilters` — static, добавляет `Where` условно. Фильтрация и пагинация на уровне SQL.
 
-**Singleton OpenAIClient + Semaphore(20).** Один клиент на всё приложение. Все вызовы к OpenAI обёрнуты глобальным семафором — макс 20 параллельных, остальные ждут.
+**Singleton OpenAIClient + GptRuntime Semaphore(20).** Один клиент на всё приложение. Все вызовы к OpenAI идут через специализированные GPT-сервисы и общий `GptRuntime.Semaphore` — макс 20 параллельных, остальные ждут.
 
 **Чат stateless.** История на клиенте (`flutter_secure_storage`), бэк не хранит. Каждый запрос фронт шлёт `{message, history[]}`. Бэк добавляет свой system prompt + history (берёт `TakeLast(20)`, игнорирует `system` от клиента — защита от prompt injection).
 
@@ -156,14 +156,17 @@ SmartTender/
       TenderService                       ← GetTendersForUser → PagedResult. ApplyFilters static
                                             (Keywords, LawType, Stage, RegionCodes, MinProfitability >=,
                                             MaxCompetition <=, PriceFrom/To).
-      GptService                          ← ScoreTender (числа 0-100, JsonObject ResponseFormat),
-                                            ChatReply (структурный JSON {reply, action, newFilters}),
-                                            ScorePersonalBatch (батч-оценка топ-20 для Pro),
-                                            GenerateCustomerAiSummary (JSON {summary, reliabilityScore, redFlags}).
-                                            SemaphoreSlim(20).
-                                            BuildChatSystemPrompt, BuildPersonalScoreSystemPrompt(profile).
-                                            Инжектит OpenAIClient (singleton, base URL proxyapi.ru).
-                                            CHAT_MODEL = "openai/gpt-4o-mini" (формат proxyapi).
+      Gpt/
+        GptRuntime                        ← единое место модели `openai/gpt-4o-mini`, SemaphoreSlim(20),
+                                            JsonSerializerOptions для GPT JSON.
+        TenderAnalysisGptService          ← ScoreTender + DeepAnalyze. DeepAnalyze получает
+                                            CustomerProfileStats и добавляет блок "ИСТОРИЯ ЗАКАЗЧИКА".
+        TenderChatGptService              ← ChatReply (структурный JSON {reply, action, newFilters})
+                                            + ScorePersonalBatch (батч-оценка топ-20 для Pro).
+        CustomerAiSummaryGptService       ← GenerateCustomerAiSummary: GPT-портрет заказчика
+                                            JSON {summary, reliabilityScore, redFlags}.
+      GptService                          ← backward-compatible facade над тремя сервисами.
+                                            Новую GPT-логику сюда не добавлять.
       SavedService                        ← Add (с Exists check), Delete, GetByUserId
 
   TenderAI.Infrastructure/
@@ -231,7 +234,7 @@ SmartTender/
       CustomerStatsCalculator.cs          ← static. Calculate(profileId, IReadOnlyList<Contract>, nowUtc)
                                             → CustomerProfileStats. In-memory агрегация (один проход +
                                             два GroupBy для Top-5 поставщиков/ОКПД). AI-поля не трогает.
-      CustomerAiSummaryService.cs         ← thin wrapper над GptService.GenerateCustomerAiSummary +
+      CustomerAiSummaryService.cs         ← thin wrapper над CustomerAiSummaryGptService.GenerateCustomerAiSummary +
                                             ShouldRegenerate(...) для delta/anomaly-триггера AiSummary.
     Jobs/
       SearchPagesJob                      ← class SearchPagesJob, метод Run(). Реальный HTTP к
@@ -259,7 +262,7 @@ SmartTender/
                                             персональный скоринг считается per-chat-turn, не job'ом.
       NotificationJob                     ← Активные профили + alerts в HashSet, ApplyFilters per-profile,
                                             batch newAlerts → SaveChanges
-      DeepAnalysisEnqueueJob              ← recurring */30 мин. DeepStatus null/failed_budget + Profitability >= min,
+      DeepAnalysisEnqueueJob              ← recurring */30 мин. DeepStatus null/failed_budget/waiting_customer_stats + Profitability >= min,
                                             помечает pending и enqueue'ит DeepAnalysisJob.
       DeepAnalysisJob                     ← скачивает документы, кладёт во временный S3, извлекает текст,
                                             вызывает GPT DeepAnalyze, сохраняет deep-поля TenderScore.
@@ -276,7 +279,8 @@ SmartTender/
       ParserSnapshotsCleanupJob           ← recurring 0 4 * * *. Чистит parser snapshots, оставляя последние N.
       UpsertCustomerJob                   ← on-demand по ИНН. Ищет карточку организации, парсит view44/view223,
                                             upsert'ит CustomerProfile, репортит ParseResult в ParserHealth.
-                                            После успеха enqueue'ит CustomerContractsParseJob для 44 и 223.
+                                            После успеха или not_found enqueue'ит CustomerContractsParseJob
+                                            для 44 и 223, если ИНН валидный (10/12 цифр).
       CustomerContractsParseJob           ← on-demand `Run(inn, lawType)`. Pagination до MaxPagesPerLaw,
                                             recordsPerPage=50, incremental stop когда вся страница в БД.
                                             Лимит ConcludedAt > now-3y. AutomaticRetry(1).
@@ -290,15 +294,15 @@ SmartTender/
                                             CustomerStatsCalculator (in-memory агрегаты) → UpsertAggregatesAsync.
                                             AI-поля не трогает. После upsert при delta/anomaly enqueue'ит
                                             CustomerAiSummaryJob. Триггерится из CustomerContractsParseJob
-                                            (если totalNew > 0) и ContractDetailParseJob (по каждому Distinct
+                                            после каждого успешного прохода и ContractDetailParseJob (по каждому Distinct
                                             CustomerInn в батче).
       CustomerAiSummaryJob                ← on-demand `Run(customerProfileId)`. Загружает профиль+stats,
                                             recent contracts sample, проверяет GPT budget guard (80%),
                                             вызывает CustomerAiSummaryService, пишет только AI-поля через
                                             UpdateAiSummaryAsync и учитывает токены в DailyTokenUsage.
       CustomerContractsRefreshJob         ← recurring `0 3 * * *`. Берёт активные устаревшие
-                                            CustomerProfile по ContractsSyncedAt, enqueue'ит
-                                            CustomerContractsParseJob(inn, 44/223), двигает ContractsSyncedAt.
+                                            CustomerProfile по Contracts44/223SyncedAt + ContractsSyncedAt,
+                                            enqueue'ит CustomerContractsParseJob(inn, 44/223).
 ```
 
 **Hangfire recurring jobs** (Program.cs):
@@ -405,7 +409,7 @@ SmartTender/
    - [x] **Этап 3 — персональный скоринг**
      - [x] `PersonalScoreDTO` (in-memory): `TenderId, WinChance, Reasoning`.
      - [x] `IPersonalScoreRepository` + `PersonalScoreRepository`: `ReplaceForProfile` в транзакции (`ExecuteDelete` + `AddRange` + `Commit`), `GetByProfileAndTender`, `GetByProfile`.
-     - [x] `GptService.ScorePersonalBatch`: один батч-вызов GPT, JSON-обёртка `{scores: [...]}`, до 20 саммари тендеров (Title, Price, Customer, Region, Stage, Deadline).
+     - [x] `TenderChatGptService.ScorePersonalBatch`: один батч-вызов GPT, JSON-обёртка `{scores: [...]}`, до 20 саммари тендеров (Title, Price, Customer, Region, Stage, Deadline).
      - [x] `BuildPersonalScoreSystemPrompt` со шкалой WinChance.
      - [x] DI регистрация в `Program.cs`.
 
@@ -497,13 +501,13 @@ SmartTender/
 
    6. **Fallback на split токенов:** proxyapi.ru/OpenAI SDK иногда возвращает `Usage.InputTokenCount/OutputTokenCount` как null (приходит в формате `prompt_tokens/completion_tokens`). При null'е восстанавливаем из total пропорцией 85/15.
 
-   7. **`[DisableConcurrentExecution]` НЕ применён** к `DeepAnalysisJob.Run` — он блокирует все вызовы по имени метода (даже с разными tenderId), создавая глобальное узкое место. Параллелизм ограничен `SemaphoreSlim(20)` в GptService.
+   7. **`[DisableConcurrentExecution]` НЕ применён** к `DeepAnalysisJob.Run` — он блокирует все вызовы по имени метода (даже с разными tenderId), создавая глобальное узкое место. Параллелизм ограничен `GptRuntime.SemaphoreSlim(20)`.
 
    8. **`forceReanalyze=true`** параметр для UpdateCheckJob. При совпадении нового fingerprint со старым — GPT не вызываем, обновляем только `DeepAnalyzedAt`.
 
    9. **Парсер lot-list 223-ФЗ:** таблица `table.table.mb-0 > tbody > tr:not(.hidden-tr)`. Для 44-ФЗ ea20 синтезируем 1 лот из таблицы объекта закупки на `common-info.html`: ОКПД2, единица, количество, цена за единицу, характеристики, признак нацрежима.
 
-   10. **Официальные метаданные в DeepAnalyze.** `GptService.BuildTenderFactsBlock` добавляет в user-message поля с карточки zakupki (обеспечения, сроки, нацрежим, требования, финансирование). В промпте указано, что эти данные точнее документов при противоречии.
+   10. **Официальные метаданные в DeepAnalyze.** `TenderAnalysisGptService.BuildTenderFactsBlock` добавляет в user-message поля с карточки zakupki (обеспечения, сроки, нацрежим, требования, финансирование). В промпте указано, что эти данные точнее документов при противоречии.
 
    ### Сервисы и Hangfire jobs
 
@@ -517,7 +521,7 @@ SmartTender/
 
    **Jobs:**
    - `DeepAnalysisJob` — on-demand, через `BackgroundJob.Enqueue<>`. 5 ретраев с задержкой 5/15/30/60/120 мин
-   - `DeepAnalysisEnqueueJob` — recurring `*/30 * * * *`, подбирает тендеры `DeepStatus IN (null, 'failed_budget')` + `Profitability >= MinProfitability`, помечает `pending`, enqueue'ит DeepAnalysisJob
+   - `DeepAnalysisEnqueueJob` — recurring `*/30 * * * *`, подбирает тендеры `DeepStatus IN (null, 'failed_budget', 'waiting_customer_stats')` + `Profitability >= MinProfitability`, помечает `pending`, enqueue'ит DeepAnalysisJob
    - `UpdateCheckJob` — recurring `0 * * * *`, проверяет «Обновлено» с common-info, при изменении enqueue'ит `DeepAnalysisJob(force: true)`
    - `LotsParseJob` — recurring `*/10 * * * *`, парсит лоты для тендеров с `LotsParsedAt == null`,
      по завершении проставляет `Tender.LotsParsedAt` (one-shot на тендер, без зацикливания)
@@ -653,7 +657,9 @@ SmartTender/
    ContactEmail, ContactPhone
    IcoCode (string?)                — Идентификационный код заказчика
    ProfileSyncedAt (DateTime)       — когда последний раз дёргали /organization/view
-   ContractsSyncedAt (DateTime?)    — когда последний раз дёргали реестры контрактов/договоров
+   Contracts44SyncedAt (DateTime?)  — когда последний раз успешно проверяли 44-ФЗ реестр
+   Contracts223SyncedAt (DateTime?) — когда последний раз успешно проверяли 223-ФЗ реестр
+   ContractsSyncedAt (DateTime?)    — min(Contracts44SyncedAt, Contracts223SyncedAt), null пока один закон не проверен
    CreatedAt
    ```
 
@@ -889,17 +895,18 @@ SmartTender/
    - Параметры: `Run(string inn, int lawType)` — отдельные job'ы для 44-ФЗ и 223-ФЗ, чтобы сбой одного закона не блокировал второй.
    - Pagination до условий выхода (см. Блок 3)
    - **Дедуп по `(LawType, RegistryNumber)`:** существующие записи обновляем (Stage, FinalPrice, ExecutionEndAt, IsTerminated, LastSyncedAt) — статусы и цены могут меняться
-   - После прохода, если появились новые контракты или изменились агрегатные поля → enqueue `CustomerStatsRecalcJob(customerInn)`
+   - После каждого успешного прохода → enqueue `CustomerStatsRecalcJob(customerInn)` даже при 0 контрактах, чтобы создать `CustomerProfileStats` с `TotalContracts=0`.
+   - **После успешного завершения** двигает `CustomerProfile.Contracts44SyncedAt` или `Contracts223SyncedAt`. Общий `ContractsSyncedAt = min(44, 223)` выставляется только когда оба закона успешно проверены. На transport/structural-ошибке отметка соответствующего закона остаётся старой — координатор подхватит снова.
    - `[DisableConcurrentExecution(timeoutInSeconds: 1800)]`, `[AutomaticRetry(Attempts = 1)]`
    - DelayBetweenRequestsMs = 2000 между HTTP-запросами
 
    **`CustomerContractsRefreshJob.cs`** (recurring, `0 3 * * *` — раз в сутки в 3 ночи):
    - Выбирает активных заказчиков через `ICustomerProfileRepository.GetStaleActiveInnsAsync(staleDays, activityDays, limit)`.
-   - Stale = `ContractsSyncedAt == null` или старее `Customer:ContractsRefreshDays` (default 7).
+   - Stale = `Contracts44SyncedAt == null` или `Contracts223SyncedAt == null`, либо общий `ContractsSyncedAt == null`/старее `Customer:ContractsRefreshDays` (default 7).
    - Активный = заказчик, по которому видели тендеры за `Customer:ContractsRefreshActivityDays` (default 30).
    - Берёт батч `Customer:ContractsRefreshBatchSize` (default 50).
    - На каждый ИНН enqueue'ит две задачи: `CustomerContractsParseJob(inn, 44)` и `(inn, 223)`.
-   - После enqueue двигает `CustomerProfile.ContractsSyncedAt = now`, чтобы coordinator не ставил одного заказчика в очередь повторно каждый день.
+   - **`ContractsSyncedAt` НЕ обновляется** в координаторе — это делает сам `CustomerContractsParseJob` после успешного завершения. Если Parse упал (бан/сеть) — отметка остаётся старой, следующий тик координатора подхватит снова.
    - DI: `AddScoped<CustomerContractsRefreshJob>()`, recurring id `customer-contracts-refresh`.
 
    **`CustomerStatsRecalcJob.cs`** (триггерится после ContractsParseJob):
@@ -925,18 +932,20 @@ SmartTender/
    - **TopOkpdJson:** `GroupBy(OkpdCode).OrderByDescending(Count).Take(5)` — по числу контрактов (характеризует "что заказчик покупает чаще"), не по сумме.
    - **Защита от деления на ноль:** если `TotalContracts == 0` — возвращаем skeleton с нулями и пустыми JSON.
    - **AI-поля не трогаются:** через `ICustomerProfileStatsRepository.UpsertAggregatesAsync` (уже разделён в Блоке 1). AiSummary/ReliabilityScore/RedFlagsJson обновляются отдельно в Блоке 7.
+   - **StatsCompletedAt:** `CustomerStatsRecalcJob` выставляет timestamp только когда у заказчика успешно проверены оба реестра (`Contracts44SyncedAt != null` и `Contracts223SyncedAt != null`) и у всех найденных контрактов есть `DetailsParsedAt`. Пока null — статистика промежуточная, AI-summary и DeepAnalysis её не считают финальным baseline.
 
    **`Jobs/CustomerStatsRecalcJob.cs`** (on-demand):
    - `Run(string customerInn)`, `[DisableConcurrentExecution(60s)]`, `[AutomaticRetry(Attempts = 1)]`.
    - Алгоритм: `GetByInnLightAsync` → `QueryByCustomerInn.ToListAsync()` → `Calculate` → `UpsertAggregatesAsync`. Без HTTP, без LLM.
+   - AI-summary enqueue происходит только если `StatsCompletedAt != null`, чтобы GPT-портрет заказчика не генерировался по неполной статистике.
    - Логирует TotalContracts/AvgSavingsPercent/UniqueSuppliersCount для observability.
 
    **Триггеры (простой подход без debounce):**
-   - `CustomerContractsParseJob.Run` — в конце, если `totalNew > 0`: `BackgroundJob.Enqueue<CustomerStatsRecalcJob>(j => j.Run(customerInn))`.
+   - `CustomerContractsParseJob.Run` — в конце каждого успешного прохода: `BackgroundJob.Enqueue<CustomerStatsRecalcJob>(j => j.Run(customerInn))`.
    - `ContractDetailParseJob.Run` — после батча, по каждому уникальному `CustomerInn` среди обработанных контрактов.
    - Дедуп Hangfire не делает — на шторме обновлений могут наслаиваться recalc'ы, но они idempotent и копеечные (~мс), так что OK. Дебаунс введём если в проде увидим перегруз.
 
-   **Тесты:** 6 unit-тестов на `CustomerStatsCalculator` с синтетическими `List<Contract>` (без EF). Покрывают: empty, single-full, mix SMP+terminated, missing-savings (avg only by non-null), top-suppliers ordering, mix 44+223 в одном агрегате. Итого 24/24 pass.
+   **Тесты:** 6 unit-тестов на `CustomerStatsCalculator` с синтетическими `List<Contract>` (без EF). Покрывают: empty, single-full, mix SMP+terminated, missing-savings (avg only by non-null), top-suppliers ordering, mix 44+223 в одном агрегате.
 
    ### Блок 6 (старый набросок — оставлен для истории)
 
@@ -963,14 +972,14 @@ SmartTender/
 
    Что сделано:
    - `DTOs/CustomerAiSummaryResult.cs` — результат GPT: `Summary`, `ReliabilityScore`, `RedFlags`, `TokensIn`, `TokensOut`, `TokensUsed`.
-   - `GptService.GenerateCustomerAiSummary(profile, stats, recentContracts)`:
-     - использует тот же `OpenAIClient`, `CHAT_MODEL = "openai/gpt-4o-mini"` и общий `SemaphoreSlim(20)`;
+   - `CustomerAiSummaryGptService.GenerateCustomerAiSummary(profile, stats, recentContracts)`:
+     - использует тот же `OpenAIClient`, `GptRuntime.ChatModel = "openai/gpt-4o-mini"` и общий `GptRuntime.SemaphoreSlim(20)`;
      - `ResponseFormat = JsonObject`, `Temperature = 0.4`;
      - user-message содержит компактный JSON: профиль заказчика, агрегаты `CustomerProfileStats`, top suppliers/top okpd, sample последних контрактов (по умолчанию 10);
      - system prompt требует русский JSON без markdown: `{summary, reliabilityScore, redFlags}`;
      - `ReliabilityScore` clamp'ится в диапазон 0..100, usage-токены возвращаются в DTO.
    - `Services/CustomerAiSummaryService.cs`:
-     - thin wrapper над `GptService.GenerateCustomerAiSummary`;
+     - thin wrapper над `CustomerAiSummaryGptService.GenerateCustomerAiSummary`;
      - `ShouldRegenerate(...)` — чистая функция для delta/anomaly-триггера (min contracts, absolute delta, percentage delta, изменение AvgSavingsPercent на N п.п.).
    - `Jobs/CustomerAiSummaryJob.cs`:
      - `Run(Guid customerProfileId)`, `[DisableConcurrentExecution(300s)]`, `[AutomaticRetry(Attempts = 1)]`;
@@ -981,7 +990,7 @@ SmartTender/
      - учитывает токены через `ITokenUsageTracker.RecordUsageAsync(...)`.
    - `CustomerStatsRecalcJob` после `UpsertAggregatesAsync` сравнивает свежую статистику с предыдущей и enqueue'ит `CustomerAiSummaryJob`, если сработал delta/anomaly-trigger.
    - DI: `AddScoped<CustomerAiSummaryService>()`, `AddScoped<CustomerAiSummaryJob>()`.
-   - Тесты: 5 unit-тестов на `CustomerAiSummaryService.ShouldRegenerate` (below-min skip, missing previous summary, small delta skip, large delta, savings anomaly). Итого 29/29 pass.
+   - Тесты: unit-тесты на `CustomerAiSummaryService.ShouldRegenerate` (below-min skip, missing previous summary, small delta skip, incomplete→complete stats, large delta, savings anomaly).
 
    Важно: это **on-demand** AI pipeline, не recurring. Генерация идёт только после пересчёта статистики и только когда данные реально изменились достаточно сильно.
 
@@ -989,7 +998,7 @@ SmartTender/
 
    ### Блок 8 — Интеграция в DeepAnalysis ✅ ВЫПОЛНЕНО (24.05.2026)
 
-   **`GptService.DeepAnalyze` / `BuildTenderFactsBlock`:**
+   **`TenderAnalysisGptService.DeepAnalyze` / `BuildTenderFactsBlock`:**
    - `DeepAnalyze(Tender, documentsText, CustomerProfileStats? customerStats = null)` принимает статистику заказчика как optional контекст.
    - `BuildTenderFactsBlock` теперь дополняет официальные метаданные блоком "**ИСТОРИЯ ЗАКАЗЧИКА**":
    ```
@@ -1007,21 +1016,24 @@ SmartTender/
    КРАТКИЙ ПОРТРЕТ ЗАКАЗЧИКА:
    [CustomerStats.AiSummary]
    ```
-   - Если статистики нет или контрактов 0 — блок явно пишет, что истории пока нет; DeepAnalysis работает по старому пути.
+   - Если статистики ещё нет, `StatsCompletedAt = null`, или у контрактов этого заказчика есть `DetailsParsedAt = null` — DeepAnalysis не стартует для тендеров с валидным `Customer.Inn`: `DeepStatus = waiting_customer_stats`, затем `DeepAnalysisEnqueueJob` подхватывает повторно.
+   - Если статистика собрана, но контрактов 0 — это не штраф: блок явно пишет `unknown/neutral`, а `customerReliability` фиксируется на нейтральных `50/100`.
    - В prompt DeepAnalyze добавлены правила: история заказчика — точные агрегаты, `ReliabilityScore` является главным источником для `customerReliability`, red flags добавлять в risks только если они значимы для подрядчика.
 
    **Изменения в DeepAnalyzeAggregator:**
    - `DeepAnalysisAggregator.ApplyCustomerStats(dto, customerStats)` детерминированно заменяет компонент `profitability.components.customerReliability` на `CustomerStats.ReliabilityScore`, если он есть.
+   - Если `CustomerStats.TotalContracts = 0` и `ReliabilityScore` ещё нет — компонент заменяется на нейтральные `50/100`, чтобы новый/не найденный заказчик не получал автоматический ноль.
    - После этого `FillAggregates` считает `profitability.total`, `competition.total`, `overallScore`, `recommendation` по старой формуле, но вход `customerReliability` теперь точнее.
    - `competition.expectedBidders` получает исторический сигнал через prompt (доля контрактов без снижения, unique suppliers, avg participants если появится), но не override'ится в коде, чтобы не затереть специфику текущего ОКПД/ТЗ.
 
    **`DeepAnalysisJob`:**
+   - До скачивания документов ждёт `CustomerProfileStats.StatsCompletedAt`, завершение detail enrichment (`Contracts.DetailsParsedAt != null`) и проверяет, что `StatsCompletedAt` не старее последнего изменения контрактов. Это экономит S3/GPT и гарантирует, что DeepAnalysis не уйдёт без customer baseline.
    - Перед GPT-вызовом загружает `CustomerProfileStats` по `Tender.Customer.Inn`.
-   - Передаёт stats в `_gpt.DeepAnalyze(tender, documentsText, customerStats)`.
+   - Передаёт stats в `TenderAnalysisGptService.DeepAnalyze(tender, documentsText, customerStats)`.
    - Fingerprint cache теперь учитывает заказчика: cached deep-analysis берётся только для того же ИНН, иначе можно перетащить чужой `customerReliability`.
    - Если `CustomerStats.AiSummaryGeneratedAt` свежее старого cached deep-analysis — cache не используется, чтобы новый customer history context попал в prompt.
 
-   **Тесты:** 2 unit-теста на `DeepAnalysisAggregator.ApplyCustomerStats`: reliabilityScore заменяет GPT-компонент и меняет profitability total; при null stats старый компонент сохраняется. Итого 31/31 pass.
+   **Тесты:** unit-тесты на `DeepAnalysisAggregator.ApplyCustomerStats`: reliabilityScore заменяет GPT-компонент и меняет profitability total; `TotalContracts=0` даёт нейтральные 50; при null stats старый компонент сохраняется. Общий parser/unit раннер: 36/36 pass.
 
    ---
 
@@ -1101,12 +1113,25 @@ SmartTender/
 
    ---
 
-   ### Блок 13 — Free/Pro разделение
+   ### Блок 13 — Free/Pro разделение ✅ ВЫПОЛНЕНО (бэкенд, 24.05.2026)
 
-   - **Free:** видит только Customer базу (Name, Inn, ОКВЭДы) на CustomerScreen, без CustomerStats и AiSummary. Текст "Полный анализ заказчика — в Pro" с CTA на paywall.
-   - **Pro:** полный CustomerScreen + блок "ИСТОРИЯ ЗАКАЗЧИКА" в DeepAnalysis.
-   - На уровне API: `GET /api/customers/{inn}` для Free возвращает только базовые поля, для Pro — со stats.
-   - На уровне DeepAnalysis: `BuildTenderFactsBlock` подкладывает CustomerStats только если запрашивающий — Pro. Free получает упрощённый анализ.
+   **Что сделано на бэке (всё через `PlanLimits.HasActivePro(user)`):**
+   - Чат: Free = 5 сообщений/день (`PlanLimits.FreeDailyChatLimit` + `User.DailyChatCount` + `ChatCountResetAt`). `GptController` 429 при превышении.
+   - PersonalTenderScore: только Pro. Free получает `tender.Scores = null` (см. `TenderService`).
+   - `GET /api/tenders/TendersFeed` и `GET /api/tenders/{id}`: Free получает `TenderScore` со срезанными deep-полями через `TenderController.StripDeepAnalysis` (OverallScore/ScoreBreakdown/Summary/TechnicalRequirements/Risks/RequirementsForBidder/Recommendation/Confidence/DeepStatus/Fingerprint/Tokens обнулены). Остаются: Profitability, Competition, Description.
+   - `POST /api/tenders/{id}/request-reanalysis`: Pro-only (403 `pro_only`) + rate-limit 5/день.
+   - `GET /api/customers/{inn}` (`CustomerController`): Free получает `profile` + `stats=null, statsLocked=true`. Pro — полный `CustomerProfileStats` через `CustomerAnalyticsDTO`.
+   - Профили поиска: лимит `PlanLimits.FreeSearchProfileLimit = 1`, `ProSearchProfileLimit = 10` — `SearchProfileService.CreateProfile` кидает `SearchProfileLimitException`, `SearchController` отдаёт 403 `profile_limit`.
+   - **Регионы:** `PlanLimits.FreeRegionCodesLimit = 1`. `SearchProfileService.UpdateProfile` десериализует `ParsedSearchParams` и кидает `RegionCodesLimitException` если Free пытается сохранить ≥2 региона. `SearchController.UpdateProfile` возвращает 403 `region_limit`.
+   - Уведомления: PRO-only — `SearchProfileService.UpdateProfile` форсирует `NotificationsEnabled = false` для Free даже если DTO пришёл `true`.
+
+   **Что НЕ делаем на бэке:**
+   - **Атрибут `[ProOnly]`** — overhead не оправдан, `PlanLimits.HasActivePro` inline-проверка достаточна (используется в 5 эндпоинтах).
+   - **Разделять DeepAnalysis prompt для Free vs Pro** — DeepAnalysis генерируется один раз batch'ом (`DeepAnalysisJob`), не per-user. `CustomerProfileStats` всегда попадает в prompt; Free просто не видит результирующие deep-поля через `StripDeepAnalysis` на API-возврате. Это правильный split: один анализ — два режима выдачи.
+
+   **Что осталось на Flutter (отдельный заход):**
+   - Paywall-плашки в местах где Free упирается в лимит (создание 2-го профиля, выбор 2-го региона, deep-секции тендера, locked CustomerScreen).
+   - CTA «Оформить Pro» с переходом на paywall-экран (UI зависит от того что выберем — ЮKassa веб или App Store IAP).
 
    ---
 
@@ -1133,15 +1158,386 @@ SmartTender/
    - **Risk:** Расхождение между HTML-парсером и реальной структурой страницы поиска контрактов после рефакторинга zakupki. Mitigation: fixture-тесты + monitoring на `Contract.LastSyncedAt` — если массовый рост `SyncStatus = "failed"`, алерт.
    - **Зависимость:** Этот блок имеет смысл **только после** того как DeepAnalysis работает стабильно (он уже работает с 16.05.2026). Customer Analytics — это **усилитель** DeepAnalysis, не замена.
 
+8.6. **🏗️ Supplier Analytics / Potential Participants — досье поставщиков и вероятные участники (Pro-фича, после стабилизации Customer Analytics)**
+
+   ### Цель и обоснование
+
+   Аналог блока "Заказчики", но со стороны рынка поставщиков. Пользователь должен понимать не только "надёжный ли заказчик", но и **кто может прийти на этот тендер**, насколько сильны эти участники, как часто они выигрывают похожие закупки и до какого снижения цены рынок обычно падает.
+
+   Это конкурентная фича уровня Tenderplan:
+   - на странице тендера: блок "Потенциальные участники" / "Исторические конкуренты";
+   - на карточке поставщика: победы, участия, допуски, среднее снижение, заказчики, ОКПД, регионы, текущие контракты;
+   - в DeepAnalysis: более точный `expectedBidders`, `competition.total`, pricing guidance и риски конкуренции.
+
+   **Важное продуктовое правило:** пока у нас есть только победители из реестра контрактов, блок называем честно — **"Исторические поставщики по похожим закупкам"** или **"Вероятные конкуренты"**. Название **"Потенциальные участники"** используем только после парсинга протоколов, где видны не только победители, но и проигравшие участники/допуски/ценовые предложения.
+
+   ### Источники данных
+
+   **Этап 1 (доступен из текущего pipeline):**
+   - `Contracts.SupplierInn/SupplierName` — победители контрактов;
+   - `Contracts.OkpdCode/OkpdName` — что поставляли;
+   - `Contracts.CustomerInn` — каким заказчикам поставляли;
+   - `Contracts.InitialPrice/FinalPrice/SavingsPercent` — среднее снижение;
+   - `Contracts.Stage/IsTerminated/IsSmp/ExecutionEndAt` — исполнение, СМП, расторжения.
+
+   **Этап 2 (нужен для настоящих "участников"):**
+   - протоколы закупок (`document-info`/документы протоколов) — участники, допуск/отклонение, ценовые предложения, победитель;
+   - результаты процедур на карточке закупки, если ЕИС показывает табличные данные без PDF/XLS;
+   - ЕГРЮЛ/ЕГРИП или карточка организации ЕИС — справочные данные по поставщику;
+   - РНП/жалобы/арбитраж/банковские гарантии — позже, отдельными источниками.
+
+   ### Архитектура — как у Customer Analytics
+
+   ```
+   ContractDetailParseJob → Contract.SupplierInn/SupplierName
+        ↓
+   UpsertSupplierJob (on-demand) → SupplierProfile
+        ↓
+   SupplierContractsBackfillJob / SupplierContractsRefreshJob → история побед поставщика
+        ↓
+   SupplierStatsCalculator → SupplierProfileStats
+        ↓
+   SupplierAiSummaryJob → GPT-портрет поставщика
+        ↓
+   TenderPotentialParticipantsJob → кандидаты для конкретного Tender
+        ↓
+   DeepAnalysisJob использует supplier/participant context
+   ```
+
+   ### Два независимых трека
+
+   **Трек A — "Участник" как сущность и сбор данных.** Это относительно прямолинейная часть: как Customer Analytics, только для поставщиков/участников. Собираем справочник, историю побед, статистику и экран поставщика. В UI можно говорить "Участник", но в БД лучше разделить:
+   - `SupplierProfile` — организация/ИП как субъект рынка;
+   - `TenderParticipant` — факт участия конкретного поставщика в конкретной закупке (появится после протоколов).
+
+   **Трек B — алгоритм потенциальных участников.** Это рискованная часть. Нельзя просто попросить GPT "угадай участников" — будет галлюцинация. Сначала строим детерминированный matching/scoring по фактам, валидируем на истории, показываем результат только при достаточной уверенности. GPT на первом этапе **только объясняет** почему кандидат попал в список, но не принимает решение сам.
+
+   ### Трек A — сущность "Участник" и сбор данных
+
+   #### Блок S1 — Сущности и БД
+
+   - [ ] `SupplierProfile`
+     - `Id`, `Inn` (unique), `Kpp`, `Ogrn`, `Name`, `ShortName`, `LegalForm` (`ООО/ИП/АО/...`), `Address`, `RegisteredAt`;
+     - `OkvedsJson`, `ContactEmail`, `ContactPhone`;
+     - `ProfileSyncedAt`, `ContractsSyncedAt`, `StatsCompletedAt`, `SyncStatus`, `CreatedAt`.
+   - [ ] `SupplierProfileStats` (1:1)
+     - `TotalWins`, `TotalWinValue`, `WinsLast12Months`;
+     - `AvgSavingsPercent`, `AvgContractValue`, `MedianContractValue` (если легко);
+     - `UniqueCustomersCount`, `TopCustomersJson`, `TopOkpdJson`, `TopRegionsJson`;
+     - `SmpContractsCount/Percent`, `TerminatedContractsCount/Percent`, `ActiveContractsCount/Value`;
+     - `AvgExecutionDelayDays` — только если позже появится источник фактического исполнения;
+     - `AiSummary`, `ReliabilityScore`, `RedFlagsJson`, `AiSummaryGeneratedAt`, `CalculatedAt`.
+   - [ ] **Фаза 1 (без протоколов): НЕ персистим `TenderPotentialParticipant`.**
+     Считаем top кандидатов on-demand из уже сохранённых `Contracts` и кэшируем
+     в Redis/memory с TTL (например, 24 часа). Причины:
+     - формула scoring будет меняться по итогам backtesting — старые строки
+       мгновенно протухают, а удалять/пересчитывать миллионы строк дорого;
+     - tenders × top-10 × срок жизни = миллионы строк за полезность, которую
+       можно собрать запросом;
+     - персистенция намекает «мы знаем участников» — это обещание, которого
+       без протоколов нельзя давать.
+   - [ ] **Фаза 2 (с протоколами): вводим `TenderPotentialParticipant`**
+     - `TenderId`, `SupplierProfileId`, `SupplierInn`, `SupplierName`;
+     - `Source` (`contracts_history` / `protocols` / `manual`);
+     - `ParticipationProbability` (0-100), `ExpectedSavingsPercent`, `ExpectedPrice`;
+     - `Reason` — короткое объяснение: "5 побед по ОКПД 43.21 в Москве за 12 мес.";
+     - `MatchedOkpdCode`, `MatchedRegionCode`, `MatchedCustomerInn`;
+     - `CalculatedAt`.
+   - [ ] В будущем (Фаза 2): `TenderParticipant` — фактические участники из протоколов
+     - `TenderId`, `SupplierInn`, `SupplierName`, `Admitted`, `RejectedReason`, `BidPrice`, `Rank`, `IsWinner`, `ProtocolDate`.
+
+   #### Блок S2 — UpsertSupplierJob
+
+   - [ ] Триггер из `ContractDetailParseJob`: когда появился `SupplierInn`, enqueue `UpsertSupplierJob(supplierInn)`.
+   - [ ] Парсер карточки организации/поставщика по ИНН:
+     - сначала переиспользовать `CustomerOrganizationParser`, если ЕИС отдаёт одинаковую структуру для организации;
+     - если структура отличается — вынести общий `OrganizationInfoParser` и thin wrappers `CustomerOrganizationParser`/`SupplierOrganizationParser`.
+   - [ ] `SyncStatus = ok/not_found/blocked`.
+   - [ ] Observability: каждый parser возвращает `ParseResult<SupplierProfile>`, snapshot при structural/semantic failures.
+
+   #### Блок S3 — История побед поставщика
+
+   - [ ] Минимальный путь: строить историю поставщика из уже сохранённых `Contracts`, где `SupplierInn = inn`.
+   - [ ] Backfill: `SupplierContractsBackfillJob` находит поставщиков из `Contracts` без `SupplierProfileStats` и пересчитывает их пачками.
+   - [ ] Refresh: `SupplierContractsRefreshJob` раз в сутки/неделю пересчитывает активных поставщиков, если появились новые контракты.
+   - [ ] Не качать "всю РФ": работаем только с поставщиками, которые реально встречаются в наших тендерах/контрактах.
+   - [ ] **Throttling и batching (обязательно ДО первого прогона на проде).**
+     На текущих объёмах в `Contracts` уже ~50k уникальных `SupplierInn`. Без
+     ограничений Backfill забьёт Hangfire очередь и/или получит бан от ЕИС:
+     - `BatchSize` (config `Supplier:BackfillBatchSize` default 50): coordinator
+       enqueue’ит не более N `UpsertSupplierJob` за тик;
+     - `SemaphoreSlim(2)` на одновременные HTTP к zakupki (как в CustomerJobs);
+     - `DelayBetweenRequestsMs` (default 2000) между страницами;
+     - per-supplier `[DisableConcurrentExecution]` чтобы не дублировать работу;
+     - метрики прогресса по аналогии с заказчиками: `SupplierProfile.ProfileSyncedAt`,
+       `ContractsSyncedAt`, `StatsCompletedAt`, `SyncStatus`. По ним координатор
+       видит, кого ещё не пересчитывали.
+
+   #### Блок S4 — SupplierStatsCalculator
+
+   - [ ] Чистая функция по аналогии с `CustomerStatsCalculator`:
+     ```csharp
+     SupplierProfileStats Calculate(
+         Guid supplierProfileId,
+         IReadOnlyList<Contract> wonContracts,
+         DateTime nowUtc);
+     ```
+   - [ ] Агрегаты:
+     - победы/сумма/средний контракт;
+     - среднее снижение цены;
+     - топ заказчиков;
+     - топ ОКПД;
+     - топ регионов;
+     - доля СМП;
+     - активные/завершённые/расторгнутые контракты.
+   - [ ] `StatsCompletedAt`: только когда профиль поставщика синхронизирован и история побед пересчитана.
+   - [ ] Unit-тесты: empty, single, many customers, top okpd, savings null, terminated/active.
+
+   ### Трек B — алгоритм потенциальных участников
+
+   #### Принципы, чтобы не накосячить
+
+   - [ ] **Не использовать GPT как источник истины.** GPT не выбирает участников из воздуха. Он получает уже рассчитанный список кандидатов + факты и формирует короткое человеческое объяснение.
+   - [ ] **Два режима UI:**
+     - до протоколов: "Исторические поставщики по похожим закупкам";
+     - после протоколов и валидации: "Потенциальные участники (прогноз)".
+   - [ ] **Confidence gate:** если данных мало или top-кандидаты слабые — блок не показываем. Лучше пусто, чем мусор.
+   - [ ] **Backtesting обязателен:** перед продом прогоняем алгоритм на старых завершённых тендерах, где фактические участники/победитель уже известны. Метрика: попал ли победитель/участник в top-5/top-10.
+   - [ ] **Не штрафовать тендер за отсутствие кандидатов.** Отсутствие данных ≠ низкая конкуренция. В DeepAnalysis это должно быть `unknown`, а не "конкурентов нет".
+
+   #### Блок S5 — Candidate Matching v1 (без протоколов, только победители)
+
+   - [ ] `TenderPotentialParticipantsJob` запускается после `HtmlParseJob`/`LotsParseJob`/`DeepAnalysisJob` или отдельным recurring.
+   - [ ] Candidate generation (широкий recall):
+     - поставщики с победами по тому же `OkpdCode`;
+     - поставщики с победами по prefix `OkpdCode` (`43.21.*`, `41.20.*`);
+     - поставщики с победами у этого заказчика;
+     - поставщики с победами в регионе поставки/заказчика;
+     - поставщики с похожим ценовым диапазоном.
+   - [ ] Feature scoring по каждому кандидату. **Каждый xxxScore нормализуется в [0..1].**
+     Без явной нормализации формула не воспроизводится — backtesting будет давать
+     разные результаты от запуска к запуску. Стартовые правила:
+     - `okpdScore`: exact 6-digit match = 1.0; 4-digit prefix = 0.7; 2-digit
+       prefix = 0.4; только текстовая близость без кода = `min(0.3, textScore)`.
+     - `textScore`: Jaccard или cosine по биграммам ключевых слов title/lot/description.
+       Стоп-слова и общие слова («поставка», «оказание услуг», «работы») удалить.
+       0..1 напрямую.
+     - `regionScore`: same region = 1.0; same federal district = 0.6; supplier
+       работает в 3+ регионах = 0.4 (федеральный); иначе 0.
+     - `priceBandScore`: `exp(-|ln(tenderInitialPrice) − ln(supplierMedianFinalPrice)|)`.
+       Если у поставщика < 3 контрактов с FinalPrice — score = 0 (нет базы).
+     - `customerHistoryScore`: `min(1, winsWithThisCustomer / 3)` — инкумбент-бонус
+       насыщается на 3 победах, иначе мы топим в incumbent-bias.
+     - `recentActivityScore`: `winsLast12Months / max(3, totalWins)` — для активных
+       это близко к доле новых побед; для спящих автоматически даёт 0.
+     - `procedureScore`: same lawType+procedureType = 1.0; same lawType = 0.6;
+       другой lawType = 0.2. SMP-флаг как дополнительный 0.1 бонус.
+     - `supplierStrengthScore`: `min(1, totalWinsInOkpd / 10)`, но если доля
+       побед у одного заказчика > 70% — клип сверху до 0.5 (монопольный
+       перекос: поставщик скорее «карманный», чем рыночный).
+     - `negativeSignals`: `negativePenalty` = `0.1 × terminatedContracts/totalContracts
+       + 0.05 × emptyExecutionContracts/totalContracts`, клип в [0..0.3].
+   - [ ] Жёсткие cutoffs ДО feature scoring (исключают кандидата целиком, а не штрафуют):
+     - последняя победа > 24 месяцев назад → дроп;
+     - `procurementMethod = SingleSupplier` у tender → не показываем блок (нет конкуренции);
+     - у поставщика < 3 контрактов всего → дроп (нет базы для прогноза).
+   - [ ] Начальная формула без ML:
+     ```text
+     rawScore =
+       0.30 * okpdScore +
+       0.15 * textScore +
+       0.15 * regionScore +
+       0.15 * priceBandScore +
+       0.10 * customerHistoryScore +
+       0.10 * recentActivityScore +
+       0.05 * procedureScore -
+       negativePenalty
+     ```
+     Потом нормализуем в `ParticipationProbability = 0..100`.
+   - [ ] `ExpectedSavingsPercent`:
+     - медиана снижения поставщика по похожим контрактам;
+     - fallback: медиана по ОКПД+региону;
+     - fallback: медиана по заказчику;
+     - если данных мало — null, а не выдуманное число.
+   - [ ] `ExpectedPrice = InitialPrice * (1 - ExpectedSavingsPercent/100)` только если есть `InitialPrice` и confidence достаточный.
+   - [ ] `Reason` формируется из top-фичей, не из фантазии:
+     - "4 победы по ОКПД 43.21 в Москве за 18 мес.";
+     - "2 контракта у этого заказчика";
+     - "среднее снижение по похожим контрактам 12%".
+   - [ ] Show/hide thresholds:
+     - показывать блок только если есть минимум 3 кандидата с `ParticipationProbability >= 60`;
+     - top-1 должен иметь score хотя бы 70 или сильный customer/okpd match;
+     - если суммарно меньше 5 похожих исторических контрактов — блок скрыть.
+   - [ ] Хранить top-10/top-20 кандидатов на тендер, чтобы не раздувать БД.
+
+   #### Блок S6 — Backtesting и калибровка алгоритма
+
+   - [ ] Собрать выборку завершённых тендеров, где известен победитель (`Contract.TenderRegNumber → Tender.ExternalId`).
+   - [ ] Для каждого такого тендера симулировать "на дату публикации":
+     - использовать только контракты/победы, которые существовали до `Tender.PublishedAt`;
+     - не подглядывать в будущий победивший контракт.
+   - [ ] Метрики качества:
+     - `winnerInTop5`, `winnerInTop10`;
+     - `avgRankOfWinner`;
+     - **`newcomerRecall`** — доля тендеров, где победитель НЕ был в топ-3 побед
+       у этого заказчика, но попал в top-5 кандидатов. Защищает от incumbent-bias:
+       тривиальная стратегия «всегда показывай 5 победителей у заказчика» завалит
+       эту метрику, а winnerInTop5 при этом будет фейково высокой.
+     - **`incumbentLift`** — отношение `winnerInTop5` нашего алгоритма к baseline
+       «топ-5 побед у этого заказчика». Если lift < 1.2× — алгоритм не нужен,
+       baseline и так работает. Если 1.2–1.5× — есть смысл, но скромно. > 1.5× —
+       алгоритм даёт реальную ценность поверх инкумбентов.
+     - coverage: для какого процента тендеров алгоритм вообще решился показать блок;
+     - precision-like ручная проверка top-5 на 50-100 тендерах.
+   - [ ] Подбирать веса/thresholds по backtesting, а не на глаз.
+   - [ ] Если качество слабое — оставить фичу в режиме "Исторические поставщики", не выпускать как "Потенциальные участники".
+
+   #### Блок S7 — Протоколы и фактические участники (настоящая версия фичи)
+
+   - [ ] Найти стабильные источники участников:
+     - HTML-таблицы результатов, если есть;
+     - PDF/DOCX/XLS протоколы из `DocumentLinksParseJob`;
+     - Excel-протоколы — парсить структурно; PDF/DOCX — через `DocumentTextExtractor` + правила/LLM только если надо.
+   - [ ] `TenderParticipantsParseJob`:
+     - парсит участников по конкретному тендеру;
+     - сохраняет `TenderParticipant[]`;
+     - помечает `ParticipantsParsedAt`.
+   - [ ] После появления фактических участников пересчитать:
+     - supplier stats: `Participations`, `Admissions`, `WinRate`, `AvgBidSavings`;
+     - tender competition stats: реальное число участников/допущенных.
+   - [ ] Только после этого можно уверенно называть блок **"Потенциальные участники"**.
+
+   #### Блок S8 — AI-портрет поставщика
+
+   - [ ] `SupplierAiSummaryGptService` — отдельный GPT-сервис, не раздувать `GptService`.
+   - [ ] `SupplierAiSummaryJob`:
+     - запускается только при `SupplierStats.StatsCompletedAt != null`;
+     - delta-trigger как у заказчиков: новые победы/участия, изменение win-rate/savings, red flags;
+     - бюджет guard, min data threshold.
+   - [ ] **Общий `AiSummaryRegenerationPolicy` (Core) между customer и supplier.**
+     `CustomerAiSummaryService.ShouldRegenerate` уже описывает delta-trigger:
+     min contracts, delta absolute, delta percentage inverse, savings anomaly
+     threshold. Вместо копипасты этой логики в supplier, выносим в общий
+     сервис/интерфейс:
+     ```csharp
+     public interface IAiSummaryRegenerationPolicy<TStats>
+     {
+         bool ShouldRegenerate(TStats current, TStats? previous,
+             AiSummaryThresholds thresholds);
+     }
+     ```
+     Свойства, по которым считается delta, передаём через accessor-функции
+     или базовый интерфейс `IBaselineStats { int TotalCount; decimal? AvgSavingsPercent; }`.
+     Конфиг-ключи тоже общие: `Customer:AiSummary*` и `Supplier:AiSummary*`
+     биндятся в один `AiSummaryThresholds`. Это закрывает риск 3 копипаст
+     (customer / supplier / в будущем — product / region) ещё до того, как
+     они появятся.
+   - [ ] Prompt:
+     - не делать юридических утверждений без фактов;
+     - выделять специализацию, типичный чек, регионы, заказчиков, стиль снижения цены;
+     - если данных мало — прямо писать "данных недостаточно".
+
+   #### Блок S9 — AI-объяснение кандидатов
+
+   - [ ] `PotentialParticipantsExplanationService` или метод внутри отдельного `SupplierCompetitionGptService`.
+   - [ ] Вход: top candidates + structured facts (`featureScores`, `matchedContracts`, `supplierStats`), не сырой произвольный текст.
+   - [ ] Выход:
+     - 1 короткое предложение на кандидата;
+     - общий вывод по конкуренции;
+     - `confidenceLabel`: `low/medium/high`.
+   - [ ] Жёсткие правила prompt:
+     - не добавлять фактов, которых нет во входных данных;
+     - не писать "точно участвует";
+     - формулировать вероятностно: "похож на вероятного участника", "исторически часто выигрывал похожее";
+     - если confidence low — честно сказать "данных недостаточно".
+   - [ ] **Programmatic anti-hallucination check (обязательно перед показом ответа).**
+     Проверять prompt'ом нельзя — нужно проверять кодом:
+     - все имена/ИНН в ответе должны дословно (или через нормализацию case+пробелы)
+       присутствовать во входных `matchedContracts` / `supplierStats`;
+     - все числа (% снижения, число побед, года) должны совпадать с входными
+       в пределах ±1 по последней значащей цифре или быть `~`-форматированными
+       («около 12%»);
+     - запрещённые формулировки regex'ом: «гаранти», «точно участ», «обязательно
+       выигра», «надёжный поставщик» — если попало, отбрасываем ответ.
+     При фейле check'а — fallback на шаблонный reason из top-фичей, GPT-ответ не
+     показываем. Логируем как `gpt.hallucination_rejected` в parser-health, чтобы
+     отслеживать частоту срабатывания.
+   - [ ] **Gate на включение GPT-объяснения.** GPT подключаем только когда:
+     - первый релиз (Фаза 1) — БЕЗ GPT, только шаблонный reason из top-фичей;
+     - после backtesting (S6) с `winnerInTop10 ≥ 60%` и `incumbentLift ≥ 1.3` —
+       можно включать GPT-объяснение поверх шаблонного reason;
+     - если метрики просели после релиза — откатываем на шаблон без GPT.
+
+   #### Блок S10 — Интеграция в DeepAnalysis
+
+   - [ ] В `TenderAnalysisGptService.BuildTenderFactsBlock` добавить компактный блок:
+     ```
+     ВЕРОЯТНЫЕ КОНКУРЕНТЫ:
+     - ООО "..." — 7 похожих побед, среднее снижение 12%, Москва/МО, вероятность 78%
+     - ИП "..." — 4 похожих побед, среднее снижение 21%, часто работает с этим заказчиком
+     ```
+   - [ ] DeepAnalysis правила:
+     - не превращать список кандидатов в абсолютную истину;
+     - использовать как сигнал для `competition.expectedBidders`, `competition.total`, pricing/risk comments;
+     - если данных мало — competition не штрафовать автоматически.
+   - [ ] Детерминированный post-processing:
+     - если есть 5+ сильных кандидатов — поднять competition signal;
+     - если кандидатов нет, но stats incomplete — не делать вывод "конкуренции нет".
+
+   #### Блок S11 — API + Flutter
+
+   - [ ] Backend:
+     - `GET /api/suppliers/{inn}` → профиль + stats + AI summary;
+     - `GET /api/tenders/{id}/potential-participants` → top candidates;
+     - Free: locked/teaser, Pro: полный список.
+   - [ ] Flutter:
+     - на `TenderScreen`: секция "Вероятные участники" после документов/перед AI-анализом;
+     - карточка участника: имя, вероятность, среднее снижение, ожидаемая цена, причина попадания;
+     - клик → `SupplierScreen`;
+     - `SupplierScreen`: как `CustomerScreen`, но метрики поставщика (победы, участия, допуски, win-rate, avg savings, топ заказчики/ОКПД/регионы).
+   - [ ] UI-copy:
+     - этап 1: "Исторические поставщики по похожим закупкам";
+     - этап 2 после протоколов: "Потенциальные участники (прогноз)".
+
+   #### Блок S12 — Free/Pro и бюджет
+
+   - [ ] Free:
+     - видит teaser: "Найдено N вероятных участников";
+     - без имён/деталей или top-1 без статистики (решить на paywall этапе).
+   - [ ] Pro:
+     - полный список кандидатов;
+     - SupplierScreen;
+     - supplier context в DeepAnalysis.
+   - [ ] GPT-бюджет:
+     - первый этап candidate matching без GPT;
+     - GPT только для supplier summary и только после накопления достаточных данных;
+     - reuse/caching как у CustomerAiSummary.
+
+   ### Риски и ограничения
+
+   - **Победители ≠ участники:** без протоколов мы видим только тех, кто выиграл, а не всех кто ходил. Поэтому на этапе 1 формулировка должна быть осторожной.
+   - **ОКПД слишком широкий:** prefix match может давать шум. Нужны price band + регион + заказчик + текстовые признаки.
+   - **223-ФЗ неполный:** supplier/participant data может отсутствовать; UI должен показывать "недостаточно данных", а не нули.
+   - **Rate-limiting ЕИС:** supplier backfill должен быть on-demand и batch-limited.
+   - **Юридическая аккуратность:** не писать "аффилирован", "конфликтный", "серый" без официального источника.
+
+   ### Минимальный полезный MVP этой фичи
+
+   - [ ] `SupplierProfile` + `SupplierProfileStats`
+   - [ ] stats из уже сохранённых `Contracts`
+   - [ ] `TenderPotentialParticipantsJob` на основе похожих побед
+   - [ ] Pro-only блок на `TenderScreen`: top-5 исторических поставщиков
+   - [ ] Без протоколов, без AI-предсказания участия, без SupplierAiSummary на первом шаге
+
 9. **💎 Разделение фич Free / Pro в коде (после MVP)**
 
    Поля `User.IsPro` и `User.ProExpiresAt` уже есть в БД. Нужно:
-   - [ ] Хелпер `IsUserPro(User u)` — проверяет `IsPro && ProExpiresAt > now`.
-   - [ ] Атрибут/фильтр `[ProOnly]` для эндпоинтов и в API возвращать 403 `{error: "pro_only"}` если юзер не Pro.
-   - [ ] **Deep Analysis — только для Pro.** `GET /api/tenders/{id}` для Free должен возвращать только базовые поля (Title, Customer, Price, Profitability, Competition, Description). Для Pro — полный TenderScore с Summary, OverallScore, ScoreBreakdown, Risks, RequirementsForBidder.
-   - [ ] **Лимиты профилей.** Free = 1 профиль, Pro = 10. Проверка в `SearchProfileService.CreateProfile`.
+   - [x] Хелпер `IsUserPro(User u)` — `PlanLimits.HasActivePro(user)` проверяет `IsPro && ProExpiresAt > now`.
+   - [-] Атрибут `[ProOnly]` — решили не делать, inline `PlanLimits.HasActivePro` достаточен.
+   - [x] **Deep Analysis — только для Pro.** `TenderController.StripDeepAnalysis` обрезает deep-поля для Free на `GET /api/tenders/{id}` и `TendersFeed`.
+   - [x] **Лимиты профилей.** Free = 1, Pro = 10. `SearchProfileService.CreateProfile` + `SearchProfileLimitException` → 403 `profile_limit`.
    - [x] **Чат-лимит.** Free = 5 сообщений/день (`PlanLimits.FreeDailyChatLimit`, `DailyChatCount` + `ChatCountResetAt`), Pro — без лимита. Реализовано в `GptController`.
-   - [ ] **Регионы.** Free = только 1 регион в `regionCodes`. Pro — без лимита.
+   - [x] **Регионы.** Free = 1 регион (`PlanLimits.FreeRegionCodesLimit`), Pro — без лимита. `SearchProfileService.UpdateProfile` + `RegionCodesLimitException` → 403 `region_limit`.
    - [x] **Персональный scoring (`PersonalTenderScore`)** — только для Pro. Free получает `Scores = null`.
    - [x] **Принудительный reanalysis** — `POST /api/tenders/{id}/request-reanalysis` доступен только Pro + rate-limit 5/день.
    - [ ] На фронте: paywall-плашки в местах где Free упирается в лимит, с CTA «Оформить Pro».
@@ -1211,7 +1607,8 @@ SmartTender/
 - [ ] Endpoint `POST /api/search/{id}/toggle-notifications`
 - [ ] `IsUserPro(user)` хелпер + проверки в endpoints
 - [ ] 44-ФЗ ea615 шаблон страницы (`EnrichFrom44_ea615` или универсализация селекторов)
-- [ ] OpenAI models → config вместо константы: вынести `CHAT_MODEL` из `GptService` в `appsettings.json`. Лучше сразу раздельно: `OpenAI:FastScoringModel`, `OpenAI:ChatModel`, `OpenAI:DeepAnalysisModel`, `OpenAI:CustomerSummaryModel`, чтобы позже перейти на GPT-5.x без правки кода и держать дорогую модель только на DeepAnalysis/CustomerSummary.
+- [ ] **Multi-customer tenders:** в ЕИС одна закупка может иметь несколько заказчиков (пример: карточка показывает "Несколько заказчиков" и отдельные блоки по каждому заказчику с ценой/ИКЗ/планом-графиком/местом поставки). Сейчас модель упрощает до `Tender.Customer` = один заказчик. Перед продакшн-масштабированием добавить `TenderCustomers[]`/`TenderCustomer` с ролями (`Customer`, `Organizer`, `AuthorizedBody`), долей начальной цены/обеспечений, ИКЗ, планом-графиком и местом поставки. Для обратной совместимости оставить основной `Tender.Customer`, но DeepAnalysis и Customer Analytics должны учитывать multi-customer, чтобы не приписывать всю сумму первому заказчику.
+- [ ] OpenAI models → config вместо константы: вынести `GptRuntime.ChatModel` в `appsettings.json`. Лучше сразу раздельно: `OpenAI:FastScoringModel`, `OpenAI:ChatModel`, `OpenAI:DeepAnalysisModel`, `OpenAI:CustomerSummaryModel`, чтобы позже перейти на GPT-5.x без правки кода и держать дорогую модель только на DeepAnalysis/CustomerSummary.
 - [ ] **Промпт `DeepAnalyze` — финальная вычитка перед продакшн-масштабированием.** Часть проблем уже закрыта: агрегаты считаются в C# через `DeepAnalysisAggregator`, official metadata добавлены в user-message, промпт уточнён про конкуренцию/нацрежим/обеспечения. Исторический сигнал 14.05.2026: первые 4 анализа сходились к `OverallScore=75`; это стало причиной переноса формулы из GPT в код. Всё равно нужен прогон на ~20 реальных тендерах разных типов (мелкая поставка, крупная стройка, услуги, узкая ниша), сбор повторяющихся семантических косяков и точечная правка промпта до широкого запуска. После релиза любая правка промпта = переанализ тендеров = деньги.
 
 ### 🟡 Технический долг

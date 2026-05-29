@@ -25,14 +25,14 @@ namespace TenderAI.API.Controllers
         };
 
         private readonly TenderService _tenderService;
-        private readonly GptService _gptService;
+        private readonly TenderChatGptService _gptService;
         private readonly ISearchRepository _searchRepository;
         private readonly IUserRepository _userRepository;
         private readonly IPersonalScoreRepository _personalScoreRepository;
 
         public GptController(
             TenderService tenderService,
-            GptService gptService,
+            TenderChatGptService gptService,
             ISearchRepository searchRepository,
             IUserRepository userRepository,
             IPersonalScoreRepository personalScoreRepository)

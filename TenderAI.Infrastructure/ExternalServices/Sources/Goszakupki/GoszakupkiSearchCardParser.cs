@@ -174,8 +174,7 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
             return null;
         }
 
-        private static string CleanText(string raw) =>
-            Regex.Replace(HtmlEntity.DeEntitize(raw).Trim(), @"\s+", " ");
+        private static string CleanText(string raw) => GoszakupkiText.Clean(raw);
 
         private static decimal? ParsePriceText(string raw)
         {

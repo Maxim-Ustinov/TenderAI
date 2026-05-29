@@ -46,6 +46,20 @@ namespace TenderAI.Core.Entities
         // что история контрактов уже загружена.
         public DateTime? ContractsSyncedAt { get; set; }
 
+        // Отдельные отметки по реестрам. ContractsSyncedAt считается готовым
+        // только когда оба закона успешно прошли хотя бы раз.
+        public DateTime? Contracts44SyncedAt { get; set; }
+        public DateTime? Contracts223SyncedAt { get; set; }
+
+        // Статус последней попытки парсинга реестра по конкретному закону:
+        // null — ещё не пробовали, "ok" — успешно (SyncedAt должен быть выставлен),
+        // "parse_error" — структурная/семантическая ошибка парсера. Нужно, чтобы
+        // permanent semantic-fail одного из реестров не блокировал StatsCompletedAt
+        // и AI-summary навсегда: CustomerStatsRecalcJob трактует "parse_error" как
+        // "по этому закону данных не будет" и считает закон baseline-готовым.
+        public string? Contracts44SyncStatus { get; set; }
+        public string? Contracts223SyncStatus { get; set; }
+
         // not_found | blocked | ok — для graceful degradation при бане/опечатке.
         public string? SyncStatus { get; set; }
 

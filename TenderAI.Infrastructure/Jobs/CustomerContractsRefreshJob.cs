@@ -39,18 +39,13 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
-            var now = DateTime.UtcNow;
+            // Только enqueue — отметку ContractsSyncedAt двигает сам Parse job
+            // в успешном пути. Если Parse упал (бан/сеть) — отметка остаётся
+            // старой, и следующий тик координатора подхватит снова.
             foreach (var inn in inns)
             {
                 BackgroundJob.Enqueue<CustomerContractsParseJob>(j => j.Run(inn, 44));
                 BackgroundJob.Enqueue<CustomerContractsParseJob>(j => j.Run(inn, 223));
-
-                var profile = await _profiles.GetByInnLightAsync(inn);
-                if (profile != null)
-                {
-                    profile.ContractsSyncedAt = now;
-                    await _profiles.UpdateAsync(profile);
-                }
             }
 
             _logger.LogInformation(

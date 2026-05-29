@@ -28,6 +28,11 @@ namespace TenderAI.Infrastructure.Repositories
             return _db.Users.FirstOrDefault(u => u.Id == userId);
         }
 
+        public Task<User?> GetByIdAsync(Guid userId)
+        {
+            return _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+        }
+
         public void Update(User user)
         {
             _db.Users.Update(user);

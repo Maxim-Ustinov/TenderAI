@@ -55,5 +55,43 @@ namespace TenderAI.Infrastructure.ExternalServices
                 return PushResult.Failed;
             }
         }
+
+        public async Task<PushResult> SendForceLogoutAsync(string token)
+        {
+            if (FirebaseApp.DefaultInstance == null)
+            {
+                _log.LogDebug("PushSender: Firebase not initialized — force-logout push skipped");
+                return PushResult.Failed;
+            }
+
+            // Data-only message: без Notification (никакого баннера у юзера).
+            // Android Priority.High и iOS ContentAvailable=true — чтобы силент
+            // push доставлялся даже когда приложение убито/в фоне.
+            var message = new Message
+            {
+                Token = token,
+                Data = new Dictionary<string, string> { ["type"] = "force_logout" },
+                Android = new AndroidConfig { Priority = Priority.High },
+                Apns = new ApnsConfig { Aps = new Aps { ContentAvailable = true } }
+            };
+
+            try
+            {
+                await FirebaseMessaging.DefaultInstance.SendAsync(message);
+                return PushResult.Sent;
+            }
+            catch (FirebaseMessagingException ex) when (
+                ex.MessagingErrorCode == MessagingErrorCode.Unregistered
+                || ex.MessagingErrorCode == MessagingErrorCode.InvalidArgument)
+            {
+                _log.LogInformation("PushSender: force-logout token dead (code={Code})", ex.MessagingErrorCode);
+                return PushResult.InvalidToken;
+            }
+            catch (Exception ex)
+            {
+                _log.LogWarning(ex, "PushSender: force-logout send failed");
+                return PushResult.Failed;
+            }
+        }
     }
 }

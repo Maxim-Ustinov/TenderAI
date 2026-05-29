@@ -6,9 +6,9 @@ namespace TenderAI.Infrastructure.Services
 {
     public class CustomerAiSummaryService
     {
-        private readonly GptService _gpt;
+        private readonly CustomerAiSummaryGptService _gpt;
 
-        public CustomerAiSummaryService(GptService gpt)
+        public CustomerAiSummaryService(CustomerAiSummaryGptService gpt)
         {
             _gpt = gpt;
         }
@@ -32,6 +32,8 @@ namespace TenderAI.Infrastructure.Services
             if (currentStats.TotalContracts < minContracts)
                 return false;
             if (previousStats == null || string.IsNullOrWhiteSpace(previousStats.AiSummary))
+                return true;
+            if (currentStats.StatsCompletedAt.HasValue && !previousStats.StatsCompletedAt.HasValue)
                 return true;
 
             var delta = currentStats.TotalContracts - previousStats.AiSummaryBasedOnContractCount;

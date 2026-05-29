@@ -14,13 +14,21 @@ var tests = new (string Name, Action Run)[]
     ("223-ФЗ common-info: core fields", HtmlParserFixtureTests.EnrichTender223ExtractsCoreFields),
     ("223-ФЗ lot-list: lots and compact classifiers", HtmlParserFixtureTests.ExtractLots223CompactsClassifierDescriptions),
     ("223-ФЗ documents: document links", HtmlParserFixtureTests.ExtractDocumentLinks223ExtractsFiles),
+    ("customer organization links: agencyId and organizationCode", HtmlParserFixtureTests.ExtractOrganizationLinksSupportsBothUrlShapes),
+    ("customer organization parser: split combined INN/KPP text", HtmlParserFixtureTests.CustomerOrganizationParserSplitsCombinedInnKpp),
     ("parse coverage: tender flags", HtmlParserFixtureTests.ParseCoverageDetectsFilledFields),
     ("44-ФЗ contracts list: parse cards", Contracts44ListFixtureTests.ParseSearchPage_ExtractsCards),
     ("44-ФЗ contracts list: tretyakov fixture", Contracts44ListFixtureTests.ParseSearchPage_Tretyakov),
     ("44-ФЗ contracts list: termination flag", Contracts44ListFixtureTests.IsTerminatedComputedFromStage),
+    ("44-ФЗ contracts list: empty search is success", Contracts44ListFixtureTests.EmptySearch_ReturnsSuccessWithNoContracts),
+    ("44-ФЗ contracts list: no-results phrase is success", Contracts44ListFixtureTests.NoResultsPhrase_ReturnsSuccessWithNoContracts),
+    ("44-ФЗ contracts list: non-empty total without cards is structural fail", Contracts44ListFixtureTests.NonEmptyTotalWithoutCards_StructuralFailure),
     ("223-ФЗ contracts list: parse cards", Contracts223ListFixtureTests.ParseSearchPage_ExtractsCards),
     ("223-ФЗ contracts list: extracts SourceInternalId", Contracts223ListFixtureTests.ParseSearchPage_ExtractsSourceInternalId),
     ("223-ФЗ contracts list: rzd fixture", Contracts223ListFixtureTests.ParseSearchPage_Rzd),
+    ("223-ФЗ contracts list: empty search is success", Contracts223ListFixtureTests.EmptySearch_ReturnsSuccessWithNoContracts),
+    ("223-ФЗ contracts list: no-results phrase is success", Contracts223ListFixtureTests.NoResultsPhrase_ReturnsSuccessWithNoContracts),
+    ("223-ФЗ contracts list: non-empty total without cards is structural fail", Contracts223ListFixtureTests.NonEmptyTotalWithoutCards_StructuralFailure),
     ("44-ФЗ detail: common-info supplier and tender ref", Contract44DetailFixtureTests.ParseCommonInfo_ExtractsSupplierAndTender),
     ("44-ФЗ detail: payment-info okpd", Contract44DetailFixtureTests.ParsePaymentInfo_ExtractsOkpd),
     ("223-ФЗ detail: contract-info parses safely", Contract223DetailFixtureTests.ParseContractInfo_LenientOnMissingFields),
@@ -34,9 +42,11 @@ var tests = new (string Name, Action Run)[]
     ("ai summary trigger: below min contracts skips", CustomerAiSummaryTriggerTests.BelowMinContracts_Skips),
     ("ai summary trigger: missing previous summary generates", CustomerAiSummaryTriggerTests.MissingPreviousSummary_Generates),
     ("ai summary trigger: small delta skips", CustomerAiSummaryTriggerTests.SmallDelta_Skips),
+    ("ai summary trigger: completed stats generates", CustomerAiSummaryTriggerTests.CompletedStats_Generates),
     ("ai summary trigger: large delta generates", CustomerAiSummaryTriggerTests.LargeDelta_Generates),
     ("ai summary trigger: savings anomaly generates", CustomerAiSummaryTriggerTests.SavingsAnomaly_Generates),
     ("deep analysis aggregator: customer reliability from stats", DeepAnalysisAggregatorTests.CustomerReliability_UsesStatsScore),
+    ("deep analysis aggregator: zero-contract stats are neutral", DeepAnalysisAggregatorTests.ZeroContractsStats_AreNeutral),
     ("deep analysis aggregator: no stats keeps gpt component", DeepAnalysisAggregatorTests.NoStats_KeepsGptComponent),
 };
 
@@ -80,6 +90,9 @@ internal static class HtmlParserFixtureTests
 
         Check.Equal("77", tender.RegionCode, "RegionCode");
         Check.Equal("РОССИЙСКИЙ ИНСТИТУТ ТЕАТРАЛЬНОГО ИСКУССТВА - ГИТИС", tender.Customer?.Organization, "Customer.Organization");
+        Check.Equal("7703011490", tender.Customer?.Inn, "Customer.Inn");
+        Check.Equal("770301001", tender.Customer?.Kpp, "Customer.Kpp");
+        Check.Equal("1027700180380", tender.Customer?.Ogrn, "Customer.Ogrn");
         Check.Equal("contracts@gitis.net", tender.Customer?.Email, "Customer.Email");
         Check.Equal("7-495-1376931", tender.Customer?.PhoneNumber, "Customer.PhoneNumber");
         Check.Equal("Петров П. П.", tender.Customer?.ResponsiblePerson, "Customer.ResponsiblePerson");
@@ -165,6 +178,9 @@ internal static class HtmlParserFixtureTests
 
         Check.Equal("77", tender.RegionCode, "RegionCode");
         Check.Equal("ГОСУДАРСТВЕННОЕ АВТОНОМНОЕ УЧРЕЖДЕНИЕ ГОРОДА МОСКВЫ", tender.Customer?.Organization, "Customer.Organization");
+        Check.Equal("7700000001", tender.Customer?.Inn, "Customer.Inn");
+        Check.Equal("770001001", tender.Customer?.Kpp, "Customer.Kpp");
+        Check.Equal("1027700000001", tender.Customer?.Ogrn, "Customer.Ogrn");
         Check.Equal("ivanov@example.ru", tender.Customer?.Email, "Customer.Email");
         Check.Equal("Иванов И. И.", tender.Customer?.ResponsiblePerson, "Customer.ResponsiblePerson");
         Check.Equal("Закупка одежды", tender.Title, "Title");
@@ -198,6 +214,42 @@ internal static class HtmlParserFixtureTests
         Check.Equal("Документация по закупке", links[0].Section, "DocumentLinks[0].Section");
         Check.Equal("Информационная карта.docx", links[0].FileName, "DocumentLinks[0].FileName");
         Check.StartsWith("https://zakupki.gov.ru/", links[0].Url, "DocumentLinks[0].Url");
+    }
+
+    public static void ExtractOrganizationLinksSupportsBothUrlShapes()
+    {
+        var parser = new CustomerOrganizationParser();
+        var links = parser.ExtractOrganizationInfoUrls("""
+            <a href="/epz/organization/view/info.html?organizationCode=05073000005">44</a>
+            <a href="/epz/organization/view223/info.html?agencyId=7613">223</a>
+            """);
+
+        Check.Equal(2, links.Count, "OrganizationLinks.Count");
+        Check.True(links.Any(l => l.Contains("organizationCode=05073000005")), "organizationCode link");
+        Check.True(links.Any(l => l.Contains("agencyId=7613")), "agencyId link");
+    }
+
+    public static void CustomerOrganizationParserSplitsCombinedInnKpp()
+    {
+        var parser = new CustomerOrganizationParser();
+        var result = parser.ParseInfoPage("""
+            <html><body>
+                <section>
+                    <span>Полное наименование</span>
+                    <span>ТЕСТОВЫЙ ЗАКАЗЧИК</span>
+                </section>
+                <section>
+                    <span>ИНН</span>
+                    <span>3122008570 КПП 312201001 ОГРН 1023100000000</span>
+                </section>
+            </body></html>
+            """,
+            "https://zakupki.gov.ru/epz/organization/view/info.html?organizationCode=000",
+            expectedInn: null);
+
+        Check.Equal("3122008570", result.Item?.Inn, "CustomerProfile.Inn");
+        Check.Equal("312201001", result.Item?.Kpp, "CustomerProfile.Kpp");
+        Check.Equal("1023100000000", result.Item?.Ogrn, "CustomerProfile.Ogrn");
     }
 
     public static void ParseCoverageDetectsFilledFields()
@@ -310,6 +362,64 @@ internal static class Contracts44ListFixtureTests
             "IsTerminated matches Stage prefix");
     }
 
+    public static void EmptySearch_ReturnsSuccessWithNoContracts()
+    {
+        const string html = """
+            <html><body>
+              <div class="search-results__total">0 записей</div>
+            </body></html>
+            """;
+
+        var result = Parser.ParseSearchPage(
+            html,
+            Contracts44ListParser.BuildSearchUrl(MosZhilNiiInn),
+            MosZhilNiiInn);
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal(0, result.Item!.Count, "contracts.Count");
+    }
+
+    public static void NoResultsPhrase_ReturnsSuccessWithNoContracts()
+    {
+        // Карточек нет, total-блока нет, но есть фраза «не найдены» — это
+        // легитимная пустая выдача, а не structural-сломанный DOM.
+        const string html = """
+            <html><body>
+              <p>По заданным параметрам результаты не найдены</p>
+            </body></html>
+            """;
+
+        var result = Parser.ParseSearchPage(
+            html,
+            Contracts44ListParser.BuildSearchUrl(MosZhilNiiInn),
+            MosZhilNiiInn);
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal(0, result.Item!.Count, "contracts.Count");
+    }
+
+    public static void NonEmptyTotalWithoutCards_StructuralFailure()
+    {
+        // Регрессионный страж: total говорит, что записи есть, а карточек
+        // нет — это сломанный DOM, и empty-детектор НЕ должен глотать это
+        // молча.
+        const string html = """
+            <html><body>
+              <div class="search-results__total">10 записей</div>
+            </body></html>
+            """;
+
+        var result = Parser.ParseSearchPage(
+            html,
+            Contracts44ListParser.BuildSearchUrl(MosZhilNiiInn),
+            MosZhilNiiInn);
+
+        Check.True(!result.Success, "result.Success == false");
+        Check.Equal(ParseFailureCategory.Structural, result.FailureCategory, "FailureCategory");
+    }
+
     private static string ReadFixture(string name)
         => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "contracts", name));
 }
@@ -367,6 +477,59 @@ internal static class Contracts223ListFixtureTests
         Check.True(result.Item.All(c => c.CustomerInn == RzdInn), "all CustomerInn match");
         Check.True(result.Item.All(c => !string.IsNullOrWhiteSpace(c.SourceInternalId)),
             "all RZD cards must have SourceInternalId");
+    }
+
+    public static void EmptySearch_ReturnsSuccessWithNoContracts()
+    {
+        const string html = """
+            <html><body>
+              <div class="search-results__total">0 записей</div>
+            </body></html>
+            """;
+
+        var result = Parser.ParseSearchPage(
+            html,
+            Contracts223ListParser.BuildSearchUrl(ArcticInn),
+            ArcticInn);
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal(0, result.Item!.Count, "contracts.Count");
+    }
+
+    public static void NoResultsPhrase_ReturnsSuccessWithNoContracts()
+    {
+        const string html = """
+            <html><body>
+              <p>По заданным параметрам результаты не найдены</p>
+            </body></html>
+            """;
+
+        var result = Parser.ParseSearchPage(
+            html,
+            Contracts223ListParser.BuildSearchUrl(ArcticInn),
+            ArcticInn);
+
+        Check.True(result.Success, "result.Success");
+        Check.NotNull(result.Item, "result.Item");
+        Check.Equal(0, result.Item!.Count, "contracts.Count");
+    }
+
+    public static void NonEmptyTotalWithoutCards_StructuralFailure()
+    {
+        const string html = """
+            <html><body>
+              <div class="search-results__total">1 234 записей</div>
+            </body></html>
+            """;
+
+        var result = Parser.ParseSearchPage(
+            html,
+            Contracts223ListParser.BuildSearchUrl(ArcticInn),
+            ArcticInn);
+
+        Check.True(!result.Success, "result.Success == false");
+        Check.Equal(ParseFailureCategory.Structural, result.FailureCategory, "FailureCategory");
     }
 
     private static string ReadFixture(string name)
@@ -660,6 +823,24 @@ internal static class CustomerAiSummaryTriggerTests
         Check.True(!should, "small delta should skip");
     }
 
+    public static void CompletedStats_Generates()
+    {
+        var previous = Stats(total: 1000, basedOn: 1000, summary: "готово", avgSavings: 10m);
+        previous.StatsCompletedAt = null;
+        var current = Stats(total: 1000, basedOn: 0, summary: null, avgSavings: 10m);
+        current.StatsCompletedAt = DateTime.UtcNow;
+
+        var should = CustomerAiSummaryService.ShouldRegenerate(
+            current,
+            previous,
+            minContracts: 5,
+            deltaMinAbsolute: 20,
+            deltaPercentageInverse: 20,
+            anomalyThreshold: 5m);
+
+        Check.True(should, "completed stats should generate");
+    }
+
     public static void LargeDelta_Generates()
     {
         var previous = Stats(total: 100, basedOn: 100, summary: "готово", avgSavings: 10m);
@@ -745,6 +926,25 @@ internal static class DeepAnalysisAggregatorTests
             "customerReliability unchanged");
         // 60*0.45 + 45*0.30 + 70*0.25 = 58
         Check.Equal(58, dto.Scores.Profitability.Total, "Profitability total without customer stats");
+    }
+
+    public static void ZeroContractsStats_AreNeutral()
+    {
+        var dto = NewDeepAnalysisDto(customerReliability: 12);
+        var stats = new CustomerProfileStats
+        {
+            CustomerProfileId = Guid.NewGuid(),
+            TotalContracts = 0
+        };
+
+        DeepAnalysisAggregator.ApplyCustomerStats(dto, stats);
+        DeepAnalysisAggregator.FillAggregates(dto);
+
+        var component = dto.Scores!.Profitability!.Components!["customerReliability"];
+        Check.Equal(50, component.Score, "customerReliability neutral score");
+        Check.Contains("не негативный сигнал", component.Reasoning, "customerReliability neutral reasoning");
+        // 60*0.45 + 50*0.30 + 70*0.25 = 59.5 → 60
+        Check.Equal(60, dto.Scores.Profitability.Total, "Profitability total with neutral customer stats");
     }
 
     private static DeepAnalysisDTO NewDeepAnalysisDto(int customerReliability)

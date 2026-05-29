@@ -9,19 +9,37 @@ namespace TenderAI.Infrastructure.ExternalServices
     {
         public static void ApplyCustomerStats(DeepAnalysisDTO dto, CustomerProfileStats? stats)
         {
-            if (stats?.ReliabilityScore is not int reliabilityScore)
+            if (stats == null)
                 return;
 
             if (dto.Scores?.Profitability?.Components == null)
                 return;
 
+            int reliabilityScore;
+            string reasoning;
+            if (stats.ReliabilityScore is int score)
+            {
+                reliabilityScore = score;
+                reasoning = "Заменено точной историей заказчика: "
+                    + $"{stats.TotalContracts} контрактов, "
+                    + $"расторгнутых {stats.TerminatedContractsPercent:0.##}%, "
+                    + $"уникальных поставщиков {stats.UniqueSuppliersCount}.";
+            }
+            else if (stats.TotalContracts == 0)
+            {
+                reliabilityScore = 50;
+                reasoning = "История контрактов по этому заказчику не найдена. "
+                    + "Это неизвестность, а не негативный сигнал, поэтому компонент оставлен нейтральным.";
+            }
+            else
+            {
+                return;
+            }
+
             dto.Scores.Profitability.Components["customerReliability"] = new ComponentScoreDTO
             {
                 Score = Math.Clamp(reliabilityScore, 0, 100),
-                Reasoning = "Заменено точной историей заказчика: "
-                    + $"{stats.TotalContracts} контрактов, "
-                    + $"расторгнутых {stats.TerminatedContractsPercent:0.##}%, "
-                    + $"уникальных поставщиков {stats.UniqueSuppliersCount}."
+                Reasoning = reasoning
             };
         }
 

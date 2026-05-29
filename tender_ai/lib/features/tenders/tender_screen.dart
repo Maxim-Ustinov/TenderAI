@@ -2727,7 +2727,13 @@ class _LotCard extends StatelessWidget {
               child: Column(
                 children: [
                   if (lot.unit != null && lot.unit!.isNotEmpty)
-                    _LotItemRow(label: 'Единица измерения', value: lot.unit!),
+                    _LotItemRow(
+                      label: 'Единица измерения',
+                      value: lot.unit!,
+                      // unit может быть длинным («тысяча квадратных метров…»),
+                      // числовые поля ниже короткие — оставляем их row’ом.
+                      forceStack: true,
+                    ),
                   if (lot.quantity != null)
                     _LotItemRow(
                       label: 'Количество',
@@ -2765,40 +2771,72 @@ class _LotItemRow extends StatelessWidget {
     required this.label,
     required this.value,
     this.accent = false,
+    this.forceStack = false,
   });
   final String label;
   final String value;
   final bool accent;
+  // true — лейбл и значение всегда в две строки (lebel сверху, value снизу).
+  // Используем для полей, у которых value может быть длинным текстом (unit,
+  // описания ОКПД и т.д.). Числовые поля (цена, количество) — оставляем row.
+  final bool forceStack;
 
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final labelStyle = TextStyle(
+      fontFamily: 'Manrope',
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+      color: p.inkDim,
+    );
+    final valueStyle = TextStyle(
+      fontFamily: 'Manrope',
+      fontSize: 13,
+      fontWeight: accent ? FontWeight.w800 : FontWeight.w600,
+      color: accent ? p.accent : p.ink,
+      height: 1.3,
+    );
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'Manrope',
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: p.inkDim,
-              ),
+      child: forceStack
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: labelStyle),
+                const SizedBox(height: 3),
+                Text(
+                  value,
+                  maxLines: 6,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: true,
+                  style: valueStyle,
+                ),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: labelStyle,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: valueStyle,
+                  ),
+                ),
+              ],
             ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 13,
-              fontWeight: accent ? FontWeight.w800 : FontWeight.w600,
-              color: accent ? p.accent : p.ink,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

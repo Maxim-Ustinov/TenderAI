@@ -64,5 +64,11 @@ namespace TenderAI.Core.Entities
 
         // Когда числовые поля пересчитывались последний раз.
         public DateTime CalculatedAt { get; set; }
+
+        // Когда статистика стала полной для текущего набора контрактов:
+        // реестры контрактов успешно синхронизированы и у всех найденных
+        // Contract проставлен DetailsParsedAt. Пока null — AI не должен
+        // использовать эти агрегаты как финальный baseline.
+        public DateTime? StatsCompletedAt { get; set; }
     }
 }

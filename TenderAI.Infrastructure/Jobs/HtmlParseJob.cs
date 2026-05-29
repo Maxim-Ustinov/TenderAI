@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
+using TenderAI.Core.Utils;
 using TenderAI.Infrastructure.Database;
 using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
@@ -16,6 +17,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly AppDbContext _db;
         private readonly HttpClient _httpClient;
         private readonly GoszakupkiParser _htmlParser;
+        private readonly CustomerOrganizationParser _customerOrganizationParser;
         private readonly IRawHtmlStore _rawHtmlStore;
         private readonly IParserHealthMonitor _parserHealth;
         private readonly IParserHtmlSnapshotStore _parserSnapshots;
@@ -25,6 +27,7 @@ namespace TenderAI.Infrastructure.Jobs
             AppDbContext db,
             HttpClient httpClient,
             GoszakupkiParser htmlParser,
+            CustomerOrganizationParser customerOrganizationParser,
             IRawHtmlStore rawHtmlStore,
             IParserHealthMonitor parserHealth,
             IParserHtmlSnapshotStore parserSnapshots)
@@ -33,12 +36,14 @@ namespace TenderAI.Infrastructure.Jobs
             _db = db;
             _httpClient = httpClient;
             _htmlParser = htmlParser;
+            _customerOrganizationParser = customerOrganizationParser;
             _rawHtmlStore = rawHtmlStore;
             _parserHealth = parserHealth;
             _parserSnapshots = parserSnapshots;
         }
 
         [DisableConcurrentExecution(timeoutInSeconds: 600)]
+        [AutomaticRetry(Attempts = 1, OnAttemptsExceeded = AttemptsExceededAction.Delete)]
         public async Task Run()
         {
             var cutoff = DateTime.UtcNow.AddDays(-2);
@@ -46,6 +51,8 @@ namespace TenderAI.Infrastructure.Jobs
                 .Where(t => t.Url != null
                      && t.PublishedAt > cutoff
                      && (t.Customer == null
+                         || t.Customer.Inn == null
+                         || t.Customer.Inn == ""
                          || t.Customer.Email == null
                          || t.Customer.PhoneNumber == null
                          || t.RegionCode == null
@@ -60,14 +67,28 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
+            _logger.LogInformation(
+                "HtmlParseJob: picked {Count} tenders for HTML enrichment; missingInn={MissingInn}",
+                tenders.Count,
+                tenders.Count(t => string.IsNullOrWhiteSpace(t.Customer?.Inn)));
+
             int parsed = 0;
             var coverage = new ParseCoverageCounter();
             var customerInnsToSync = new HashSet<string>();
+            var parsedTenders = new List<Tender>();
+            var index = 0;
             foreach (var tender in tenders)
             {
+                index++;
                 string html;
                 try
                 {
+                    _logger.LogInformation(
+                        "HtmlParseJob: fetching {Index}/{Total} tender {ExternalId} ({Url})",
+                        index,
+                        tenders.Count,
+                        tender.ExternalId,
+                        tender.Url);
                     html = await _httpClient.GetStringAsync(tender.Url);
                 }
                 catch (Exception e)
@@ -108,10 +129,22 @@ namespace TenderAI.Infrastructure.Jobs
                 try
                 {
                     _htmlParser.EnrichTender(tender, html);
-                    if (!string.IsNullOrWhiteSpace(tender.Customer?.Inn))
-                        customerInnsToSync.Add(tender.Customer.Inn);
+                    if (string.IsNullOrWhiteSpace(tender.Customer?.Inn))
+                        await TryFillCustomerFromOrganizationPage(tender, html);
+
+                    var customerInn = tender.Customer?.Inn;
+                    if (InnUtil.IsValid(customerInn))
+                        customerInnsToSync.Add(customerInn!);
+
+                    _logger.LogInformation(
+                        "HtmlParseJob: enriched {Index}/{Total} tender {ExternalId}; customerInn={CustomerInn}",
+                        index,
+                        tenders.Count,
+                        tender.ExternalId,
+                        string.IsNullOrWhiteSpace(tender.Customer?.Inn) ? "<missing>" : tender.Customer.Inn);
 
                     parsed++;
+                    parsedTenders.Add(tender);
                     var tenderCoverage = ParseCoverage.FromTender(tender);
                     coverage.Add(tenderCoverage);
                     var result = BuildCoverageResult(tender, tenderCoverage);
@@ -186,7 +219,21 @@ namespace TenderAI.Infrastructure.Jobs
                 await Task.Delay(500);
             }
 
-            await _db.SaveChangesAsync();
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException e)
+            {
+                _logger.LogWarning(e,
+                    "HtmlParseJob: concurrent update detected. Falling back to direct Customer tax-id backfill.");
+                var recovered = await BackfillCustomerTaxIdsAsync(parsedTenders);
+                if (recovered == 0) return;
+
+                _logger.LogInformation(
+                    "HtmlParseJob: recovered {Recovered} Customer tax ids after concurrency conflict",
+                    recovered);
+            }
             foreach (var inn in customerInnsToSync)
                 BackgroundJob.Enqueue<UpsertCustomerJob>(j => j.Run(inn));
 
@@ -207,6 +254,59 @@ namespace TenderAI.Infrastructure.Jobs
                 coverage.ContactsFound,
                 coverage.Total,
                 ParseCoverage.Percent(coverage.ContactsFound, coverage.Total));
+        }
+
+        private async Task<int> BackfillCustomerTaxIdsAsync(IEnumerable<Tender> tenders)
+        {
+            var recovered = 0;
+            foreach (var tender in tenders)
+            {
+                if (string.IsNullOrWhiteSpace(tender.Customer?.Inn)) continue;
+
+                recovered += await _db.Database.ExecuteSqlInterpolatedAsync($@"
+                    update ""Tenders""
+                    set ""Customer_Inn"" = {tender.Customer.Inn},
+                        ""Customer_Kpp"" = {tender.Customer.Kpp},
+                        ""Customer_Ogrn"" = {tender.Customer.Ogrn}
+                    where ""Id"" = {tender.Id}
+                      and (""Customer_Inn"" is null or ""Customer_Inn"" = '')");
+            }
+
+            return recovered;
+        }
+
+        private async Task TryFillCustomerFromOrganizationPage(Tender tender, string tenderHtml)
+        {
+            var orgUrl = _customerOrganizationParser
+                .ExtractOrganizationInfoUrls(tenderHtml)
+                .FirstOrDefault();
+            if (orgUrl == null) return;
+
+            try
+            {
+                _logger.LogInformation(
+                    "HtmlParseJob: fetching organization card for tender {ExternalId} ({Url})",
+                    tender.ExternalId,
+                    orgUrl);
+
+                var html = await _httpClient.GetStringAsync(orgUrl);
+                var result = _customerOrganizationParser.ParseInfoPage(html, orgUrl, expectedInn: null);
+                _parserHealth.Report(result);
+
+                if (result.Item == null || !result.Success)
+                    return;
+
+                tender.Customer ??= new Customer();
+                tender.Customer.Inn ??= result.Item.Inn;
+                tender.Customer.Kpp ??= result.Item.Kpp;
+                tender.Customer.Ogrn ??= result.Item.Ogrn;
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning(e,
+                    "HtmlParseJob: failed to fetch organization card for tender {ExternalId}",
+                    tender.ExternalId);
+            }
         }
 
         private static ParseResult<Tender> BuildCoverageResult(Tender tender, TenderParseCoverage coverage)
@@ -231,17 +331,16 @@ namespace TenderAI.Infrastructure.Jobs
             AddMissingIssue(result, "Customer", coverage.CustomerFound);
             AddMissingIssue(result, "Deadline", coverage.DeadlineFound);
             AddMissingIssue(result, "Contacts", coverage.ContactsFound);
-
             return result;
-        }
 
-        private static void AddMissingIssue(ParseResult<Tender> result, string field, bool found)
-        {
-            if (found) return;
-            result.AddIssue(
-                $"{field} was not extracted from tender details page",
-                field,
-                ParseIssueSeverity.Warning);
+            static void AddMissingIssue(ParseResult<Tender> result, string field, bool found)
+            {
+                if (found) return;
+                result.AddIssue(
+                    $"{field} was not extracted from tender detail page",
+                    field: field,
+                    severity: ParseIssueSeverity.Warning);
+            }
         }
     }
 }

@@ -143,6 +143,14 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // Android сам показывает notification-пуши в фоне. Handler нужен, чтобы
   // Firebase Messaging корректно поднял background isolate.
   await Firebase.initializeApp();
+
+  // Single-session force-logout. Само приложение может быть в background или
+  // killed — чистим storage прямо здесь, и при следующем открытии пользователь
+  // окажется на /login. Если push не дойдёт по любой причине, страховка —
+  // TokenVersion check на бэке вернёт 401 на первом же запросе.
+  if (message.data['type'] == 'force_logout') {
+    await TokenStorage().clearSession();
+  }
 }
 
 void main() async {
@@ -182,6 +190,7 @@ class MyApp extends StatelessWidget {
       valueListenable: themeNotifier,
       builder: (context, themeMode, child) {
         return MaterialApp.router(
+          debugShowCheckedModeBanner: false,
           routerConfig: router,
           scaffoldMessengerKey: scaffoldMessengerKey,
           title: 'TenderAI',

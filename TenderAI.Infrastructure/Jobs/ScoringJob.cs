@@ -11,9 +11,9 @@ namespace TenderAI.Infrastructure.Jobs
     {
         private readonly ILogger<ScoringJob> _logger;
         private readonly AppDbContext _db;
-        private readonly GptService _gptService;
+        private readonly TenderAnalysisGptService _gptService;
 
-        public ScoringJob(ILogger<ScoringJob> logger, AppDbContext db, GptService gptService)
+        public ScoringJob(ILogger<ScoringJob> logger, AppDbContext db, TenderAnalysisGptService gptService)
         {
             _logger = logger;
             _db = db;

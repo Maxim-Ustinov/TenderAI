@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Core.DTOs;
@@ -18,6 +19,20 @@ namespace TenderAI.Core.Services
 
         public int Limit { get; }
         public bool IsPro { get; }
+    }
+
+    // Free-юзер пытается сохранить профиль с несколькими regionCodes.
+    // Симметрично SearchProfileLimitException, но отдельный тип, чтобы
+    // SearchController вернул понятный код и сообщение.
+    public class RegionCodesLimitException : Exception
+    {
+        public RegionCodesLimitException(int limit)
+            : base($"Выбор нескольких регионов доступен только для PRO-статуса (лимит Free — {limit}).")
+        {
+            Limit = limit;
+        }
+
+        public int Limit { get; }
     }
 
     public class SearchProfileService
@@ -89,7 +104,11 @@ namespace TenderAI.Core.Services
             var user = _userRepository.GetById(userId);
             var hasActivePro = PlanLimits.HasActivePro(user);
             profile.Name = profileDTO.Name ?? profile.Name;
-            profile.ParsedParams = profileDTO.ParsedParams ?? profile.ParsedParams;
+            if (profileDTO.ParsedParams != null)
+            {
+                EnforceRegionCodesLimit(profileDTO.ParsedParams, hasActivePro);
+                profile.ParsedParams = profileDTO.ParsedParams;
+            }
             // Уведомления трогаем ТОЛЬКО если поле пришло в DTO — иначе у PRO-юзера
             // настройка сбрасывалась бы при любом редактировании профиля (смена
             // имени/фильтров). Для Free принудительно false — это PRO-фича.
@@ -105,6 +124,28 @@ namespace TenderAI.Core.Services
                 profile.NotificationsEnabled = enabled;
             }
             return _searchRepository.Update(profile);
+        }
+
+        // Парсит JSON ParsedSearchParams и кидает RegionCodesLimitException,
+        // если Free-юзер пытается сохранить больше регионов, чем FreeRegionCodesLimit.
+        // На невалидном JSON молча пропускаем — пусть остальной пайплайн валидации
+        // решает что с ним делать.
+        private static void EnforceRegionCodesLimit(string parsedParamsJson, bool hasActivePro)
+        {
+            if (hasActivePro) return;
+            ParsedSearchParams? parsed;
+            try
+            {
+                parsed = JsonSerializer.Deserialize<ParsedSearchParams>(
+                    parsedParamsJson,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch
+            {
+                return;
+            }
+            if (parsed?.RegionCodes != null && parsed.RegionCodes.Count > PlanLimits.FreeRegionCodesLimit)
+                throw new RegionCodesLimitException(PlanLimits.FreeRegionCodesLimit);
         }
     }
 }

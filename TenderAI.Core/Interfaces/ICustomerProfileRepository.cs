@@ -12,10 +12,20 @@ namespace TenderAI.Core.Interfaces
         Task<CustomerProfile?> GetByInnLightAsync(string inn);
 
         Task AddAsync(CustomerProfile profile);
-        Task UpdateAsync(CustomerProfile profile);
+
+        // Точечные апдейты вместо full-entity Update: каждый job пишет ТОЛЬКО свои
+        // колонки, поэтому параллельные UpsertCustomerJob и CustomerContractsParseJob
+        // (у них разные Hangfire-локи → могут идти одновременно по одному ИНН) не
+        // затирают изменения друг друга (lost update).
+        //
+        // Identity-поля профиля (имя/адрес/ОКВЭД/контакты/статус) — пишет UpsertCustomerJob.
+        Task UpdateProfileFieldsAsync(CustomerProfile profile);
+        // Sync-поля контрактов одного закона + общий ContractsSyncedAt — пишет CustomerContractsParseJob.
+        Task UpdateContractsSyncAsync(string inn, int lawType, DateTime lawSyncedAt, string lawStatus, DateTime? contractsSyncedAt);
 
         // Список ИНН заказчиков, чья история контрактов устарела
-        // (ContractsSyncedAt == null или < now - days) — для
+        // (44/223 ещё не синхронизированы, ContractsSyncedAt == null
+        // или < now - days) — для
         // CustomerContractsRefreshJob. Только активные: те, по которым мы
         // видели новые тендеры за последние 30 дней.
         Task<List<string>> GetStaleActiveInnsAsync(int staleDays, int activityDays, int limit);

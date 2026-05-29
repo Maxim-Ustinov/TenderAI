@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:tender_ai/core/api/api_client.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/services/tender_service.dart';
+import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/features/tenders/tender_screen.dart';
 import 'package:tender_ai/main.dart';
 
@@ -70,7 +72,35 @@ class PushService {
       unawaited(_openTenderFromMessage(message));
     });
 
-    FirebaseMessaging.onMessage.listen(_showForegroundNotification);
+    FirebaseMessaging.onMessage.listen((message) {
+      if (message.data['type'] == 'force_logout') {
+        unawaited(_handleForceLogout());
+        return;
+      }
+      _showForegroundNotification(message);
+    });
+  }
+
+  // Single-session: бэк прислал силент push, потому что юзер залогинился на
+  // другом устройстве. Чистим storage, тостим, редиректим на /login.
+  // Background-кейс (app убит/свернут) обрабатывает firebaseMessagingBackgroundHandler
+  // в main.dart — только clearSession; редирект случится при следующем открытии.
+  Future<void> _handleForceLogout() async {
+    await TokenStorage().clearSession();
+
+    final ctx = navigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+
+    final messenger = scaffoldMessengerKey.currentState;
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      const SnackBar(
+        content: Text('Вы вошли в аккаунт на другом устройстве. Сессия завершена.'),
+        duration: Duration(seconds: 3),
+      ),
+    );
+
+    ctx.go('/login');
   }
 
   Future<void> _handleInitialMessageOnce() async {

@@ -217,8 +217,7 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 out var d) ? d : null;
         }
 
-        private static string CleanText(string raw)
-            => Regex.Replace(HtmlEntity.DeEntitize(raw).Replace(' ', ' ').Trim(), @"\s+", " ");
+        private static string CleanText(string raw) => GoszakupkiText.Clean(raw);
 
         private static string Normalize(string raw)
             => CleanText(raw).Replace("ё", "е", StringComparison.OrdinalIgnoreCase);

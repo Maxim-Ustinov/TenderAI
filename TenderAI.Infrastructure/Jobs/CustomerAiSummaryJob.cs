@@ -67,6 +67,14 @@ namespace TenderAI.Infrastructure.Jobs
             }
 
             var stats = profile.Stats;
+            if (!stats.StatsCompletedAt.HasValue)
+            {
+                _logger.LogDebug(
+                    "CustomerAiSummaryJob: skip {Inn}, stats collection is not complete",
+                    profile.Inn);
+                return;
+            }
+
             if (stats.TotalContracts < minContracts)
             {
                 _logger.LogDebug(
@@ -106,11 +114,22 @@ namespace TenderAI.Infrastructure.Jobs
                     $"CustomerAiSummaryJob: GPT returned empty summary for {profile.Inn}");
             }
 
-            var total = result.TokensUsed ?? ((result.TokensIn ?? 0) + (result.TokensOut ?? 0));
-            var tokensIn = result.TokensIn ?? (int)(total * 0.35);
-            var tokensOut = result.TokensOut ?? (total - tokensIn);
-            if (tokensIn > 0 || tokensOut > 0)
+            // Учёт токенов только когда OpenAI реально вернул usage. Угадывать
+            // split input/output без него — попадание мимо счёта в рублях
+            // (input/output тарифицируются по разной ставке у proxyapi).
+            var tokensIn = result.TokensIn ?? 0;
+            var tokensOut = result.TokensOut ?? 0;
+            var total = result.TokensUsed ?? (tokensIn + tokensOut);
+            if (result.TokensIn.HasValue || result.TokensOut.HasValue)
+            {
                 await _usageTracker.RecordUsageAsync(tokensIn, tokensOut);
+            }
+            else
+            {
+                _logger.LogWarning(
+                    "CustomerAiSummaryJob: OpenAI usage missing for {Inn} — not recording tokens",
+                    profile.Inn);
+            }
 
             await _statsRepository.UpdateAiSummaryAsync(
                 profile.Id,

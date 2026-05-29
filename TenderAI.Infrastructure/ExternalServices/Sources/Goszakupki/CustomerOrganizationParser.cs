@@ -26,7 +26,8 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 .SelectNodes("//a[@href]")
                 ?.Select(a => a.GetAttributeValue("href", ""))
                 .Where(h => h.Contains("/epz/organization/view", StringComparison.OrdinalIgnoreCase)
-                            && h.Contains("agencyId=", StringComparison.OrdinalIgnoreCase))
+                            && (h.Contains("agencyId=", StringComparison.OrdinalIgnoreCase)
+                                || h.Contains("organizationCode=", StringComparison.OrdinalIgnoreCase)))
                 .Select(ToAbsoluteUrl)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -34,23 +35,24 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
             return links ?? [];
         }
 
-        public ParseResult<CustomerProfile> ParseInfoPage(string html, string sourceUrl, string expectedInn)
+        public ParseResult<CustomerProfile> ParseInfoPage(string html, string sourceUrl, string? expectedInn)
         {
             var doc = new HtmlDocument();
             doc.LoadHtml(html);
+            var normalizedExpectedInn = NormalizeTaxId(expectedInn, 10, 12);
 
             var profile = new CustomerProfile
             {
                 Id = Guid.NewGuid(),
-                Inn = expectedInn,
+                Inn = normalizedExpectedInn ?? "",
                 CreatedAt = DateTime.UtcNow,
                 ProfileSyncedAt = DateTime.UtcNow,
                 SyncStatus = "ok"
             };
 
-            profile.Inn = NormalizeDigits(FindValue(doc, "ИНН") ?? expectedInn) ?? expectedInn;
-            profile.Kpp = NormalizeDigits(FindValue(doc, "КПП"));
-            profile.Ogrn = NormalizeDigits(FindValue(doc, "ОГРН"));
+            profile.Inn = NormalizeTaxId(FindValue(doc, "ИНН"), 10, 12) ?? normalizedExpectedInn ?? "";
+            profile.Kpp = NormalizeTaxId(FindValue(doc, "КПП"), 9);
+            profile.Ogrn = NormalizeTaxId(FindValue(doc, "ОГРН"), 13, 15);
             profile.Name = FindValue(doc,
                 "Полное наименование",
                 "Полное наименование организации",
@@ -98,12 +100,13 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
             Mark(result, "Okveds", !string.IsNullOrWhiteSpace(profile.OkvedsJson));
             Mark(result, "IcoCodes", !string.IsNullOrWhiteSpace(profile.IcoCodesJson));
 
-            if (!string.Equals(profile.Inn, expectedInn, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(normalizedExpectedInn)
+                && !string.Equals(profile.Inn, normalizedExpectedInn, StringComparison.OrdinalIgnoreCase))
             {
                 result.Success = false;
                 result.FailureCategory = ParseFailureCategory.Semantic;
                 result.AddIssue(
-                    $"Parsed INN '{profile.Inn}' differs from expected '{expectedInn}'",
+                    $"Parsed INN '{profile.Inn}' differs from expected '{normalizedExpectedInn}'",
                     "Inn",
                     ParseIssueSeverity.Error);
             }
@@ -324,6 +327,35 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
             return string.IsNullOrWhiteSpace(digits) ? null : digits;
         }
 
+        private static string? NormalizeTaxId(string? value, params int[] allowedLengths)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+
+            var groups = Regex.Matches(value, @"\d+")
+                .Select(m => m.Value)
+                .ToList();
+            var exactGroup = groups.FirstOrDefault(g => allowedLengths.Contains(g.Length));
+            if (exactGroup != null) return exactGroup;
+
+            var digits = Regex.Replace(value, @"\D+", "");
+            if (allowedLengths.Contains(digits.Length))
+                return string.IsNullOrWhiteSpace(digits) ? null : digits;
+
+            if (digits.Length == 19)
+            {
+                if (allowedLengths.Contains(10)) return digits[..10];
+                if (allowedLengths.Contains(9)) return digits[10..];
+            }
+
+            if (digits.Length == 21)
+            {
+                if (allowedLengths.Contains(12)) return digits[..12];
+                if (allowedLengths.Contains(9)) return digits[12..];
+            }
+
+            return null;
+        }
+
         private static string? ToJson(List<string> values)
         {
             return values.Count == 0 ? null : JsonSerializer.Serialize(values);
@@ -336,10 +368,7 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
             return "https://zakupki.gov.ru" + (href.StartsWith('/') ? href : "/" + href);
         }
 
-        private static string CleanText(string raw)
-        {
-            return Regex.Replace(HtmlEntity.DeEntitize(raw).Replace('\u00a0', ' ').Trim(), @"\s+", " ");
-        }
+        private static string CleanText(string raw) => GoszakupkiText.Clean(raw);
 
         private static string Normalize(string raw)
         {

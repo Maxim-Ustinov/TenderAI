@@ -25,10 +25,9 @@ class _CustomerScreenState extends State<CustomerScreen> {
 
   String _formatMoney(double? value) {
     if (value == null) return '—';
-    final str = value.toStringAsFixed(0).replaceAllMapped(
-          RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-          (m) => '${m[1]} ',
-        );
+    final str = value
+        .toStringAsFixed(0)
+        .replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]} ');
     return '$str ₽';
   }
 
@@ -48,10 +47,14 @@ class _CustomerScreenState extends State<CustomerScreen> {
           builder: (context, snapshot) {
             return CustomScrollView(
               slivers: [
-                SliverToBoxAdapter(child: _Header(onBack: () => Navigator.pop(context))),
+                SliverToBoxAdapter(
+                  child: _Header(onBack: () => Navigator.pop(context)),
+                ),
                 if (snapshot.connectionState != ConnectionState.done)
                   SliverFillRemaining(
-                    child: Center(child: CircularProgressIndicator(color: p.accent)),
+                    child: Center(
+                      child: CircularProgressIndicator(color: p.accent),
+                    ),
                   )
                 else if (snapshot.hasError)
                   SliverFillRemaining(child: _ErrorState(error: snapshot.error))
@@ -89,13 +92,22 @@ class _CustomerScreenState extends State<CustomerScreen> {
             _Metric('Сумма', _formatMoney(stats.totalContractsValue)),
             _Metric('Снижение', _formatPct(stats.avgSavingsPercent)),
             _Metric('Поставщиков', stats.uniqueSuppliersCount.toString()),
-            _Metric('Без снижения', _formatPct(stats.contractsWithoutSavingsPercent)),
-            _Metric('Расторгнуты', _formatPct(stats.terminatedContractsPercent)),
+            _Metric(
+              'Без снижения',
+              _formatPct(stats.contractsWithoutSavingsPercent),
+            ),
+            _Metric(
+              'Расторгнуты',
+              _formatPct(stats.terminatedContractsPercent),
+            ),
           ],
         ),
         const SizedBox(height: 14),
         if (stats.topSuppliers.isNotEmpty)
-          _TopSuppliersCard(items: stats.topSuppliers, formatMoney: _formatMoney),
+          _TopSuppliersCard(
+            items: stats.topSuppliers,
+            formatMoney: _formatMoney,
+          ),
         if (stats.topSuppliers.isNotEmpty) const SizedBox(height: 14),
         if (stats.topOkpd.isNotEmpty)
           _TopOkpdCard(items: stats.topOkpd, formatMoney: _formatMoney),
@@ -216,7 +228,10 @@ class _ProfileCard extends StatelessWidget {
             Wrap(
               spacing: 6,
               runSpacing: 6,
-              children: profile.okveds.take(4).map((o) => _Chip(text: o)).toList(),
+              children: profile.okveds
+                  .take(4)
+                  .map((o) => _Chip(text: o))
+                  .toList(),
             ),
           ],
         ],
@@ -281,7 +296,11 @@ class _AiSummaryCard extends StatelessWidget {
             for (final flag in stats.redFlags)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: _InfoRow(icon: Icons.warning_amber_rounded, text: flag, color: p.orange),
+                child: _InfoRow(
+                  icon: Icons.warning_amber_rounded,
+                  text: flag,
+                  color: p.orange,
+                ),
               ),
           ],
         ],
@@ -305,7 +324,7 @@ class _MetricsGrid extends StatelessWidget {
         crossAxisCount: 2,
         crossAxisSpacing: 10,
         mainAxisSpacing: 10,
-        childAspectRatio: 2.65,
+        mainAxisExtent: 88,
       ),
       itemBuilder: (context, i) => _MetricTile(metric: items[i]),
     );
@@ -320,11 +339,11 @@ class _MetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final valueFontSize = _valueFontSize(metric.value);
     return _Card(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(
             metric.label,
@@ -337,21 +356,34 @@ class _MetricTile extends StatelessWidget {
               color: p.inkDim,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            metric.value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontFamily: 'Manrope',
-              fontSize: 17,
-              fontWeight: FontWeight.w900,
-              color: p.ink,
+          const Spacer(),
+          SizedBox(
+            width: double.infinity,
+            child: FittedBox(
+              alignment: Alignment.centerLeft,
+              fit: BoxFit.scaleDown,
+              child: Text(
+                metric.value,
+                maxLines: 1,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: valueFontSize,
+                  fontWeight: FontWeight.w900,
+                  color: p.ink,
+                  height: 1.05,
+                ),
+              ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  double _valueFontSize(String value) {
+    if (value.length > 18) return 15;
+    if (value.length > 12) return 16;
+    return 19;
   }
 }
 
@@ -404,7 +436,11 @@ class _TopOkpdCard extends StatelessWidget {
 }
 
 class _TopListCard extends StatelessWidget {
-  const _TopListCard({required this.title, required this.icon, required this.children});
+  const _TopListCard({
+    required this.title,
+    required this.icon,
+    required this.children,
+  });
 
   final String title;
   final IconData icon;
@@ -441,7 +477,11 @@ class _TopListCard extends StatelessWidget {
 }
 
 class _TopRow extends StatelessWidget {
-  const _TopRow({required this.title, required this.subtitle, required this.value});
+  const _TopRow({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+  });
 
   final String title;
   final String subtitle;
@@ -511,7 +551,10 @@ class _LockedStatsCard extends StatelessWidget {
     return _Card(
       child: Row(
         children: [
-          Icon(statsLocked ? Icons.lock_rounded : Icons.hourglass_empty_rounded, color: p.gold),
+          Icon(
+            statsLocked ? Icons.lock_rounded : Icons.hourglass_empty_rounded,
+            color: p.gold,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -540,13 +583,16 @@ class _ErrorState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final isNotFound = error is DioException &&
+    final isNotFound =
+        error is DioException &&
         (error as DioException).response?.statusCode == 404;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Text(
-          isNotFound ? 'Профиль заказчика пока не найден.' : 'Не удалось загрузить заказчика.',
+          isNotFound
+              ? 'Профиль заказчика пока не найден.'
+              : 'Не удалось загрузить заказчика.',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontFamily: 'Manrope',

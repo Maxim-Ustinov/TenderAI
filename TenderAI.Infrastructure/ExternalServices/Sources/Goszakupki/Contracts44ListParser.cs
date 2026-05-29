@@ -49,6 +49,12 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 "//div[contains(@class, 'search-registry-entry-block')]");
             if (cards == null || cards.Count == 0)
             {
+                if (GoszakupkiSearchEmptyDetector.IsEmpty(doc))
+                {
+                    result.Success = true;
+                    return result;
+                }
+
                 result.Success = false;
                 result.FailureCategory = ParseFailureCategory.Structural;
                 result.AddIssue(
@@ -221,10 +227,7 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 : null;
         }
 
-        private static string CleanText(string raw)
-        {
-            return Regex.Replace(HtmlEntity.DeEntitize(raw).Replace(' ', ' ').Trim(), @"\s+", " ");
-        }
+        private static string CleanText(string raw) => GoszakupkiText.Clean(raw);
 
         private static string ToAbsoluteUrl(string href)
         {

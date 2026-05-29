@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
+using TenderAI.Core.Utils;
 using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
@@ -41,8 +42,11 @@ namespace TenderAI.Infrastructure.Jobs
         public async Task Run(string inn)
         {
             inn = NormalizeInn(inn);
-            if (string.IsNullOrWhiteSpace(inn))
+            if (!InnUtil.IsValid(inn))
+            {
+                _logger.LogWarning("UpsertCustomerJob: invalid INN '{Inn}', skip", inn);
                 return;
+            }
 
             var existing = await _profiles.GetByInnLightAsync(inn);
             if (existing != null && existing.ProfileSyncedAt > DateTime.UtcNow.AddDays(-7))
@@ -51,6 +55,8 @@ namespace TenderAI.Infrastructure.Jobs
                     "Customer profile {Inn} was synced recently ({Status}), skip",
                     inn,
                     existing.SyncStatus);
+                if (existing.ContractsSyncedAt == null)
+                    EnqueueContractsParse(inn);
                 return;
             }
 
@@ -96,6 +102,7 @@ namespace TenderAI.Infrastructure.Jobs
                 });
 
                 await UpsertNotFound(existing, inn);
+                EnqueueContractsParse(inn);
                 return;
             }
 
@@ -146,7 +153,7 @@ namespace TenderAI.Infrastructure.Jobs
             if (existing == null)
                 await _profiles.AddAsync(merged);
             else
-                await _profiles.UpdateAsync(merged);
+                await _profiles.UpdateProfileFieldsAsync(merged);
 
             _logger.LogInformation("Customer profile {Inn} synced ({Name})", inn, merged.Name);
 
@@ -154,6 +161,11 @@ namespace TenderAI.Infrastructure.Jobs
             // на каждый закон, чтобы транспортный сбой по 44 не блокировал 223.
             // CustomerContractsParseJob сам решит делать инкрементальный sync
             // или полный по своему ContractsSyncedAt (в Блоке 5 будет gate).
+            EnqueueContractsParse(inn);
+        }
+
+        private static void EnqueueContractsParse(string inn)
+        {
             BackgroundJob.Enqueue<CustomerContractsParseJob>(j => j.Run(inn, 44));
             BackgroundJob.Enqueue<CustomerContractsParseJob>(j => j.Run(inn, 223));
         }
@@ -195,7 +207,7 @@ namespace TenderAI.Infrastructure.Jobs
             if (existing == null)
                 await _profiles.AddAsync(profile);
             else
-                await _profiles.UpdateAsync(profile);
+                await _profiles.UpdateProfileFieldsAsync(profile);
         }
 
         private static CustomerProfile Merge(CustomerProfile? existing, CustomerProfile parsed)

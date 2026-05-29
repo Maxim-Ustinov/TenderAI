@@ -269,7 +269,7 @@ public class HtmlDebugController : ControllerBase
 
     // POST /api/_debug/html/deep-analyze?file=zakupki_223&lawType=223-ФЗ&take=5
     // End-to-end анализ: HTML → ссылки → скачка N файлов → извлечение текста →
-    // GPT.DeepAnalyze → возврат полного DeepAnalysisDTO. Используется
+    // TenderAnalysisGptService.DeepAnalyze → возврат полного DeepAnalysisDTO. Используется
     // фиктивный Tender с минимальными полями.
     [HttpPost("deep-analyze")]
     public async Task<IActionResult> DeepAnalyze(
@@ -281,7 +281,7 @@ public class HtmlDebugController : ControllerBase
         [FromServices] IDocumentDownloader downloader,
         [FromServices] IDocumentTextExtractor extractor,
         [FromServices] IAttachmentStorage storage,
-        [FromServices] GptService gpt,
+        [FromServices] TenderAnalysisGptService gpt,
         CancellationToken ct)
     {
         if (!_env.IsDevelopment()) return NotFound();

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
+using TenderAI.Core.Utils;
 using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
@@ -25,14 +26,17 @@ namespace TenderAI.Infrastructure.Jobs
     // Что НЕ делаем:
     //   - не лезем на детальные страницы контракта (это Блок 3.2);
     //   - не вычисляем SavingsPercent (без InitialPrice из родительского
-    //     тендера это бессмысленно);
-    //   - не обновляем CustomerProfile.ContractsSyncedAt — это делает
-    //     CustomerContractsRefreshJob, чтобы recurring-координатор не
-    //     enqueue'ил одного и того же заказчика каждый день.
+    //     тендера это бессмысленно).
+    //
+    // ContractsSyncedAt: помечаем по факту успешного прохода (transport-ошибка
+    // → НЕ помечаем, чтобы координатор подхватил снова через сутки). Отдельные
+    // Contracts44SyncedAt/Contracts223SyncedAt двигаются независимо, общий
+    // ContractsSyncedAt появляется только когда оба закона успешно проверены.
     public class CustomerContractsParseJob
     {
         private readonly HttpClient _httpClient;
         private readonly IContractRepository _contracts;
+        private readonly ICustomerProfileRepository _profiles;
         private readonly Contracts44ListParser _parser44;
         private readonly Contracts223ListParser _parser223;
         private readonly IParserHealthMonitor _parserHealth;
@@ -43,6 +47,7 @@ namespace TenderAI.Infrastructure.Jobs
         public CustomerContractsParseJob(
             HttpClient httpClient,
             IContractRepository contracts,
+            ICustomerProfileRepository profiles,
             Contracts44ListParser parser44,
             Contracts223ListParser parser223,
             IParserHealthMonitor parserHealth,
@@ -52,6 +57,7 @@ namespace TenderAI.Infrastructure.Jobs
         {
             _httpClient = httpClient;
             _contracts = contracts;
+            _profiles = profiles;
             _parser44 = parser44;
             _parser223 = parser223;
             _parserHealth = parserHealth;
@@ -65,7 +71,7 @@ namespace TenderAI.Infrastructure.Jobs
         public async Task Run(string customerInn, int lawType)
         {
             customerInn = NormalizeInn(customerInn);
-            if (string.IsNullOrWhiteSpace(customerInn) || (lawType != 44 && lawType != 223))
+            if (!InnUtil.IsValid(customerInn) || (lawType != 44 && lawType != 223))
                 return;
 
             var maxPages = Math.Max(1, _config.GetValue<int?>("Customer:MaxPagesPerLaw") ?? 10);
@@ -106,6 +112,22 @@ namespace TenderAI.Infrastructure.Jobs
                         html,
                         result.FailureCategory.ToString().ToLowerInvariant(),
                         result.Issues);
+                    _parserHealth.Report(result);
+                    _logger.LogWarning(
+                        "CustomerContractsParseJob: parse failed (inn={Inn}, law={Law}, page={Page}, category={Category})",
+                        customerInn, lawType, page, result.FailureCategory);
+
+                    // Структурный сбой DOM: помечаем закон «parse_error», но при
+                    // этом ВЫСТАВЛЯЕМ SyncedAt = now (закон «обработан, но с ошибкой»).
+                    // Иначе SyncedAt остаётся null навсегда → GetStaleActiveInnsAsync
+                    // перепарсивает заказчика каждый цикл, а общий ContractsSyncedAt
+                    // (min из двух) не выставляется никогда. parse_error разблокирует
+                    // baseline (IsLawKnown), а ParserHealth уже получил отчёт о сбое.
+                    // Пересчёт enqueue'им и здесь — иначе при падении ОБОИХ законов
+                    // stats никогда не финализируется (некому триггерить recalc).
+                    await FinalizeLawAsync(customerInn, lawType, "parse_error");
+                    BackgroundJob.Enqueue<CustomerStatsRecalcJob>(j => j.Run(customerInn));
+                    return;
                 }
                 _parserHealth.Report(result);
 
@@ -157,14 +179,19 @@ namespace TenderAI.Infrastructure.Jobs
                     await Task.Delay(delayMs);
             }
 
+            // Успешный проход (transport-ошибка делает return до этой точки):
+            // помечаем закон "ok" и двигаем его SyncedAt. ContractsRefreshJob
+            // смотрит на эти отметки, чтобы не enqueue'ить заказчика каждые сутки.
+            await FinalizeLawAsync(customerInn, lawType, "ok");
+
             _logger.LogInformation(
                 "CustomerContractsParseJob: done (inn={Inn}, law={Law}, new={New}, updated={Updated})",
                 customerInn, lawType, totalNew, totalUpdatedForStats);
 
-            // Триггерим пересчёт CustomerProfileStats только если реально добавили
-            // контракты или поменялись поля, влияющие на агрегаты.
-            if (totalNew > 0 || totalUpdatedForStats > 0)
-                BackgroundJob.Enqueue<CustomerStatsRecalcJob>(j => j.Run(customerInn));
+            // Пересчёт дешёвый и нужен даже при 0 контрактах: тогда создаётся
+            // CustomerProfileStats с TotalContracts=0 вместо вечного пустого stats.
+            // Также это чинит случаи, когда контракты уже были в БД, а stats ещё нет.
+            BackgroundJob.Enqueue<CustomerStatsRecalcJob>(j => j.Run(customerInn));
         }
 
         private static string BuildSearchUrl(string inn, int lawType, int page, int recordsPerPage)
@@ -257,6 +284,32 @@ namespace TenderAI.Infrastructure.Jobs
                     }
                 ]
             });
+        }
+
+        // Финализирует один закон после прохода: статус ("ok"/"parse_error"),
+        // SyncedAt = now (ставится В ОБОИХ случаях — см. комментарий в блоке ошибки),
+        // и пересчёт общего ContractsSyncedAt = min(44, 223), когда оба закона
+        // уже обработаны. Транспортные сбои сюда не доходят (там ранний return).
+        private async Task FinalizeLawAsync(string customerInn, int lawType, string status)
+        {
+            var profile = await _profiles.GetByInnLightAsync(customerInn);
+            if (profile == null) return;
+
+            var syncedAt = DateTime.UtcNow;
+
+            // Будущие значения обоих законов → общий ContractsSyncedAt = min(44, 223),
+            // когда оба закона уже обработаны (иначе null). 44/223-проходы
+            // сериализованы одним Hangfire-локом, поэтому чтение второго закона
+            // консистентно.
+            var s44 = lawType == 44 ? syncedAt : profile.Contracts44SyncedAt;
+            var s223 = lawType == 223 ? syncedAt : profile.Contracts223SyncedAt;
+            DateTime? combined = s44.HasValue && s223.HasValue
+                ? (s44.Value < s223.Value ? s44.Value : s223.Value)
+                : null;
+
+            // Точечный апдейт: пишем только sync-колонки, не трогая identity-поля,
+            // которые параллельно может обновлять UpsertCustomerJob.
+            await _profiles.UpdateContractsSyncAsync(customerInn, lawType, syncedAt, status, combined);
         }
 
         private static string NormalizeInn(string inn)

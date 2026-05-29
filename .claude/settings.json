@@ -148,7 +148,8 @@
       "Bash(awk '/<tbody class=\"tableBlock__body\">/{found=1; next} found{print}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_payment_moszhilnii.html)",
       "Bash(grep -oE '<td[^>]*>[\\\\s\\\\n]*[0-9]{2}\\\\.[0-9]{2}\\\\.[0-9]{2}\\\\.[0-9]{2,3}|class=\"okpdInfo[^\"]*\"|ОКПД2.{0,300}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract223_subject_arctic.html)",
       "Bash(grep -oiE '\\(малое|малого предприним|социально ориент|смп|нко\\)[^<]{0,80}' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_detail_moszhilnii.html)",
-      "Bash(grep -oiE '\\(Способ определения[^<]*|МСП|субъект[^<]{0,50}\\)' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_detail_moszhilnii.html)"
+      "Bash(grep -oiE '\\(Способ определения[^<]*|МСП|субъект[^<]{0,50}\\)' /home/Maxim_Ustinov/SmartTender/TenderAI.ParserTests/Fixtures/contracts/contract44_detail_moszhilnii.html)",
+      "Bash(PGPASSWORD='aMND5ZE830174_Maximout10321!' psql -h localhost -U postgres -d tenderai -c 'SELECT \"MigrationId\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\" DESC LIMIT 5;')"
     ]
   }
 }

@@ -81,7 +81,20 @@ public class SearchController : ControllerBase
     public IActionResult UpdateProfile(Guid id, [FromBody] UpdateSearchProfileDTO profileDTO)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var updated = _searchProfileService.UpdateProfile(id, profileDTO, userId);
+        SearchProfile? updated;
+        try
+        {
+            updated = _searchProfileService.UpdateProfile(id, profileDTO, userId);
+        }
+        catch (RegionCodesLimitException ex)
+        {
+            return StatusCode(403, new
+            {
+                error = "region_limit",
+                message = ex.Message,
+                limit = ex.Limit
+            });
+        }
         if (updated == null) return NotFound();
         return Ok(updated);
     }

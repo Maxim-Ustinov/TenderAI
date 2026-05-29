@@ -15,5 +15,12 @@ namespace TenderAI.Core.Interfaces
             string title,
             string body,
             IReadOnlyDictionary<string, string>? data = null);
+
+        // Data-only push с type=force_logout — фронт перехватывает и тут же
+        // удаляет токен/редиректит на /login. Без Notification-блока, чтобы
+        // пользователь не видел системный баннер. Используется в single-session
+        // flow при логине на новом устройстве: старое устройство получает
+        // моментальный разлогин, не дожидаясь следующего HTTP-запроса.
+        Task<PushResult> SendForceLogoutAsync(string token);
     }
 }

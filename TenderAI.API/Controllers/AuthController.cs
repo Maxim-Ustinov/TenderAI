@@ -14,14 +14,18 @@ public class AuthController : ControllerBase
     private readonly EmailVerificationService _emailVerification;
     private readonly ICaptchaValidator _captcha;
 
+    private readonly IUserRepository _users;
+
     public AuthController(
         AuthService authService,
         EmailVerificationService emailVerification,
-        ICaptchaValidator captcha)
+        ICaptchaValidator captcha,
+        IUserRepository users)
     {
         _authService = authService;
         _emailVerification = emailVerification;
         _captcha = captcha;
+        _users = users;
     }
 
     [EnableRateLimiting("auth")]
@@ -98,22 +102,49 @@ public class AuthController : ControllerBase
         {
             return BadRequest("Неверный Email или пароль");
         }
-        else
+
+        // NB: force_logout push НЕ отправляется здесь. В Login бэк ещё не знает
+        // FCM-токен нового устройства — он придёт отдельным запросом
+        // /api/notifications/register-token. Если слать push на user.FcmToken
+        // сейчас, мы попадём в свой же телефон (при relogin на том же устройстве
+        // или после переустановки). Enqueue живёт в NotificationController, где
+        // можно сравнить новый и старый токены.
+        return Ok(new
         {
-            return Ok(new
+            Token = result.Token,
+            User = new UserDTO
             {
-                Token = result.Token,
-                User = new UserDTO
-                {
-                    Id = result.User.Id,
-                    Email = result.User.Email,
-                    Name = result.User.Name,
-                    IsPro = result.User.IsPro,
-                    ProExpiresAt = result.User.ProExpiresAt,
-                    CreatedAt = result.User.CreatedAt
-                }
-            });
-        }
+                Id = result.User.Id,
+                Email = result.User.Email,
+                Name = result.User.Name,
+                IsPro = result.User.IsPro,
+                ProExpiresAt = result.User.ProExpiresAt,
+                CreatedAt = result.User.CreatedAt
+            }
+        });
+    }
+
+    // Лёгкая проверка «я ещё валиден?» для фронта. Полезно при resume из background
+    // и для UI: получить актуальные isPro/proExpiresAt без полного re-login.
+    // Защищён [Authorize] — проходит через TokenVersionValidator, при отозванной
+    // сессии вернёт 401 с reason=session_revoked.
+    [Authorize]
+    [HttpGet("me")]
+    public IActionResult Me()
+    {
+        var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        var user = _users.GetById(userId);
+        if (user == null) return NotFound();
+
+        return Ok(new UserDTO
+        {
+            Id = user.Id,
+            Email = user.Email,
+            Name = user.Name,
+            IsPro = user.IsPro,
+            ProExpiresAt = user.ProExpiresAt,
+            CreatedAt = user.CreatedAt
+        });
     }
 
     [Authorize]
