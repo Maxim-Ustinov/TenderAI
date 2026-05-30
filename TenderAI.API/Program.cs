@@ -322,6 +322,7 @@ RecurringJob.AddOrUpdate<ParserHealthFlushJob>("parser-health-flush", j => j.Run
 RecurringJob.AddOrUpdate<ParserHealthAlertJob>("parser-health-alert", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<ParserSnapshotsCleanupJob>("parser-snapshots-cleanup", j => j.Run(), "0 4 * * *");
 RecurringJob.AddOrUpdate<ContractDetailParseJob>("contract-detail-parse", j => j.Run(), "*/10 * * * *");
+RecurringJob.AddOrUpdate<ContractDetailParseJob>("contract-procurement-method-backfill", j => j.RunProcurementMethodBackfill(), "*/10 * * * *");
 RecurringJob.AddOrUpdate<CustomerContractsRefreshJob>("customer-contracts-refresh", j => j.Run(), "0 3 * * *");
 
 

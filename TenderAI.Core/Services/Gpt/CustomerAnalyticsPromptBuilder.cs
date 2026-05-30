@@ -37,6 +37,8 @@ namespace TenderAI.Core.Services
 
             AppendBreakdown(sb, "Законы", snapshot.LawBreakdown);
             AppendBreakdown(sb, "Статусы", snapshot.StageBreakdown.Take(4));
+            AppendBreakdown(sb, "Способы закупки", snapshot.ProcurementMethodBreakdown.Take(4));
+            AppendBreakdown(sb, "Типы процедур", snapshot.ProcurementTypeBreakdown);
             AppendSavings(sb, snapshot.SavingsHistogram);
             AppendSuppliers(sb, snapshot.Suppliers);
             AppendOkpd(sb, snapshot.OkpdGroups);

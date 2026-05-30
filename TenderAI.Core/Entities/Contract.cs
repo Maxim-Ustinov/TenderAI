@@ -51,6 +51,12 @@ namespace TenderAI.Core.Entities
         public string? OkpdCode { get; set; }
         public string? OkpdName { get; set; }
 
+        // Способ закупки / определения поставщика: электронный аукцион, конкурс,
+        // закупка у единственного поставщика, иной способ по 223-ФЗ и т.п.
+        // Парсится с детальной страницы контракта/договора и используется в
+        // Customer Analytics v2 для оценки конкурентности заказчика.
+        public string? ProcurementMethod { get; set; }
+
         // "Исполнение" / "Исполнение прекращено" / "Исполнение завершено" / "Заключение"
         public string? Stage { get; set; }
 

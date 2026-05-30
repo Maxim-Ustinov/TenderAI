@@ -40,6 +40,7 @@ var tests = new (string Name, Action Run)[]
     ("stats calculator: missing savings excluded from avg", CustomerStatsCalculatorTests.MissingSavings_AvgFromNonNull),
     ("stats calculator: top suppliers ordered by value", CustomerStatsCalculatorTests.TopSuppliers_OrderedByValue),
     ("stats calculator: 44+223 combined into one aggregate", CustomerStatsCalculatorTests.Mix_44_And_223_Combined),
+    ("procurement method classifier: common methods", ProcurementMethodClassifierTests.CommonMethods),
     ("advanced stats calculator: empty contracts returns empty snapshot", CustomerAdvancedStatsCalculatorTests.Empty_ReturnsEmptySnapshot),
     ("advanced stats calculator: completeness and monthly breakdowns", CustomerAdvancedStatsCalculatorTests.CompletenessAndBreakdowns),
     ("advanced stats calculator: savings histogram buckets", CustomerAdvancedStatsCalculatorTests.SavingsHistogram_Buckets),
@@ -49,12 +50,14 @@ var tests = new (string Name, Action Run)[]
     ("customer analytics dto: advanced snapshot parsed", CustomerAnalyticsSnapshotTests.Dto_ParsesAdvancedSnapshot),
     ("customer analytics prompt: null snapshot is explicit", CustomerAnalyticsPromptBuilderTests.NullSnapshot_IsExplicit),
     ("customer analytics prompt: builds compact summary", CustomerAnalyticsPromptBuilderTests.BuildsCompactSummary),
+    ("customer ai summary prompt: includes advanced compact summary", CustomerAiSummaryPromptBuilderTests.IncludesAdvancedCompactSummary),
     ("ai summary trigger: below min contracts skips", CustomerAiSummaryTriggerTests.BelowMinContracts_Skips),
     ("ai summary trigger: missing previous summary generates", CustomerAiSummaryTriggerTests.MissingPreviousSummary_Generates),
     ("ai summary trigger: small delta skips", CustomerAiSummaryTriggerTests.SmallDelta_Skips),
     ("ai summary trigger: completed stats generates", CustomerAiSummaryTriggerTests.CompletedStats_Generates),
     ("ai summary trigger: large delta generates", CustomerAiSummaryTriggerTests.LargeDelta_Generates),
     ("ai summary trigger: savings anomaly generates", CustomerAiSummaryTriggerTests.SavingsAnomaly_Generates),
+    ("deep analysis history prompt: includes advanced compact summary", DeepAnalysisCustomerHistoryPromptBuilderTests.IncludesAdvancedCompactSummary),
     ("deep analysis aggregator: customer reliability from stats", DeepAnalysisAggregatorTests.CustomerReliability_UsesStatsScore),
     ("deep analysis aggregator: zero-contract stats are neutral", DeepAnalysisAggregatorTests.ZeroContractsStats_AreNeutral),
     ("deep analysis aggregator: no stats keeps gpt component", DeepAnalysisAggregatorTests.NoStats_KeepsGptComponent),
@@ -800,6 +803,8 @@ internal static class CustomerAdvancedStatsCalculatorTests
         Check.Equal(0, snapshot.ContractDynamics.Count, "ContractDynamics.Count");
         Check.Equal(0, snapshot.LawBreakdown.Count, "LawBreakdown.Count");
         Check.Equal(0, snapshot.StageBreakdown.Count, "StageBreakdown.Count");
+        Check.Equal(0, snapshot.ProcurementMethodBreakdown.Count, "ProcurementMethodBreakdown.Count");
+        Check.Equal(0, snapshot.ProcurementTypeBreakdown.Count, "ProcurementTypeBreakdown.Count");
         Check.Equal(0, snapshot.SavingsHistogram.Count, "SavingsHistogram.Count");
         Check.Equal(0, snapshot.Suppliers.Count, "Suppliers.Count");
         Check.Equal(0, snapshot.OkpdGroups.Count, "OkpdGroups.Count");
@@ -811,41 +816,64 @@ internal static class CustomerAdvancedStatsCalculatorTests
         var contracts = new List<Contract>
         {
             Contract("1", 44, 100m, concludedAt: new DateTime(2026, 5, 1),
-                stage: "Исполнение", savings: 0m, supplierInn: "S1", detailsParsed: true),
+                stage: "Исполнение", procurementMethod: "Электронный аукцион",
+                savings: 0m, supplierInn: "S1", detailsParsed: true),
             Contract("2", 44, 200m, concludedAt: new DateTime(2026, 5, 10),
-                stage: "Исполнение", savings: 10m, detailsParsed: true),
+                stage: "Исполнение", procurementMethod: "  Электронный   аукцион  ",
+                savings: 10m, detailsParsed: true),
             Contract("3", 223, 300m, concludedAt: new DateTime(2026, 4, 20),
-                stage: "Завершено", supplierInn: "S2", detailsParsed: true)
+                stage: "Завершено", procurementMethod: "Иной способ закупки",
+                supplierInn: "S2", detailsParsed: true),
+            Contract("4", 44, 400m, concludedAt: new DateTime(2026, 4, 25),
+                stage: "Завершено",
+                procurementMethod: "Закупка у единственного поставщика (подрядчика, исполнителя)",
+                supplierInn: "S3", detailsParsed: true)
         };
 
         var snapshot = CustomerAdvancedStatsCalculator.Calculate(contracts, [], Now, completedAt);
 
-        Check.Equal(3, snapshot.DataCompleteness.TotalContracts, "TotalContracts");
-        Check.Equal(3, snapshot.DataCompleteness.DetailsParsedContracts, "DetailsParsedContracts");
+        Check.Equal(4, snapshot.DataCompleteness.TotalContracts, "TotalContracts");
+        Check.Equal(4, snapshot.DataCompleteness.DetailsParsedContracts, "DetailsParsedContracts");
         Check.Equal(2, snapshot.DataCompleteness.ContractsWithSavingsPercent, "ContractsWithSavingsPercent");
-        Check.Equal(2, snapshot.DataCompleteness.ContractsWithSupplier, "ContractsWithSupplier");
+        Check.Equal(3, snapshot.DataCompleteness.ContractsWithSupplier, "ContractsWithSupplier");
         Check.Equal(100m, snapshot.DataCompleteness.DetailsParsedPercent, "DetailsParsedPercent");
-        Check.Equal(66.67m, snapshot.DataCompleteness.SavingsCoveragePercent, "SavingsCoveragePercent");
+        Check.Equal(50m, snapshot.DataCompleteness.SavingsCoveragePercent, "SavingsCoveragePercent");
         Check.True(snapshot.DataCompleteness.IsComplete, "IsComplete");
 
         Check.Equal(2, snapshot.ContractDynamics.Count, "ContractDynamics.Count");
         Check.Equal(2026, snapshot.ContractDynamics[0].Year, "ContractDynamics[0].Year");
         Check.Equal(4, snapshot.ContractDynamics[0].Month, "ContractDynamics[0].Month");
-        Check.Equal(1, snapshot.ContractDynamics[0].Count, "ContractDynamics[0].Count");
-        Check.Equal(300m, snapshot.ContractDynamics[0].TotalValue, "ContractDynamics[0].TotalValue");
+        Check.Equal(2, snapshot.ContractDynamics[0].Count, "ContractDynamics[0].Count");
+        Check.Equal(700m, snapshot.ContractDynamics[0].TotalValue, "ContractDynamics[0].TotalValue");
         Check.Equal(5, snapshot.ContractDynamics[1].Month, "ContractDynamics[1].Month");
         Check.Equal(2, snapshot.ContractDynamics[1].Count, "ContractDynamics[1].Count");
         Check.Equal(300m, snapshot.ContractDynamics[1].TotalValue, "ContractDynamics[1].TotalValue");
 
         var law44 = snapshot.LawBreakdown.Single(i => i.Key == "44");
         Check.Equal("44-ФЗ", law44.Label, "LawBreakdown 44 label");
-        Check.Equal(2, law44.Count, "LawBreakdown 44 count");
-        Check.Equal(300m, law44.TotalValue, "LawBreakdown 44 value");
-        Check.Equal(66.67m, law44.CountPercent, "LawBreakdown 44 count percent");
+        Check.Equal(3, law44.Count, "LawBreakdown 44 count");
+        Check.Equal(700m, law44.TotalValue, "LawBreakdown 44 value");
+        Check.Equal(75m, law44.CountPercent, "LawBreakdown 44 count percent");
 
         var active = snapshot.StageBreakdown.Single(i => i.Key == "Исполнение");
         Check.Equal(2, active.Count, "StageBreakdown active count");
         Check.Equal(300m, active.TotalValue, "StageBreakdown active value");
+
+        Check.Equal(3, snapshot.ProcurementMethodBreakdown.Count, "ProcurementMethodBreakdown.Count");
+        var auction = snapshot.ProcurementMethodBreakdown.Single(i => i.Key == "Электронный аукцион");
+        Check.Equal(2, auction.Count, "ProcurementMethodBreakdown auction count");
+        Check.Equal(300m, auction.TotalValue, "ProcurementMethodBreakdown auction value");
+
+        Check.Equal(3, snapshot.ProcurementTypeBreakdown.Count, "ProcurementTypeBreakdown.Count");
+        var competitive = snapshot.ProcurementTypeBreakdown.Single(i => i.Key == "competitive");
+        Check.Equal(2, competitive.Count, "ProcurementTypeBreakdown competitive count");
+        Check.Equal(300m, competitive.TotalValue, "ProcurementTypeBreakdown competitive value");
+        var sole = snapshot.ProcurementTypeBreakdown.Single(i => i.Key == "soleSupplier");
+        Check.Equal(1, sole.Count, "ProcurementTypeBreakdown soleSupplier count");
+        Check.Equal(400m, sole.TotalValue, "ProcurementTypeBreakdown soleSupplier value");
+        var unknown = snapshot.ProcurementTypeBreakdown.Single(i => i.Key == "unknown");
+        Check.Equal(1, unknown.Count, "ProcurementTypeBreakdown unknown count");
+        Check.Equal(300m, unknown.TotalValue, "ProcurementTypeBreakdown unknown value");
     }
 
     public static void SavingsHistogram_Buckets()
@@ -915,6 +943,7 @@ internal static class CustomerAdvancedStatsCalculatorTests
         string? supplierName = null,
         string? okpdCode = null,
         string? okpdName = null,
+        string? procurementMethod = null,
         bool detailsParsed = false)
     {
         return new Contract
@@ -933,8 +962,44 @@ internal static class CustomerAdvancedStatsCalculatorTests
             SupplierName = supplierName,
             OkpdCode = okpdCode,
             OkpdName = okpdName,
+            ProcurementMethod = procurementMethod,
             DetailsParsedAt = detailsParsed ? Now : null
         };
+    }
+}
+
+internal static class ProcurementMethodClassifierTests
+{
+    public static void CommonMethods()
+    {
+        Check.Equal(
+            ProcurementMethodKind.Competitive,
+            ProcurementMethodClassifier.Classify("Электронный аукцион"),
+            "auction competitive");
+        Check.Equal(
+            ProcurementMethodKind.Competitive,
+            ProcurementMethodClassifier.Classify("Открытый конкурс в электронной форме"),
+            "open competition competitive");
+        Check.Equal(
+            ProcurementMethodKind.Competitive,
+            ProcurementMethodClassifier.Classify("Запрос котировок"),
+            "quotation request competitive");
+        Check.Equal(
+            ProcurementMethodKind.SoleSupplier,
+            ProcurementMethodClassifier.Classify("Закупка у единственного поставщика (подрядчика, исполнителя)"),
+            "sole supplier");
+        Check.Equal(
+            ProcurementMethodKind.SoleSupplier,
+            ProcurementMethodClassifier.Classify("Закупка, осуществляемая в соответствии с частью 12 статьи 93 Закона № 44-ФЗ"),
+            "art.93 part.12 sole supplier");
+        Check.Equal(
+            ProcurementMethodKind.Unknown,
+            ProcurementMethodClassifier.Classify("Иной способ закупки, предусмотренный положением о закупке"),
+            "223 other method unknown");
+        Check.Equal(
+            ProcurementMethodKind.Unknown,
+            ProcurementMethodClassifier.Classify("Неконкурентная закупка"),
+            "non-competitive generic unknown");
     }
 }
 
@@ -959,6 +1024,8 @@ internal static class CustomerAnalyticsSnapshotTests
         Check.Equal(0, restored!.ContractDynamics.Count, "ContractDynamics.Count");
         Check.Equal(0, restored.LawBreakdown.Count, "LawBreakdown.Count");
         Check.Equal(0, restored.StageBreakdown.Count, "StageBreakdown.Count");
+        Check.Equal(0, restored.ProcurementMethodBreakdown.Count, "ProcurementMethodBreakdown.Count");
+        Check.Equal(0, restored.ProcurementTypeBreakdown.Count, "ProcurementTypeBreakdown.Count");
         Check.Equal(0, restored.SavingsHistogram.Count, "SavingsHistogram.Count");
         Check.Equal(0, restored.Suppliers.Count, "Suppliers.Count");
         Check.Equal(0, restored.OkpdGroups.Count, "OkpdGroups.Count");
@@ -1001,6 +1068,30 @@ internal static class CustomerAnalyticsSnapshotTests
                     TotalValue = 1000m,
                     CountPercent = 70m,
                     ValuePercent = 66.67m
+                }
+            ],
+            ProcurementMethodBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "Электронный аукцион",
+                    Label = "Электронный аукцион",
+                    Count = 6,
+                    TotalValue = 800m,
+                    CountPercent = 60m,
+                    ValuePercent = 53.33m
+                }
+            ],
+            ProcurementTypeBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "competitive",
+                    Label = "Конкурентные процедуры",
+                    Count = 6,
+                    TotalValue = 800m,
+                    CountPercent = 60m,
+                    ValuePercent = 53.33m
                 }
             ],
             SavingsHistogram =
@@ -1049,6 +1140,8 @@ internal static class CustomerAnalyticsSnapshotTests
         Check.Equal(80m, restored.DataCompleteness.DetailsParsedPercent, "DetailsParsedPercent");
         Check.Equal(2026, restored.ContractDynamics[0].Year, "ContractDynamics[0].Year");
         Check.Equal("44-ФЗ", restored.LawBreakdown[0].Label, "LawBreakdown[0].Label");
+        Check.Equal("Электронный аукцион", restored.ProcurementMethodBreakdown[0].Label, "ProcurementMethodBreakdown[0].Label");
+        Check.Equal("competitive", restored.ProcurementTypeBreakdown[0].Key, "ProcurementTypeBreakdown[0].Key");
         Check.Equal("zero", restored.SavingsHistogram[0].Key, "SavingsHistogram[0].Key");
         Check.Equal("7703011490", restored.Suppliers[0].Inn, "Suppliers[0].Inn");
         Check.Equal("41.20", restored.OkpdGroups[0].Code, "OkpdGroups[0].Code");
@@ -1146,6 +1239,30 @@ internal static class CustomerAnalyticsPromptBuilderTests
                     ValuePercent = 60m
                 }
             ],
+            ProcurementMethodBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "Электронный аукцион",
+                    Label = "Электронный аукцион",
+                    Count = 6,
+                    TotalValue = 1_100_000m,
+                    CountPercent = 60m,
+                    ValuePercent = 73.33m
+                }
+            ],
+            ProcurementTypeBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "competitive",
+                    Label = "Конкурентные процедуры",
+                    Count = 6,
+                    TotalValue = 1_100_000m,
+                    CountPercent = 60m,
+                    ValuePercent = 73.33m
+                }
+            ],
             SavingsHistogram =
             [
                 new CustomerSavingsBucket
@@ -1186,9 +1303,77 @@ internal static class CustomerAnalyticsPromptBuilderTests
         Check.Contains("Готовность данных: собирается", text, "completeness status");
         Check.Contains("детали 8/10 (80%)", text, "details coverage");
         Check.Contains("Законы: 44-ФЗ: 7 (70%), 1 200 000 ₽", text, "law breakdown");
+        Check.Contains("Способы закупки: Электронный аукцион: 6 (60%), 1 100 000 ₽", text, "procurement method breakdown");
+        Check.Contains("Типы процедур: Конкурентные процедуры: 6 (60%), 1 100 000 ₽", text, "procurement type breakdown");
         Check.Contains("Снижение цены: Без снижения: 2 (33.33%), 300 000 ₽", text, "savings bucket");
         Check.Contains("ООО ТЕСТ: 4 контр., 800 000 ₽, доля 66.67%", text, "supplier concentration");
         Check.Contains("41.20 Строительство: 5 контр., 1 000 000 ₽, доля 83.33%", text, "okpd group");
+    }
+}
+
+internal static class CustomerAiSummaryPromptBuilderTests
+{
+    public static void IncludesAdvancedCompactSummary()
+    {
+        var snapshot = new CustomerAnalyticsSnapshot
+        {
+            DataCompleteness = new CustomerAnalyticsDataCompleteness
+            {
+                TotalContracts = 12,
+                DetailsParsedContracts = 12,
+                ContractsWithSavingsPercent = 9,
+                ContractsWithSupplier = 10,
+                DetailsParsedPercent = 100m,
+                SavingsCoveragePercent = 75m,
+                SupplierCoveragePercent = 83.33m,
+                IsComplete = true
+            },
+            LawBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "44",
+                    Label = "44-ФЗ",
+                    Count = 12,
+                    TotalValue = 2_500_000m,
+                    CountPercent = 100m,
+                    ValuePercent = 100m
+                }
+            ],
+            Suppliers =
+            [
+                new CustomerSupplierAnalyticsItem
+                {
+                    Inn = "7703011490",
+                    Name = "ООО ТЕСТ",
+                    Count = 5,
+                    TotalValue = 1_500_000m,
+                    ValueSharePercent = 60m
+                }
+            ]
+        };
+        var profile = new CustomerProfile
+        {
+            Id = Guid.NewGuid(),
+            Inn = "7703011490",
+            Name = "Тестовый заказчик"
+        };
+        var stats = new CustomerProfileStats
+        {
+            CustomerProfileId = profile.Id,
+            TotalContracts = 12,
+            TotalContractsValue = 2_500_000m,
+            AdvancedAnalyticsJson = JsonSerializer.Serialize(snapshot)
+        };
+
+        var payload = CustomerAiSummaryPromptBuilder.BuildPayload(profile, stats, []);
+        using var doc = JsonDocument.Parse(payload);
+        var statsJson = doc.RootElement.GetProperty("stats");
+        var summary = statsJson.GetProperty("analyticsSummary").GetString();
+
+        Check.Contains("Готовность данных: полная", summary ?? "", "analytics summary completeness");
+        Check.Contains("ООО ТЕСТ: 5 контр., 1 500 000 ₽, доля 60%", summary ?? "", "analytics summary supplier");
+        Check.True(!statsJson.TryGetProperty("topSuppliers", out _), "topSuppliers should be compacted into analyticsSummary");
     }
 }
 
@@ -1307,6 +1492,69 @@ internal static class CustomerAiSummaryTriggerTests
             AiSummaryBasedOnContractCount = basedOn,
             CalculatedAt = DateTime.UtcNow
         };
+    }
+}
+
+internal static class DeepAnalysisCustomerHistoryPromptBuilderTests
+{
+    public static void IncludesAdvancedCompactSummary()
+    {
+        var snapshot = new CustomerAnalyticsSnapshot
+        {
+            DataCompleteness = new CustomerAnalyticsDataCompleteness
+            {
+                TotalContracts = 12,
+                DetailsParsedContracts = 10,
+                ContractsWithSavingsPercent = 8,
+                ContractsWithSupplier = 9,
+                DetailsParsedPercent = 83.33m,
+                SavingsCoveragePercent = 66.67m,
+                SupplierCoveragePercent = 75m,
+                IsComplete = false
+            },
+            Suppliers =
+            [
+                new CustomerSupplierAnalyticsItem
+                {
+                    Inn = "7703011490",
+                    Name = "ООО НОВЫЙ",
+                    Count = 5,
+                    TotalValue = 1_500_000m,
+                    ValueSharePercent = 60m
+                }
+            ],
+            OkpdGroups =
+            [
+                new CustomerOkpdAnalyticsItem
+                {
+                    Code = "41.20",
+                    Name = "Строительство",
+                    Count = 6,
+                    TotalValue = 2_000_000m,
+                    ValueSharePercent = 80m
+                }
+            ]
+        };
+        var stats = new CustomerProfileStats
+        {
+            TotalContracts = 12,
+            TotalContractsValue = 2_500_000m,
+            ContractsLast12Months = 9,
+            UniqueSuppliersCount = 4,
+            AdvancedAnalyticsJson = JsonSerializer.Serialize(snapshot),
+            TopSuppliersJson = JsonSerializer.Serialize(new[]
+            {
+                new { Inn = "0000000000", Name = "ООО СТАРЫЙ", Count = 1, TotalValue = 100m }
+            })
+        };
+
+        var text = DeepAnalysisCustomerHistoryPromptBuilder.Build(stats);
+
+        Check.Contains("Расширенная статистика v2", text, "advanced section");
+        Check.Contains("Готовность данных: собирается", text, "advanced completeness");
+        Check.Contains("ООО НОВЫЙ: 5 контр., 1 500 000 ₽, доля 60%", text, "advanced supplier");
+        Check.Contains("41.20 Строительство: 6 контр., 2 000 000 ₽, доля 80%", text, "advanced okpd");
+        Check.True(!text.Contains("Топ поставщиков:"), "legacy supplier block should not duplicate advanced supplier block");
     }
 }
 

@@ -13,6 +13,8 @@ namespace TenderAI.Core.DTOs
         public List<CustomerMonthlyPoint> ContractDynamics { get; set; } = [];
         public List<CustomerBreakdownItem> LawBreakdown { get; set; } = [];
         public List<CustomerBreakdownItem> StageBreakdown { get; set; } = [];
+        public List<CustomerBreakdownItem> ProcurementMethodBreakdown { get; set; } = [];
+        public List<CustomerBreakdownItem> ProcurementTypeBreakdown { get; set; } = [];
         public List<CustomerSavingsBucket> SavingsHistogram { get; set; } = [];
         public List<CustomerSupplierAnalyticsItem> Suppliers { get; set; } = [];
         public List<CustomerOkpdAnalyticsItem> OkpdGroups { get; set; } = [];

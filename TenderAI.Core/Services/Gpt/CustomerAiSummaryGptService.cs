@@ -31,51 +31,10 @@ namespace TenderAI.Core.Services
                 Temperature = 0.4f
             };
 
-            var payload = JsonSerializer.Serialize(new
-            {
-                customer = new
-                {
-                    inn = profile.Inn,
-                    name = profile.Name,
-                    shortName = profile.ShortName,
-                    regionOrAddress = profile.Address,
-                    okveds = GptJson.ParseArray<string>(profile.OkvedsJson)
-                },
-                stats = new
-                {
-                    previousSummary = stats.AiSummary,
-                    previousReliabilityScore = stats.ReliabilityScore,
-                    previousRedFlags = GptJson.ParseArray<string>(stats.RedFlagsJson),
-                    stats.TotalContracts,
-                    stats.TotalContractsValue,
-                    stats.ContractsLast12Months,
-                    stats.AvgSavingsPercent,
-                    stats.UniqueSuppliersCount,
-                    stats.ContractsWithoutSavingsPercent,
-                    stats.SmpContractsCount,
-                    stats.SmpContractsPercent,
-                    stats.TerminatedContractsCount,
-                    stats.TerminatedContractsPercent,
-                    stats.AvgContractValue,
-                    topSuppliers = GptJson.ParseArray<object>(stats.TopSuppliersJson),
-                    topOkpd = GptJson.ParseArray<object>(stats.TopOkpdJson)
-                },
-                recentContracts = recentContracts.Select(c => new
-                {
-                    c.RegistryNumber,
-                    c.LawType,
-                    c.SupplierName,
-                    c.SupplierInn,
-                    c.FinalPrice,
-                    c.SavingsPercent,
-                    c.OkpdCode,
-                    c.OkpdName,
-                    c.Stage,
-                    c.ConcludedAt,
-                    c.IsTerminated,
-                    c.IsSmp
-                })
-            });
+            var payload = CustomerAiSummaryPromptBuilder.BuildPayload(
+                profile,
+                stats,
+                recentContracts);
 
             var messages = new List<ChatMessage>
             {
@@ -95,6 +54,8 @@ namespace TenderAI.Core.Services
                 Правила:
                 - Без воды и маркетинговых фраз. Только выводы из переданных чисел.
                 - Не придумывай факты, которых нет в статистике.
+                - Поле stats.analyticsSummary — главный компактный срез расширенной статистики.
+                  Используй его вместо самостоятельного анализа сырых JSON-массивов.
                 - Если данных мало или они неполные, прямо скажи об этом в summary.
                 - Если previousSummary уже есть, обновляй его минимально: сохраняй основной смысл,
                   меняй только выводы, которые реально стали неверными из-за новых агрегатов.

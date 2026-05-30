@@ -132,6 +132,111 @@ namespace TenderAI.Infrastructure.Jobs
             }
         }
 
+        [DisableConcurrentExecution(timeoutInSeconds: 1800)]
+        [AutomaticRetry(Attempts = 1, OnAttemptsExceeded = AttemptsExceededAction.Delete)]
+        public async Task RunProcurementMethodBackfill()
+        {
+            var batchSize = Math.Clamp(
+                _config.GetValue<int?>("ContractDetail:ProcurementMethodBackfillBatchSize") ?? 50,
+                1,
+                200);
+            var delayMs = Math.Max(0, _config.GetValue<int?>("ContractDetail:DelayBetweenRequestsMs") ?? 2000);
+            var retryMinutes = Math.Max(1,
+                _config.GetValue<int?>("ContractDetail:ProcurementMethodBackfillRetryMinutes") ?? 60);
+            var retryBefore = DateTime.UtcNow.AddMinutes(-retryMinutes);
+
+            var contracts = await _db.Contracts
+                .Where(c => c.DetailsParsedAt != null)
+                .Where(c => c.ProcurementMethod == null || c.ProcurementMethod == "")
+                .Where(c => c.UpdatedAt == null || c.UpdatedAt < retryBefore)
+                .OrderBy(c => c.UpdatedAt ?? c.DetailsParsedAt ?? c.CreatedAt)
+                .Take(batchSize)
+                .ToListAsync();
+            if (contracts.Count == 0) return;
+
+            var processed = 0;
+            var filled = 0;
+            var affectedInns = new HashSet<string>();
+            foreach (var contract in contracts)
+            {
+                var methodFilled = false;
+                try
+                {
+                    methodFilled = contract.LawType switch
+                    {
+                        44 => await BackfillProcurementMethod44(contract),
+                        223 => await BackfillProcurementMethod223(contract),
+                        _ => false
+                    };
+                }
+                catch (Exception e)
+                {
+                    _logger.LogWarning(e,
+                        "ContractDetailParseJob: procurement method backfill failed for {RegNumber} (law={Law})",
+                        contract.RegistryNumber,
+                        contract.LawType);
+                }
+
+                contract.UpdatedAt = DateTime.UtcNow;
+                processed++;
+
+                if (methodFilled)
+                {
+                    filled++;
+                    if (!string.IsNullOrWhiteSpace(contract.CustomerInn))
+                        affectedInns.Add(contract.CustomerInn);
+                }
+
+                if (delayMs > 0)
+                    await Task.Delay(delayMs);
+            }
+
+            await _db.SaveChangesAsync();
+
+            foreach (var inn in affectedInns)
+                BackgroundJob.Enqueue<CustomerStatsRecalcJob>(j => j.Run(inn));
+
+            _logger.LogInformation(
+                "ContractDetailParseJob: procurement method backfill processed={Processed}, filled={Filled}",
+                processed,
+                filled);
+        }
+
+        private async Task<bool> BackfillProcurementMethod44(Contract contract)
+        {
+            var commonUrl = Contract44DetailParser.BuildCommonInfoUrl(contract.RegistryNumber);
+            var commonFetch = await Fetch(commonUrl, contract, Contract44DetailParser.ParserNameCommon);
+            if (commonFetch.TransportFailed || commonFetch.Html == null) return false;
+
+            var commonResult = _parser44.ParseCommonInfo(commonFetch.Html, commonUrl);
+            await ReportAndSnapshot(commonResult, commonFetch.Html);
+
+            var method = commonResult.Item?.ProcurementMethod;
+            if (string.IsNullOrWhiteSpace(method)) return false;
+
+            contract.ProcurementMethod = method;
+            return true;
+        }
+
+        private async Task<bool> BackfillProcurementMethod223(Contract contract)
+        {
+            if (string.IsNullOrWhiteSpace(contract.SourceInternalId))
+                return false;
+
+            var infoUrl = Contract223DetailParser.BuildContractInfoUrl(contract.SourceInternalId);
+            var infoFetch = await Fetch(infoUrl, contract, Contract223DetailParser.ParserNameContract);
+            if (infoFetch.TransportFailed || infoFetch.Html == null) return false;
+
+            var infoResult = _parser223.ParseContractInfo(infoFetch.Html, infoUrl);
+            await ReportAndSnapshot(infoResult, infoFetch.Html);
+
+            var method = infoResult.Item?.ProcurementMethod;
+            if (string.IsNullOrWhiteSpace(method)) return false;
+
+            contract.ProcurementMethod = method;
+            return true;
+        }
+
         private async Task<bool> EnrichContract44(Contract contract, int delayMs)
         {
             var commonUrl = Contract44DetailParser.BuildCommonInfoUrl(contract.RegistryNumber);
@@ -147,6 +252,7 @@ namespace TenderAI.Infrastructure.Jobs
                     contract.SupplierInn ??= commonResult.Item.SupplierInn;
                     contract.SupplierName ??= commonResult.Item.SupplierName;
                     contract.TenderRegNumber ??= commonResult.Item.TenderRegNumber;
+                    contract.ProcurementMethod ??= commonResult.Item.ProcurementMethod;
                     if (commonResult.Item.ExecutionStartAt.HasValue)
                         contract.ExecutionStartAt = commonResult.Item.ExecutionStartAt;
                     if (commonResult.Item.ExecutionEndAt.HasValue)
@@ -193,6 +299,7 @@ namespace TenderAI.Infrastructure.Jobs
                 if (infoResult.Item != null)
                 {
                     contract.TenderRegNumber ??= infoResult.Item.TenderRegNumber;
+                    contract.ProcurementMethod ??= infoResult.Item.ProcurementMethod;
                     if (infoResult.Item.ExecutionStartAt.HasValue)
                         contract.ExecutionStartAt = infoResult.Item.ExecutionStartAt;
                     if (infoResult.Item.ExecutionEndAt.HasValue)

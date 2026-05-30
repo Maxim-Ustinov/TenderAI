@@ -96,6 +96,10 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("OkpdName")
                         .HasColumnType("text");
 
+                    b.Property<string>("ProcurementMethod")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
                     b.Property<string>("RegistryNumber")
                         .IsRequired()
                         .HasMaxLength(64)

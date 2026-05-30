@@ -176,6 +176,8 @@ class CustomerAdvancedStats {
   final List<CustomerMonthlyPoint> contractDynamics;
   final List<CustomerBreakdownItem> lawBreakdown;
   final List<CustomerBreakdownItem> stageBreakdown;
+  final List<CustomerBreakdownItem> procurementMethodBreakdown;
+  final List<CustomerBreakdownItem> procurementTypeBreakdown;
   final List<CustomerSavingsBucket> savingsHistogram;
   final List<CustomerSupplierAnalyticsItem> suppliers;
   final List<CustomerOkpdAnalyticsItem> okpdGroups;
@@ -187,6 +189,8 @@ class CustomerAdvancedStats {
     this.contractDynamics = const [],
     this.lawBreakdown = const [],
     this.stageBreakdown = const [],
+    this.procurementMethodBreakdown = const [],
+    this.procurementTypeBreakdown = const [],
     this.savingsHistogram = const [],
     this.suppliers = const [],
     this.okpdGroups = const [],
@@ -209,6 +213,14 @@ class CustomerAdvancedStats {
       ),
       stageBreakdown: _parseList(
         json['stageBreakdown'],
+        CustomerBreakdownItem.fromJson,
+      ),
+      procurementMethodBreakdown: _parseList(
+        json['procurementMethodBreakdown'],
+        CustomerBreakdownItem.fromJson,
+      ),
+      procurementTypeBreakdown: _parseList(
+        json['procurementTypeBreakdown'],
         CustomerBreakdownItem.fromJson,
       ),
       savingsHistogram: _parseList(

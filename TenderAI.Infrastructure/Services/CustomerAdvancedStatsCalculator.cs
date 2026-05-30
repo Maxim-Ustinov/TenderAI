@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
+using TenderAI.Core.Services;
 
 namespace TenderAI.Infrastructure.Services
 {
@@ -26,6 +27,8 @@ namespace TenderAI.Infrastructure.Services
                 ContractDynamics = BuildContractDynamics(contracts),
                 LawBreakdown = BuildLawBreakdown(contracts, totalContracts, totalValue),
                 StageBreakdown = BuildStageBreakdown(contracts, totalContracts, totalValue),
+                ProcurementMethodBreakdown = BuildProcurementMethodBreakdown(contracts, totalContracts, totalValue),
+                ProcurementTypeBreakdown = BuildProcurementTypeBreakdown(contracts, totalContracts, totalValue),
                 SavingsHistogram = BuildSavingsHistogram(contracts),
                 Suppliers = BuildSuppliers(contracts, totalValue),
                 OkpdGroups = BuildOkpdGroups(contracts, totalValue)
@@ -108,6 +111,45 @@ namespace TenderAI.Infrastructure.Services
                     totalContracts,
                     totalValue))
                 .OrderByDescending(i => i.Count)
+                .ThenByDescending(i => i.TotalValue)
+                .ToList();
+        }
+
+        private static List<CustomerBreakdownItem> BuildProcurementMethodBreakdown(
+            IReadOnlyList<Contract> contracts,
+            int totalContracts,
+            decimal totalValue)
+        {
+            return contracts
+                .Where(c => !string.IsNullOrWhiteSpace(c.ProcurementMethod))
+                .GroupBy(c => NormalizeProcurementMethod(c.ProcurementMethod!))
+                .Select(g => BuildBreakdownItem(
+                    key: g.Key,
+                    label: g.Key,
+                    contracts: g,
+                    totalContracts,
+                    totalValue))
+                .OrderByDescending(i => i.Count)
+                .ThenByDescending(i => i.TotalValue)
+                .ToList();
+        }
+
+        private static List<CustomerBreakdownItem> BuildProcurementTypeBreakdown(
+            IReadOnlyList<Contract> contracts,
+            int totalContracts,
+            decimal totalValue)
+        {
+            return contracts
+                .Where(c => !string.IsNullOrWhiteSpace(c.ProcurementMethod))
+                .GroupBy(c => ProcurementMethodClassifier.Classify(c.ProcurementMethod))
+                .Select(g => BuildBreakdownItem(
+                    key: ProcurementMethodClassifier.Key(g.Key),
+                    label: ProcurementMethodClassifier.Label(g.Key),
+                    contracts: g,
+                    totalContracts,
+                    totalValue))
+                .OrderBy(i => i.Key == "unknown" ? 1 : 0)
+                .ThenByDescending(i => i.Count)
                 .ThenByDescending(i => i.TotalValue)
                 .ToList();
         }
@@ -232,6 +274,11 @@ namespace TenderAI.Infrastructure.Services
                 223 => "223-ФЗ",
                 _ => lawType.ToString()
             };
+        }
+
+        private static string NormalizeProcurementMethod(string value)
+        {
+            return Regex.Replace(value.Trim(), @"\s+", " ");
         }
 
         private static decimal SumFinalPrice(IEnumerable<Contract> contracts)

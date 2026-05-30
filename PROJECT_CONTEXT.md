@@ -319,6 +319,8 @@ SmartTender/
 - `parser-health-alert` — */5 мин
 - `parser-snapshots-cleanup` — 0 4 * * *
 - `contract-detail-parse` — */10 мин (Блок 3.2)
+- `contract-procurement-method-backfill` — */10 мин (Customer Analytics v2:
+  точечно заполняет `Contract.ProcurementMethod` у старых уже обработанных контрактов)
 - `customer-contracts-refresh` — 0 3 * * * (Блок 5)
 
 ---
@@ -1201,17 +1203,16 @@ SmartTender/
 
    **Текущее состояние данных (важно для оценки сложности):**
    - Уже есть `Contracts`: закон, заказчик, поставщик, финальная цена, НМЦК где
-     удалось найти родительский тендер, `SavingsPercent`, ОКПД, даты, статус,
-     СМП, расторжение, URL, `DetailsParsedAt`.
+     удалось найти родительский тендер, `SavingsPercent`, ОКПД, способ закупки
+     (`ProcurementMethod`), даты, статус, СМП, расторжение, URL, `DetailsParsedAt`.
    - Уже есть `Tenders`: текущий поток новых тендеров, заказчик, цена, тип,
      статус, регион, лоты, документы, обеспечения, сроки и контактные данные.
    - Уже есть `CustomerProfileStats`: базовые агрегаты, топ-поставщики, топ-ОКПД,
      AI-summary, reliability score, `StatsCompletedAt`.
    - Для **первой версии Customer Analytics v2 новый HTML-парсер не нужен**:
      можно работать с уже собранными `Contracts`/`Tenders`.
-   - Исключение: `ProcurementMethod` уже частично читается с детальных страниц
-     контрактов, но не сохраняется в `Contract`. Это не новый парсер, а
-     материализация уже доступного поля.
+   - `ProcurementMethod` уже материализован в `Contract`: новый парсер не нужен,
+     поле заполняет `ContractDetailParseJob` из уже существующих detail-парсеров.
 
    **Матрица “нужен ли новый парсер”:**
 
@@ -1227,15 +1228,14 @@ SmartTender/
    | Полный список поставщиков заказчика | ✅ | ❌ | `SupplierInn`, `SupplierName`, `FinalPrice` |
    | Распределение по ОКПД | ✅ | ❌ | `OkpdCode`, `OkpdName` |
    | Data completeness | ✅ | ❌ | Считается из `DetailsParsedAt`, `SavingsPercent`, `SupplierInn` |
-   | Способ закупки / едпоставщик / тип процедуры | ⚠️ | ❌* | Поле уже парсится в detail DTO, но не сохраняется в `Contract` |
+   | Способ закупки / тип процедуры | ✅ | ❌ | `Contract.ProcurementMethod`, заполняется detail job |
+   | Едпоставщик / конкурентная процедура | ⚠️ | ❌ | Нужна классификация строк `ProcurementMethod` |
    | Размещённые / отменённые / неразыгранные тендеры заказчика | ❌ | ✅ | Нужен `CustomerTendersParseJob` по ИНН |
    | Plan-график / бюджет в плане | ❌ | ✅ | Нужен parser plan-графика |
    | Количество участников / допуск / конкуренция | ❌ | ✅ | Нужны протоколы |
    | Жалобы | ❌ | ✅ | Новый источник/раздел |
    | Арбитраж | ❌ | ✅ | Внешний источник |
    | Регионы поставщиков | ⚠️ | ✅/частично | Нужен `SupplierProfile` и регион поставщика |
-
-   `❌*` = новый fetch/parser не нужен, но нужна миграция + сохранение поля.
 
    **Скелет v2 (сначала):**
    - [x] `CustomerAnalyticsSnapshot` DTO-контракт (`Version=1`) —
@@ -1273,9 +1273,30 @@ SmartTender/
    - [x] `CustomerAnalyticsPromptBuilder` — компактный summary для GPT из
      `CustomerAnalyticsSnapshot` без вызова модели: готовность данных, законы,
      статусы, снижение, топ поставщиков и ОКПД. ✅ 30.05.2026, покрыто unit-тестами.
-   - [ ] Подключить `CustomerAnalyticsPromptBuilder` в `CustomerAiSummaryGptService`
-     и DeepAnalysis-промпт, чтобы GPT получал не сырые десятки полей, а компактный
-     аналитический summary + `DataCompleteness`.
+   - [x] Подключить `CustomerAnalyticsPromptBuilder` в `CustomerAiSummaryGptService`:
+     payload для GPT теперь содержит `stats.analyticsSummary` вместо сырых
+     top-поставщиков/top-ОКПД массивов. ✅ 30.05.2026, покрыто unit-тестом
+     `CustomerAiSummaryPromptBuilderTests.IncludesAdvancedCompactSummary`.
+   - [x] Подключить `CustomerAnalyticsPromptBuilder` в DeepAnalysis-промпт:
+     `TenderAnalysisGptService` теперь использует `DeepAnalysisCustomerHistoryPromptBuilder`,
+     который добавляет compact summary v2 + `DataCompleteness` в блок
+     «ИСТОРИЯ ЗАКАЗЧИКА». ✅ 30.05.2026, покрыто unit-тестом
+     `DeepAnalysisCustomerHistoryPromptBuilderTests.IncludesAdvancedCompactSummary`.
+   - [x] `Contract.ProcurementMethod` (`string?`) + миграция
+     `AddContractProcurementMethod`; `ContractDetailParseJob` сохраняет способ
+     закупки из `Contract44DetailParser.ParseCommonInfo` и
+     `Contract223DetailParser.ParseContractInfo`. ✅ 30.05.2026.
+   - [x] `CustomerAnalyticsSnapshot.ProcurementMethodBreakdown` — распределение
+     способов закупки по количеству и сумме; `CustomerAnalyticsPromptBuilder`
+     добавляет этот блок в compact summary для GPT. ✅ 30.05.2026, покрыто
+     unit-тестами калькулятора/snapshot/prompt.
+   - [x] Flutter: `advancedStats.procurementMethodBreakdown` парсится и показывается
+     в карточке «Структура контрактов» как секция «Способы». ✅ 30.05.2026.
+   - [x] `ProcurementMethodClassifier`: классификация строк способа закупки в
+     `competitive / soleSupplier / unknown` без ложной уверенности по 223-ФЗ
+     «иным способам». `CustomerAnalyticsSnapshot.ProcurementTypeBreakdown`,
+     GPT compact summary и Flutter-секция «Конкурентность» подключены.
+     ✅ 30.05.2026, покрыто unit-тестами классификатора/snapshot/prompt.
 
    **Важно про поток данных:** Flutter не должен «передавать статистику в GPT».
    Правильный поток: `Contracts/Tenders → CustomerAdvancedStatsCalculator →
@@ -1299,15 +1320,30 @@ SmartTender/
      обработанных контрактах».
 
    **Мини-блок перед/внутри MVP — материализовать уже доступные поля:**
-   - [ ] Добавить `Contract.ProcurementMethod` (`string?`) + миграция.
-   - [ ] В `ContractDetailParseJob` сохранять `ProcurementMethod` из
+   - [x] Добавить `Contract.ProcurementMethod` (`string?`) + миграция.
+   - [x] В `ContractDetailParseJob` сохранять `ProcurementMethod` из
      `Contract44DetailParser.ParseCommonInfo` и `Contract223DetailParser.ParseContractInfo`.
-   - [ ] Добавить агрегаты:
-     - распределение по способам закупки;
+   - [x] Добавить агрегат `ProcurementMethodBreakdown`: распределение/топ способов
+     закупки по сумме и количеству.
+   - [x] Вывести `ProcurementMethodBreakdown` на Flutter-экране заказчика в уже
+     существующей карточке структуры.
+   - [x] Добавить классификатор `ProcurementMethodClassifier`:
      - доля закупок у единственного поставщика;
      - доля конкурентных процедур;
-     - топ способов закупки по сумме и количеству.
-   - [ ] Передать эти сигналы в `CustomerAiSummaryJob` и DeepAnalysis-блок
+     - unknown bucket для 223-ФЗ «иных способов», где нельзя уверенно классифицировать.
+   - [ ] Уточнять словарь классификатора по реальным `ProcurementMethod` из БД:
+     новые редкие формулировки сначала должны попадать в `unknown`, потом вручную
+     переводиться в `competitive`/`soleSupplier` после проверки.
+     30.05.2026: миграция `AddContractProcurementMethod` применена к dev-БД,
+     колонка есть, но у старых уже обработанных контрактов `ProcurementMethod`
+     пустой (`with_method = 0`), потому что детали парсились до появления поля.
+     Добавлен recurring job `contract-procurement-method-backfill`: берёт только
+     `DetailsParsedAt != null && ProcurementMethod is null`, качает одну страницу
+     common/info, заполняет способ закупки и enqueue'ит `CustomerStatsRecalcJob`
+     для затронутых заказчиков. Неудачные попытки отодвигаются через
+     `UpdatedAt` и повторяются не чаще `ProcurementMethodBackfillRetryMinutes`
+     (default 60), чтобы не молотить одну непарсящуюся карточку.
+   - [x] Передать распределение способов закупки в `CustomerAiSummaryJob` и DeepAnalysis-блок
      «ИСТОРИЯ ЗАКАЗЧИКА».
 
    **Второй этап — исторические извещения заказчика:**
@@ -1353,7 +1389,7 @@ SmartTender/
    - [ ] Доля 44 vs 223 в объёме; распределение снижения (медиана + перцентили, не только `AvgSavingsPercent`).
 
    **🔧 +1–2 поля в парсер контрактов (средняя цена, большая отдача):**
-   - [ ] **`Contract.ProcurementMethod`** (способ определения поставщика: аукцион / конкурс / котировки / **единственный поставщик**). ← **самый важный недостающий сигнал.** Без него не отделить конкурентные закупки от безконкурентных; «доля закупок у едпоставщика» — прямой ответ на вопрос (2). Требует: новое поле + извлечение в `Contracts44/223ListParser` (или с детальной страницы) + агрегат в калькуляторе.
+   - [x] **`Contract.ProcurementMethod`** (способ определения поставщика: аукцион / конкурс / котировки / **единственный поставщик**). ✅ 30.05.2026: поле, миграция, сохранение из detail parsers, `ProcurementMethodBreakdown`, `ProcurementTypeBreakdown` (`competitive`/`soleSupplier`/`unknown`) в v2 snapshot, Flutter и GPT compact summary.
    - [ ] Регион поставщика (свой/чужой относительно заказчика) → есть ли преференция местным.
    - [ ] Допсоглашения / рост цены после заключения → «дозаказывают» или «занижают НМЦК на торгах».
 

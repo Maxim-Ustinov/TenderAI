@@ -254,6 +254,9 @@ namespace TenderAI.Infrastructure.Database
                 .Property(c => c.SourceInternalId)
                 .HasMaxLength(64);
             modelBuilder.Entity<Contract>()
+                .Property(c => c.ProcurementMethod)
+                .HasMaxLength(512);
+            modelBuilder.Entity<Contract>()
                 .Property(c => c.InitialPrice)
                 .HasColumnType("numeric(20,2)");
             modelBuilder.Entity<Contract>()

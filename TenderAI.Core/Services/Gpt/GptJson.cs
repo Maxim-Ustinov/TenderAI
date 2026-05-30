@@ -19,5 +19,21 @@ namespace TenderAI.Core.Services
                 return [];
             }
         }
+
+        public static T? ParseObject<T>(string? json) where T : class
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+
+            try
+            {
+                return JsonSerializer.Deserialize<T>(
+                    json,
+                    GptRuntime.CaseInsensitiveJson);
+            }
+            catch
+            {
+                return null;
+            }
+        }
     }
 }

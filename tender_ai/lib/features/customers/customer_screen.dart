@@ -111,10 +111,14 @@ class _CustomerScreenState extends State<CustomerScreen> {
             const SizedBox(height: 14),
           ],
           if (advanced.lawBreakdown.isNotEmpty ||
-              advanced.stageBreakdown.isNotEmpty) ...[
+              advanced.stageBreakdown.isNotEmpty ||
+              advanced.procurementMethodBreakdown.isNotEmpty ||
+              advanced.procurementTypeBreakdown.isNotEmpty) ...[
             _ContractStructureCard(
               lawItems: advanced.lawBreakdown,
               stageItems: advanced.stageBreakdown,
+              methodItems: advanced.procurementMethodBreakdown,
+              typeItems: advanced.procurementTypeBreakdown,
               formatMoney: _formatMoney,
               formatPct: _formatPct,
             ),
@@ -812,12 +816,16 @@ class _ContractStructureCard extends StatelessWidget {
   const _ContractStructureCard({
     required this.lawItems,
     required this.stageItems,
+    required this.methodItems,
+    required this.typeItems,
     required this.formatMoney,
     required this.formatPct,
   });
 
   final List<CustomerBreakdownItem> lawItems;
   final List<CustomerBreakdownItem> stageItems;
+  final List<CustomerBreakdownItem> methodItems;
+  final List<CustomerBreakdownItem> typeItems;
   final String Function(double?) formatMoney;
   final String Function(double?) formatPct;
 
@@ -861,6 +869,28 @@ class _ContractStructureCard extends StatelessWidget {
             _BreakdownSection(
               title: 'Статусы',
               items: stageItems.take(5).toList(),
+              formatMoney: formatMoney,
+              formatPct: formatPct,
+            ),
+          ],
+          if (methodItems.isNotEmpty) ...[
+            if (lawItems.isNotEmpty || stageItems.isNotEmpty)
+              const SizedBox(height: 14),
+            _BreakdownSection(
+              title: 'Способы',
+              items: methodItems.take(5).toList(),
+              formatMoney: formatMoney,
+              formatPct: formatPct,
+            ),
+          ],
+          if (typeItems.isNotEmpty) ...[
+            if (lawItems.isNotEmpty ||
+                stageItems.isNotEmpty ||
+                methodItems.isNotEmpty)
+              const SizedBox(height: 14),
+            _BreakdownSection(
+              title: 'Конкурентность',
+              items: typeItems,
               formatMoney: formatMoney,
               formatPct: formatPct,
             ),
