@@ -48,6 +48,9 @@ namespace TenderAI.Infrastructure.Database
             // LotsParseJob выбирает тендеры по условию LotsParsedAt == null.
             modelBuilder.Entity<Tender>()
                .HasIndex(t => t.LotsParsedAt);
+            // HtmlParseJob выбирает по DetailParsedAt (null/устаревшие).
+            modelBuilder.Entity<Tender>()
+               .HasIndex(t => t.DetailParsedAt);
             modelBuilder.Entity<Alert>()
         .HasIndex(a => a.UserId);
             modelBuilder.Entity<Alert>()
@@ -221,6 +224,8 @@ namespace TenderAI.Infrastructure.Database
             modelBuilder.Entity<CustomerProfileStats>()
                 .Property(s => s.AvgContractValue)
                 .HasColumnType("numeric(20,2)");
+            modelBuilder.Entity<CustomerProfileStats>()
+                .HasIndex(s => s.AdvancedAnalyticsCalculatedAt);
 
             // Contract — FK на CustomerProfile.Inn. Перед сохранением контрактов
             // CustomerContractsParseJob должен создать/обновить CustomerProfile.

@@ -78,6 +78,9 @@ class _CustomerScreenState extends State<CustomerScreen> {
   List<Widget> _content(CustomerAnalytics analytics) {
     final profile = analytics.profile;
     final stats = analytics.stats;
+    final advanced = stats?.advancedStats;
+    final hasAdvancedSuppliers = advanced?.suppliers.isNotEmpty == true;
+    final hasAdvancedOkpd = advanced?.okpdGroups.isNotEmpty == true;
     return [
       _ProfileCard(profile: profile),
       const SizedBox(height: 14),
@@ -86,6 +89,38 @@ class _CustomerScreenState extends State<CustomerScreen> {
       ] else ...[
         _AiSummaryCard(stats: stats),
         const SizedBox(height: 14),
+        if (advanced != null) ...[
+          _DataCompletenessCard(
+            data: advanced.dataCompleteness,
+            formatPct: _formatPct,
+          ),
+          const SizedBox(height: 14),
+          if (advanced.contractDynamics.isNotEmpty) ...[
+            _ContractDynamicsCard(
+              items: advanced.contractDynamics,
+              formatMoney: _formatMoney,
+            ),
+            const SizedBox(height: 14),
+          ],
+          if (advanced.savingsHistogram.isNotEmpty) ...[
+            _SavingsHistogramCard(
+              items: advanced.savingsHistogram,
+              formatMoney: _formatMoney,
+              formatPct: _formatPct,
+            ),
+            const SizedBox(height: 14),
+          ],
+          if (advanced.lawBreakdown.isNotEmpty ||
+              advanced.stageBreakdown.isNotEmpty) ...[
+            _ContractStructureCard(
+              lawItems: advanced.lawBreakdown,
+              stageItems: advanced.stageBreakdown,
+              formatMoney: _formatMoney,
+              formatPct: _formatPct,
+            ),
+            const SizedBox(height: 14),
+          ],
+        ],
         _MetricsGrid(
           items: [
             _Metric('Контрактов', stats.totalContracts.toString()),
@@ -103,13 +138,26 @@ class _CustomerScreenState extends State<CustomerScreen> {
           ],
         ),
         const SizedBox(height: 14),
-        if (stats.topSuppliers.isNotEmpty)
+        if (hasAdvancedSuppliers)
+          _AdvancedSuppliersCard(
+            items: advanced!.suppliers,
+            formatMoney: _formatMoney,
+            formatPct: _formatPct,
+          )
+        else if (stats.topSuppliers.isNotEmpty)
           _TopSuppliersCard(
             items: stats.topSuppliers,
             formatMoney: _formatMoney,
           ),
-        if (stats.topSuppliers.isNotEmpty) const SizedBox(height: 14),
-        if (stats.topOkpd.isNotEmpty)
+        if (hasAdvancedSuppliers || stats.topSuppliers.isNotEmpty)
+          const SizedBox(height: 14),
+        if (hasAdvancedOkpd)
+          _AdvancedOkpdCard(
+            items: advanced!.okpdGroups,
+            formatMoney: _formatMoney,
+            formatPct: _formatPct,
+          )
+        else if (stats.topOkpd.isNotEmpty)
           _TopOkpdCard(items: stats.topOkpd, formatMoney: _formatMoney),
       ],
     ];
@@ -309,6 +357,642 @@ class _AiSummaryCard extends StatelessWidget {
   }
 }
 
+class _DataCompletenessCard extends StatelessWidget {
+  const _DataCompletenessCard({required this.data, required this.formatPct});
+
+  final CustomerDataCompleteness data;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final statusColor = data.isComplete ? p.green : p.orange;
+    final statusText = data.isComplete ? 'Готово' : 'Собирается';
+
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.data_usage_rounded, size: 18, color: p.accent2),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Готовность данных',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: statusColor.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Text(
+                  statusText,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: statusColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _CompletenessRow(
+            label: 'Детали',
+            value: '${data.detailsParsedContracts} / ${data.totalContracts}',
+            percent: data.detailsParsedPercent,
+            formatPct: formatPct,
+          ),
+          const SizedBox(height: 10),
+          _CompletenessRow(
+            label: 'Экономия',
+            value:
+                '${data.contractsWithSavingsPercent} / ${data.totalContracts}',
+            percent: data.savingsCoveragePercent,
+            formatPct: formatPct,
+          ),
+          const SizedBox(height: 10),
+          _CompletenessRow(
+            label: 'Поставщики',
+            value: '${data.contractsWithSupplier} / ${data.totalContracts}',
+            percent: data.supplierCoveragePercent,
+            formatPct: formatPct,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompletenessRow extends StatelessWidget {
+  const _CompletenessRow({
+    required this.label,
+    required this.value,
+    required this.percent,
+    required this.formatPct,
+  });
+
+  final String label;
+  final String value;
+  final double percent;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final normalized = (percent / 100).clamp(0.0, 1.0).toDouble();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: p.ink,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '$value · ${formatPct(percent)}',
+              maxLines: 1,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: p.inkDim,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: LinearProgressIndicator(
+            value: normalized,
+            minHeight: 6,
+            backgroundColor: p.surface2,
+            valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SavingsHistogramCard extends StatelessWidget {
+  const _SavingsHistogramCard({
+    required this.items,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final List<CustomerSavingsBucket> items;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final maxCount = items.fold<int>(
+      0,
+      (max, item) => item.count > max ? item.count : max,
+    );
+
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.trending_down_rounded, size: 18, color: p.accent2),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Снижение цены',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < items.length; i++) ...[
+            _SavingsBucketRow(
+              item: items[i],
+              maxCount: maxCount,
+              formatMoney: formatMoney,
+              formatPct: formatPct,
+            ),
+            if (i != items.length - 1) const SizedBox(height: 10),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SavingsBucketRow extends StatelessWidget {
+  const _SavingsBucketRow({
+    required this.item,
+    required this.maxCount,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final CustomerSavingsBucket item;
+  final int maxCount;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final normalized = maxCount > 0
+        ? (item.count / maxCount).clamp(0.0, 1.0).toDouble()
+        : 0.0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: p.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    formatMoney(item.totalValue),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: p.inkDim,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '${item.count} · ${formatPct(item.percent)}',
+              maxLines: 1,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                color: p.ink,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: LinearProgressIndicator(
+            value: normalized,
+            minHeight: 6,
+            backgroundColor: p.surface2,
+            valueColor: AlwaysStoppedAnimation<Color>(p.gold),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ContractDynamicsCard extends StatelessWidget {
+  const _ContractDynamicsCard({required this.items, required this.formatMoney});
+
+  final List<CustomerMonthlyPoint> items;
+  final String Function(double?) formatMoney;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final visible = items.length > 6 ? items.sublist(items.length - 6) : items;
+    final maxValue = visible.fold<double>(
+      0,
+      (max, item) => item.totalValue > max ? item.totalValue : max,
+    );
+    final maxCount = visible.fold<int>(
+      0,
+      (max, item) => item.count > max ? item.count : max,
+    );
+
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.timeline_rounded, size: 18, color: p.accent2),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Динамика контрактов',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < visible.length; i++) ...[
+            _MonthlyDynamicsRow(
+              item: visible[i],
+              maxValue: maxValue,
+              maxCount: maxCount,
+              formatMoney: formatMoney,
+            ),
+            if (i != visible.length - 1) const SizedBox(height: 10),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MonthlyDynamicsRow extends StatelessWidget {
+  const _MonthlyDynamicsRow({
+    required this.item,
+    required this.maxValue,
+    required this.maxCount,
+    required this.formatMoney,
+  });
+
+  final CustomerMonthlyPoint item;
+  final double maxValue;
+  final int maxCount;
+  final String Function(double?) formatMoney;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final valueRatio = maxValue > 0 ? item.totalValue / maxValue : 0.0;
+    final countRatio = maxCount > 0 ? item.count / maxCount : 0.0;
+    final normalized = (maxValue > 0 ? valueRatio : countRatio)
+        .clamp(0.0, 1.0)
+        .toDouble();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: 54,
+              child: Text(
+                _monthLabel(item.month, item.year),
+                maxLines: 1,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '${item.count} контр.',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: p.inkDim,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                formatMoney(item.totalValue),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: LinearProgressIndicator(
+            value: normalized,
+            minHeight: 6,
+            backgroundColor: p.surface2,
+            valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _monthLabel(int month, int year) {
+    const names = [
+      'янв',
+      'фев',
+      'мар',
+      'апр',
+      'май',
+      'июн',
+      'июл',
+      'авг',
+      'сен',
+      'окт',
+      'ноя',
+      'дек',
+    ];
+    final monthName = month >= 1 && month <= 12 ? names[month - 1] : 'мес';
+    return '$monthName ${year.toString().padLeft(4, '0').substring(2)}';
+  }
+}
+
+class _ContractStructureCard extends StatelessWidget {
+  const _ContractStructureCard({
+    required this.lawItems,
+    required this.stageItems,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final List<CustomerBreakdownItem> lawItems;
+  final List<CustomerBreakdownItem> stageItems;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.account_tree_rounded, size: 18, color: p.accent2),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Структура контрактов',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (lawItems.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _BreakdownSection(
+              title: 'Законы',
+              items: lawItems,
+              formatMoney: formatMoney,
+              formatPct: formatPct,
+            ),
+          ],
+          if (stageItems.isNotEmpty) ...[
+            if (lawItems.isNotEmpty) const SizedBox(height: 14),
+            _BreakdownSection(
+              title: 'Статусы',
+              items: stageItems.take(5).toList(),
+              formatMoney: formatMoney,
+              formatPct: formatPct,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _BreakdownSection extends StatelessWidget {
+  const _BreakdownSection({
+    required this.title,
+    required this.items,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final String title;
+  final List<CustomerBreakdownItem> items;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: p.inkDim,
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < items.length; i++) ...[
+          _BreakdownRow(
+            item: items[i],
+            formatMoney: formatMoney,
+            formatPct: formatPct,
+          ),
+          if (i != items.length - 1) const SizedBox(height: 10),
+        ],
+      ],
+    );
+  }
+}
+
+class _BreakdownRow extends StatelessWidget {
+  const _BreakdownRow({
+    required this.item,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final CustomerBreakdownItem item;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final normalized = (item.countPercent / 100).clamp(0.0, 1.0).toDouble();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: p.ink,
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    formatMoney(item.totalValue),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: p.inkDim,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '${item.count} · ${formatPct(item.countPercent)}',
+              maxLines: 1,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                color: p.ink,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: LinearProgressIndicator(
+            value: normalized,
+            minHeight: 6,
+            backgroundColor: p.surface2,
+            valueColor: AlwaysStoppedAnimation<Color>(p.accent2),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _MetricsGrid extends StatelessWidget {
   const _MetricsGrid({required this.items});
 
@@ -384,6 +1068,209 @@ class _MetricTile extends StatelessWidget {
     if (value.length > 18) return 15;
     if (value.length > 12) return 16;
     return 19;
+  }
+}
+
+class _AdvancedSuppliersCard extends StatelessWidget {
+  const _AdvancedSuppliersCard({
+    required this.items,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final List<CustomerSupplierAnalyticsItem> items;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ShareListCard(
+      title: 'Поставщики',
+      icon: Icons.groups_rounded,
+      children: items
+          .take(5)
+          .map(
+            (s) => _ShareRow(
+              title: s.name ?? 'ИНН ${s.inn}',
+              subtitle: 'ИНН ${s.inn} · ${s.count} контр.',
+              totalValue: s.totalValue,
+              sharePercent: s.valueSharePercent,
+              formatMoney: formatMoney,
+              formatPct: formatPct,
+            ),
+          )
+          .toList(),
+    );
+  }
+}
+
+class _AdvancedOkpdCard extends StatelessWidget {
+  const _AdvancedOkpdCard({
+    required this.items,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final List<CustomerOkpdAnalyticsItem> items;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ShareListCard(
+      title: 'Группы ОКПД2',
+      icon: Icons.category_rounded,
+      children: items
+          .take(5)
+          .map(
+            (o) => _ShareRow(
+              title: o.name ?? o.code,
+              subtitle: '${o.code} · ${o.count} контр.',
+              totalValue: o.totalValue,
+              sharePercent: o.valueSharePercent,
+              formatMoney: formatMoney,
+              formatPct: formatPct,
+            ),
+          )
+          .toList(),
+    );
+  }
+}
+
+class _ShareListCard extends StatelessWidget {
+  const _ShareListCard({
+    required this.title,
+    required this.icon,
+    required this.children,
+  });
+
+  final String title;
+  final IconData icon;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: p.accent2),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+class _ShareRow extends StatelessWidget {
+  const _ShareRow({
+    required this.title,
+    required this.subtitle,
+    required this.totalValue,
+    required this.sharePercent,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final String title;
+  final String subtitle;
+  final double totalValue;
+  final double sharePercent;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final normalized = (sharePercent / 100).clamp(0.0, 1.0).toDouble();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: p.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: p.inkDim,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  '${formatPct(sharePercent)} · ${formatMoney(totalValue)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: normalized,
+              minHeight: 6,
+              backgroundColor: p.surface2,
+              valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

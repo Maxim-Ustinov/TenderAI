@@ -1,7 +1,10 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Infrastructure.Services;
@@ -21,6 +24,12 @@ namespace TenderAI.Infrastructure.Jobs
     // их обновляет CustomerAiSummaryJob (Блок 7) через UpdateAiSummaryAsync.
     public class CustomerStatsRecalcJob
     {
+        private static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        };
+
         private readonly ICustomerProfileRepository _profiles;
         private readonly IContractRepository _contracts;
         private readonly ICustomerProfileStatsRepository _stats;
@@ -73,6 +82,16 @@ namespace TenderAI.Infrastructure.Jobs
                 contractsList)
                 ? stats.CalculatedAt
                 : null;
+
+            var advancedSnapshot = CustomerAdvancedStatsCalculator.Calculate(
+                contractsList,
+                [],
+                stats.CalculatedAt,
+                stats.StatsCompletedAt);
+            stats.AdvancedAnalyticsJson = JsonSerializer.Serialize(advancedSnapshot, JsonOptions);
+            stats.AdvancedAnalyticsVersion = CustomerAnalyticsSnapshot.CurrentVersion;
+            stats.AdvancedAnalyticsCalculatedAt = stats.CalculatedAt;
+
             var shouldEnqueueAiSummary = CustomerAiSummaryService.ShouldRegenerate(
                 stats,
                 previousStats,

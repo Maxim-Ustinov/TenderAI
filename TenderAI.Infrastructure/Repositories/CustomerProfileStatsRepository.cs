@@ -46,6 +46,9 @@ namespace TenderAI.Infrastructure.Repositories
                 existing.TopSuppliersJson = stats.TopSuppliersJson;
                 existing.TopOkpdJson = stats.TopOkpdJson;
                 existing.CalculatedAt = stats.CalculatedAt;
+                existing.AdvancedAnalyticsJson = stats.AdvancedAnalyticsJson;
+                existing.AdvancedAnalyticsVersion = stats.AdvancedAnalyticsVersion;
+                existing.AdvancedAnalyticsCalculatedAt = stats.AdvancedAnalyticsCalculatedAt;
                 existing.StatsCompletedAt = stats.StatsCompletedAt;
             }
             await _db.SaveChangesAsync();

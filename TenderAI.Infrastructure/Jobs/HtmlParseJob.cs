@@ -46,18 +46,35 @@ namespace TenderAI.Infrastructure.Jobs
         [AutomaticRetry(Attempts = 1, OnAttemptsExceeded = AttemptsExceededAction.Delete)]
         public async Task Run()
         {
-            var cutoff = DateTime.UtcNow.AddDays(-2);
+            var now = DateTime.UtcNow;
+            var backstop = now.AddDays(-90);    // совсем старые не трогаем (почти всё закрыто)
+            var retryAfter = now.AddDays(-1);   // незавершённые перепарсиваем не чаще раза в сутки
             var tenders = await _db.Tenders
+                .Include(t => t.FinancialAssurance)
                 .Where(t => t.Url != null
-                     && t.PublishedAt > cutoff
+                     && t.PublishedAt > backstop
+                     // DetailParsedAt — отметка попытки обогащения (аналог LotsParsedAt):
+                     // null = ещё не пробовали; старше суток = можно повторить (детальная
+                     // страница ЕИС наполняется не сразу). Убирает бесконечный перепарсинг
+                     // и снимает прежний костыль «только тендеры за 2 дня».
+                     && (t.DetailParsedAt == null || t.DetailParsedAt < retryAfter)
                      && (t.Customer == null
                          || t.Customer.Inn == null
                          || t.Customer.Inn == ""
                          || t.Customer.Email == null
                          || t.Customer.PhoneNumber == null
                          || t.RegionCode == null
+                         // Пустой Title: карточки ч.12 ст.93 (ezt20) на странице поиска
+                         // не содержат блока «Объект закупки», и search-парсер оставляет
+                         // Title=null. Детальный GoszakupkiParser его дотягивает
+                         // (tender.Title ??= «Наименование объекта закупки»…), но только
+                         // если тендер сюда попадёт — поэтому добавляем в выборку.
+                         || t.Title == null
+                         || t.Title == ""
                          || t.TenderProcedure == null
                          || t.TenderProcedure.ApplicationDeadline == null))
+                .OrderBy(t => t.DetailParsedAt != null)   // никогда не обработанные — первыми
+                .ThenBy(t => t.DetailParsedAt)            // затем самые «застоявшиеся»
                 .Take(30)
                 .ToListAsync();
 
@@ -80,6 +97,9 @@ namespace TenderAI.Infrastructure.Jobs
             foreach (var tender in tenders)
             {
                 index++;
+                // Помечаем попытку сразу: даже если фетч/парсинг упадёт, тендер не будет
+                // перевыбираться каждые 5 минут (повтор не раньше retryAfter — раз в сутки).
+                tender.DetailParsedAt = DateTime.UtcNow;
                 string html;
                 try
                 {

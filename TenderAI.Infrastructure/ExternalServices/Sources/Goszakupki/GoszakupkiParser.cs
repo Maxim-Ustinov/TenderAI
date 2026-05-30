@@ -678,7 +678,9 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
 
                 items.Add(new FinancialAssuranceItem
                 {
-                    Id = Guid.NewGuid(),
+                    // Id НЕ задаём вручную: ключ store-generated (ValueGeneratedOnAdd).
+                    // Предустановка Guid → EF считает строку существующей → шлёт UPDATE
+                    // по несуществующему Id → DbUpdateConcurrencyException и откат всего батча.
                     TenderId = tender.Id,
                     Category = category,
                     Year = year,    // null для "Последующие годы"
@@ -721,7 +723,7 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
 
                     items.Add(new FinancialAssuranceItem
                     {
-                        Id = Guid.NewGuid(),
+                        // Id store-generated — не задаём (см. ParseFinancialTable44).
                         TenderId = tender.Id,
                         Category = category,
                         Year = year,

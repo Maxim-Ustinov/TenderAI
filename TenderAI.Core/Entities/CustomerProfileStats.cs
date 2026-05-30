@@ -65,6 +65,12 @@ namespace TenderAI.Core.Entities
         // Когда числовые поля пересчитывались последний раз.
         public DateTime CalculatedAt { get; set; }
 
+        // Versioned Customer Analytics v2 snapshot. Код работает с typed DTO
+        // CustomerAnalyticsSnapshot, БД хранит JSON для гибкого расширения блоков.
+        public string? AdvancedAnalyticsJson { get; set; }
+        public int AdvancedAnalyticsVersion { get; set; }
+        public DateTime? AdvancedAnalyticsCalculatedAt { get; set; }
+
         // Когда статистика стала полной для текущего набора контрактов:
         // реестры контрактов успешно синхронизированы и у всех найденных
         // Contract проставлен DetailsParsedAt. Пока null — AI не должен

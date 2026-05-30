@@ -58,8 +58,14 @@ namespace TenderAI.Core.Services
 
             var total = filtered.Count();
 
+            // ThenByDescending(Id) — детерминированный тай-брейкер: PublishedAt не
+            // уникален (и бывает null), а без уникального ключа PostgreSQL не
+            // гарантирует одинаковый порядок «ничьих» между запросами разных страниц
+            // → один тендер попадал на соседние страницы (визуальные дубли при скролле),
+            // а другой проскакивал. Id (Guid PK) делает порядок тотальным и стабильным.
             var items = filtered
                 .OrderByDescending(t => t.PublishedAt)
+                .ThenByDescending(t => t.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToList();

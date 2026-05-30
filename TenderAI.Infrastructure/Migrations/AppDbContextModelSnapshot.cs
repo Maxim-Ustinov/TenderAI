@@ -238,6 +238,15 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<Guid>("CustomerProfileId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("AdvancedAnalyticsCalculatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AdvancedAnalyticsJson")
+                        .HasColumnType("text");
+
+                    b.Property<int>("AdvancedAnalyticsVersion")
+                        .HasColumnType("integer");
+
                     b.Property<string>("AiSummary")
                         .HasColumnType("text");
 
@@ -305,6 +314,8 @@ namespace TenderAI.Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("CustomerProfileId");
+
+                    b.HasIndex("AdvancedAnalyticsCalculatedAt");
 
                     b.ToTable("CustomerProfileStats");
                 });
@@ -579,6 +590,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("BankingSupport")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("DetailParsedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("ExternalId")
                         .IsRequired()
                         .HasColumnType("text");
@@ -623,6 +637,8 @@ namespace TenderAI.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DetailParsedAt");
 
                     b.HasIndex("ExternalId")
                         .IsUnique();

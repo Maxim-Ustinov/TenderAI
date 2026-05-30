@@ -21,6 +21,11 @@ namespace TenderAI.Core.Entities
     // Это снимает бесконечный перепарсинг таких тендеров.
     public DateTime? LotsParsedAt { get; set; }
 
+    // Время попытки детального обогащения HtmlParseJob (аналог LotsParsedAt).
+    // null — ещё не обрабатывался. Незавершённые перепарсиваются не чаще раза
+    // в сутки; снимает прежний костыль «брать только тендеры за 2 дня».
+    public DateTime? DetailParsedAt { get; set; }
+
     public Customer? Customer { get; set; }
     public TenderProcedure? TenderProcedure { get; set; }
     public ContractPrice? ContractPrice { get; set; }

@@ -88,6 +88,7 @@ namespace TenderAI.Core.DTOs
         public decimal? AvgContractValue { get; set; }
         public List<CustomerTopSupplierDTO> TopSuppliers { get; set; } = [];
         public List<CustomerTopOkpdDTO> TopOkpd { get; set; } = [];
+        public CustomerAnalyticsSnapshot? AdvancedStats { get; set; }
         public string? AiSummary { get; set; }
         public int? ReliabilityScore { get; set; }
         public List<string> RedFlags { get; set; } = [];
@@ -114,6 +115,7 @@ namespace TenderAI.Core.DTOs
                 AvgContractValue = stats.AvgContractValue,
                 TopSuppliers = ParseList<CustomerTopSupplierDTO>(stats.TopSuppliersJson),
                 TopOkpd = ParseList<CustomerTopOkpdDTO>(stats.TopOkpdJson),
+                AdvancedStats = ParseObject<CustomerAnalyticsSnapshot>(stats.AdvancedAnalyticsJson),
                 AiSummary = stats.AiSummary,
                 ReliabilityScore = stats.ReliabilityScore,
                 RedFlags = ParseList<string>(stats.RedFlagsJson),
@@ -136,6 +138,21 @@ namespace TenderAI.Core.DTOs
             catch
             {
                 return [];
+            }
+        }
+
+        private static T? ParseObject<T>(string? json) where T : class
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                return JsonSerializer.Deserialize<T>(
+                    json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch
+            {
+                return null;
             }
         }
     }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
+using TenderAI.Core.Services;
 using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 using TenderAI.Infrastructure.Services;
@@ -39,6 +40,15 @@ var tests = new (string Name, Action Run)[]
     ("stats calculator: missing savings excluded from avg", CustomerStatsCalculatorTests.MissingSavings_AvgFromNonNull),
     ("stats calculator: top suppliers ordered by value", CustomerStatsCalculatorTests.TopSuppliers_OrderedByValue),
     ("stats calculator: 44+223 combined into one aggregate", CustomerStatsCalculatorTests.Mix_44_And_223_Combined),
+    ("advanced stats calculator: empty contracts returns empty snapshot", CustomerAdvancedStatsCalculatorTests.Empty_ReturnsEmptySnapshot),
+    ("advanced stats calculator: completeness and monthly breakdowns", CustomerAdvancedStatsCalculatorTests.CompletenessAndBreakdowns),
+    ("advanced stats calculator: savings histogram buckets", CustomerAdvancedStatsCalculatorTests.SavingsHistogram_Buckets),
+    ("advanced stats calculator: suppliers and okpd groups", CustomerAdvancedStatsCalculatorTests.SuppliersAndOkpdGroups),
+    ("customer analytics snapshot: empty defaults serialize", CustomerAnalyticsSnapshotTests.EmptyDefaults_Serialize),
+    ("customer analytics snapshot: roundtrip preserves typed payload", CustomerAnalyticsSnapshotTests.RoundTrip_PreservesTypedPayload),
+    ("customer analytics dto: advanced snapshot parsed", CustomerAnalyticsSnapshotTests.Dto_ParsesAdvancedSnapshot),
+    ("customer analytics prompt: null snapshot is explicit", CustomerAnalyticsPromptBuilderTests.NullSnapshot_IsExplicit),
+    ("customer analytics prompt: builds compact summary", CustomerAnalyticsPromptBuilderTests.BuildsCompactSummary),
     ("ai summary trigger: below min contracts skips", CustomerAiSummaryTriggerTests.BelowMinContracts_Skips),
     ("ai summary trigger: missing previous summary generates", CustomerAiSummaryTriggerTests.MissingPreviousSummary_Generates),
     ("ai summary trigger: small delta skips", CustomerAiSummaryTriggerTests.SmallDelta_Skips),
@@ -770,6 +780,415 @@ internal static class CustomerStatsCalculatorTests
         Check.Equal(600m, stats.TotalContractsValue, "TotalContractsValue combined");
         Check.Equal(2, stats.UniqueSuppliersCount, "Unique suppliers (без null)");
         Check.Equal(10m, stats.AvgSavingsPercent, "Avg savings from only one known");
+    }
+}
+
+internal static class CustomerAdvancedStatsCalculatorTests
+{
+    private static readonly DateTime Now =
+        DateTime.SpecifyKind(new DateTime(2026, 5, 30, 12, 0, 0), DateTimeKind.Utc);
+
+    public static void Empty_ReturnsEmptySnapshot()
+    {
+        var snapshot = CustomerAdvancedStatsCalculator.Calculate([], [], Now);
+
+        Check.Equal(CustomerAnalyticsSnapshot.CurrentVersion, snapshot.Version, "Version");
+        Check.Equal(Now, snapshot.CalculatedAt, "CalculatedAt");
+        Check.Equal(0, snapshot.DataCompleteness.TotalContracts, "TotalContracts");
+        Check.Equal(0m, snapshot.DataCompleteness.DetailsParsedPercent, "DetailsParsedPercent");
+        Check.True(!snapshot.DataCompleteness.IsComplete, "IsComplete false");
+        Check.Equal(0, snapshot.ContractDynamics.Count, "ContractDynamics.Count");
+        Check.Equal(0, snapshot.LawBreakdown.Count, "LawBreakdown.Count");
+        Check.Equal(0, snapshot.StageBreakdown.Count, "StageBreakdown.Count");
+        Check.Equal(0, snapshot.SavingsHistogram.Count, "SavingsHistogram.Count");
+        Check.Equal(0, snapshot.Suppliers.Count, "Suppliers.Count");
+        Check.Equal(0, snapshot.OkpdGroups.Count, "OkpdGroups.Count");
+    }
+
+    public static void CompletenessAndBreakdowns()
+    {
+        var completedAt = Now.AddMinutes(-1);
+        var contracts = new List<Contract>
+        {
+            Contract("1", 44, 100m, concludedAt: new DateTime(2026, 5, 1),
+                stage: "Исполнение", savings: 0m, supplierInn: "S1", detailsParsed: true),
+            Contract("2", 44, 200m, concludedAt: new DateTime(2026, 5, 10),
+                stage: "Исполнение", savings: 10m, detailsParsed: true),
+            Contract("3", 223, 300m, concludedAt: new DateTime(2026, 4, 20),
+                stage: "Завершено", supplierInn: "S2", detailsParsed: true)
+        };
+
+        var snapshot = CustomerAdvancedStatsCalculator.Calculate(contracts, [], Now, completedAt);
+
+        Check.Equal(3, snapshot.DataCompleteness.TotalContracts, "TotalContracts");
+        Check.Equal(3, snapshot.DataCompleteness.DetailsParsedContracts, "DetailsParsedContracts");
+        Check.Equal(2, snapshot.DataCompleteness.ContractsWithSavingsPercent, "ContractsWithSavingsPercent");
+        Check.Equal(2, snapshot.DataCompleteness.ContractsWithSupplier, "ContractsWithSupplier");
+        Check.Equal(100m, snapshot.DataCompleteness.DetailsParsedPercent, "DetailsParsedPercent");
+        Check.Equal(66.67m, snapshot.DataCompleteness.SavingsCoveragePercent, "SavingsCoveragePercent");
+        Check.True(snapshot.DataCompleteness.IsComplete, "IsComplete");
+
+        Check.Equal(2, snapshot.ContractDynamics.Count, "ContractDynamics.Count");
+        Check.Equal(2026, snapshot.ContractDynamics[0].Year, "ContractDynamics[0].Year");
+        Check.Equal(4, snapshot.ContractDynamics[0].Month, "ContractDynamics[0].Month");
+        Check.Equal(1, snapshot.ContractDynamics[0].Count, "ContractDynamics[0].Count");
+        Check.Equal(300m, snapshot.ContractDynamics[0].TotalValue, "ContractDynamics[0].TotalValue");
+        Check.Equal(5, snapshot.ContractDynamics[1].Month, "ContractDynamics[1].Month");
+        Check.Equal(2, snapshot.ContractDynamics[1].Count, "ContractDynamics[1].Count");
+        Check.Equal(300m, snapshot.ContractDynamics[1].TotalValue, "ContractDynamics[1].TotalValue");
+
+        var law44 = snapshot.LawBreakdown.Single(i => i.Key == "44");
+        Check.Equal("44-ФЗ", law44.Label, "LawBreakdown 44 label");
+        Check.Equal(2, law44.Count, "LawBreakdown 44 count");
+        Check.Equal(300m, law44.TotalValue, "LawBreakdown 44 value");
+        Check.Equal(66.67m, law44.CountPercent, "LawBreakdown 44 count percent");
+
+        var active = snapshot.StageBreakdown.Single(i => i.Key == "Исполнение");
+        Check.Equal(2, active.Count, "StageBreakdown active count");
+        Check.Equal(300m, active.TotalValue, "StageBreakdown active value");
+    }
+
+    public static void SavingsHistogram_Buckets()
+    {
+        var contracts = new List<Contract>
+        {
+            Contract("neg", 44, 100m, savings: -1m),
+            Contract("zero", 44, 100m, savings: 0m),
+            Contract("low", 44, 100m, savings: 4m),
+            Contract("mid", 44, 100m, savings: 12m),
+            Contract("high", 44, 100m, savings: 25m),
+            Contract("very-high", 44, 100m, savings: 45m),
+            Contract("unknown", 44, 100m, savings: null)
+        };
+
+        var snapshot = CustomerAdvancedStatsCalculator.Calculate(contracts, [], Now);
+
+        Check.Equal(6, snapshot.SavingsHistogram.Count, "SavingsHistogram.Count");
+        Check.Equal(1, snapshot.SavingsHistogram.Single(b => b.Key == "negative").Count, "negative count");
+        Check.Equal(1, snapshot.SavingsHistogram.Single(b => b.Key == "zero").Count, "zero count");
+        Check.Equal(1, snapshot.SavingsHistogram.Single(b => b.Key == "0-5").Count, "0-5 count");
+        Check.Equal(1, snapshot.SavingsHistogram.Single(b => b.Key == "5-15").Count, "5-15 count");
+        Check.Equal(1, snapshot.SavingsHistogram.Single(b => b.Key == "15-30").Count, "15-30 count");
+        Check.Equal(1, snapshot.SavingsHistogram.Single(b => b.Key == "30-plus").Count, "30-plus count");
+        Check.Equal(16.67m, snapshot.SavingsHistogram[0].Percent, "bucket percent");
+    }
+
+    public static void SuppliersAndOkpdGroups()
+    {
+        var contracts = new List<Contract>
+        {
+            Contract("1", 44, 100m, supplierInn: "S1", supplierName: "ООО 1",
+                okpdCode: "41.20.40.000", okpdName: "Строительство"),
+            Contract("2", 44, 50m, supplierInn: "S1", supplierName: "ООО 1",
+                okpdCode: "41.20.50.000", okpdName: "Строительство"),
+            Contract("3", 44, 120m, supplierInn: "S2", supplierName: "ООО 2",
+                okpdCode: "10.32.21.000", okpdName: "Нектары"),
+            Contract("4", 44, 30m)
+        };
+
+        var snapshot = CustomerAdvancedStatsCalculator.Calculate(contracts, [], Now);
+
+        Check.Equal(2, snapshot.Suppliers.Count, "Suppliers.Count");
+        Check.Equal("S1", snapshot.Suppliers[0].Inn, "Suppliers[0].Inn");
+        Check.Equal(2, snapshot.Suppliers[0].Count, "Suppliers[0].Count");
+        Check.Equal(150m, snapshot.Suppliers[0].TotalValue, "Suppliers[0].TotalValue");
+        Check.Equal(50m, snapshot.Suppliers[0].ValueSharePercent, "Suppliers[0].ValueSharePercent");
+        Check.Equal("S2", snapshot.Suppliers[1].Inn, "Suppliers[1].Inn");
+        Check.Equal(40m, snapshot.Suppliers[1].ValueSharePercent, "Suppliers[1].ValueSharePercent");
+
+        Check.Equal(2, snapshot.OkpdGroups.Count, "OkpdGroups.Count");
+        Check.Equal("41.20", snapshot.OkpdGroups[0].Code, "OkpdGroups[0].Code");
+        Check.Equal(2, snapshot.OkpdGroups[0].Count, "OkpdGroups[0].Count");
+        Check.Equal(150m, snapshot.OkpdGroups[0].TotalValue, "OkpdGroups[0].TotalValue");
+        Check.Equal(50m, snapshot.OkpdGroups[0].ValueSharePercent, "OkpdGroups[0].ValueSharePercent");
+        Check.Equal("10.32", snapshot.OkpdGroups[1].Code, "OkpdGroups[1].Code");
+    }
+
+    private static Contract Contract(
+        string registryNumber,
+        int lawType,
+        decimal? finalPrice,
+        DateTime? concludedAt = null,
+        string? stage = null,
+        decimal? savings = null,
+        string? supplierInn = null,
+        string? supplierName = null,
+        string? okpdCode = null,
+        string? okpdName = null,
+        bool detailsParsed = false)
+    {
+        return new Contract
+        {
+            Id = Guid.NewGuid(),
+            RegistryNumber = registryNumber,
+            LawType = lawType,
+            CustomerInn = "9710075487",
+            FinalPrice = finalPrice,
+            ConcludedAt = concludedAt.HasValue
+                ? DateTime.SpecifyKind(concludedAt.Value, DateTimeKind.Utc)
+                : null,
+            Stage = stage,
+            SavingsPercent = savings,
+            SupplierInn = supplierInn,
+            SupplierName = supplierName,
+            OkpdCode = okpdCode,
+            OkpdName = okpdName,
+            DetailsParsedAt = detailsParsed ? Now : null
+        };
+    }
+}
+
+internal static class CustomerAnalyticsSnapshotTests
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
+
+    public static void EmptyDefaults_Serialize()
+    {
+        var snapshot = new CustomerAnalyticsSnapshot();
+
+        var json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        var restored = JsonSerializer.Deserialize<CustomerAnalyticsSnapshot>(json, JsonOptions);
+
+        Check.NotNull(restored, "Snapshot");
+        Check.Equal(CustomerAnalyticsSnapshot.CurrentVersion, restored!.Version, "Version");
+        Check.NotNull(restored.DataCompleteness, "DataCompleteness");
+        Check.Equal(0, restored!.ContractDynamics.Count, "ContractDynamics.Count");
+        Check.Equal(0, restored.LawBreakdown.Count, "LawBreakdown.Count");
+        Check.Equal(0, restored.StageBreakdown.Count, "StageBreakdown.Count");
+        Check.Equal(0, restored.SavingsHistogram.Count, "SavingsHistogram.Count");
+        Check.Equal(0, restored.Suppliers.Count, "Suppliers.Count");
+        Check.Equal(0, restored.OkpdGroups.Count, "OkpdGroups.Count");
+    }
+
+    public static void RoundTrip_PreservesTypedPayload()
+    {
+        var now = new DateTime(2026, 5, 30, 9, 0, 0, DateTimeKind.Utc);
+        var snapshot = new CustomerAnalyticsSnapshot
+        {
+            CalculatedAt = now,
+            DataCompleteness = new CustomerAnalyticsDataCompleteness
+            {
+                TotalContracts = 10,
+                DetailsParsedContracts = 8,
+                ContractsWithSavingsPercent = 6,
+                ContractsWithSupplier = 7,
+                DetailsParsedPercent = 80m,
+                SavingsCoveragePercent = 60m,
+                SupplierCoveragePercent = 70m,
+                IsComplete = false
+            },
+            ContractDynamics =
+            [
+                new CustomerMonthlyPoint
+                {
+                    Year = 2026,
+                    Month = 5,
+                    Count = 3,
+                    TotalValue = 1500m
+                }
+            ],
+            LawBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "44",
+                    Label = "44-ФЗ",
+                    Count = 7,
+                    TotalValue = 1000m,
+                    CountPercent = 70m,
+                    ValuePercent = 66.67m
+                }
+            ],
+            SavingsHistogram =
+            [
+                new CustomerSavingsBucket
+                {
+                    Key = "zero",
+                    Label = "Без снижения",
+                    FromPercent = 0m,
+                    ToPercent = 0m,
+                    Count = 2,
+                    Percent = 20m,
+                    TotalValue = 300m
+                }
+            ],
+            Suppliers =
+            [
+                new CustomerSupplierAnalyticsItem
+                {
+                    Inn = "7703011490",
+                    Name = "ООО ТЕСТ",
+                    Count = 4,
+                    TotalValue = 900m,
+                    ValueSharePercent = 60m
+                }
+            ],
+            OkpdGroups =
+            [
+                new CustomerOkpdAnalyticsItem
+                {
+                    Code = "41.20",
+                    Name = "Строительство",
+                    Count = 5,
+                    TotalValue = 1200m,
+                    ValueSharePercent = 80m
+                }
+            ]
+        };
+
+        var json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        var restored = JsonSerializer.Deserialize<CustomerAnalyticsSnapshot>(json, JsonOptions);
+
+        Check.Equal(CustomerAnalyticsSnapshot.CurrentVersion, restored?.Version, "Version");
+        Check.Equal(now, restored!.CalculatedAt, "CalculatedAt");
+        Check.Equal(10, restored.DataCompleteness.TotalContracts, "TotalContracts");
+        Check.Equal(80m, restored.DataCompleteness.DetailsParsedPercent, "DetailsParsedPercent");
+        Check.Equal(2026, restored.ContractDynamics[0].Year, "ContractDynamics[0].Year");
+        Check.Equal("44-ФЗ", restored.LawBreakdown[0].Label, "LawBreakdown[0].Label");
+        Check.Equal("zero", restored.SavingsHistogram[0].Key, "SavingsHistogram[0].Key");
+        Check.Equal("7703011490", restored.Suppliers[0].Inn, "Suppliers[0].Inn");
+        Check.Equal("41.20", restored.OkpdGroups[0].Code, "OkpdGroups[0].Code");
+    }
+
+    public static void Dto_ParsesAdvancedSnapshot()
+    {
+        var now = new DateTime(2026, 5, 30, 10, 0, 0, DateTimeKind.Utc);
+        var snapshot = new CustomerAnalyticsSnapshot
+        {
+            CalculatedAt = now,
+            DataCompleteness = new CustomerAnalyticsDataCompleteness
+            {
+                TotalContracts = 12,
+                DetailsParsedContracts = 9,
+                DetailsParsedPercent = 75m
+            },
+            LawBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "44",
+                    Label = "44-ФЗ",
+                    Count = 12,
+                    TotalValue = 1200m,
+                    CountPercent = 100m,
+                    ValuePercent = 100m
+                }
+            ]
+        };
+        var stats = new CustomerProfileStats
+        {
+            CustomerProfileId = Guid.NewGuid(),
+            CalculatedAt = now,
+            AdvancedAnalyticsJson = JsonSerializer.Serialize(snapshot, JsonOptions),
+            AdvancedAnalyticsVersion = CustomerAnalyticsSnapshot.CurrentVersion,
+            AdvancedAnalyticsCalculatedAt = now
+        };
+
+        var dto = CustomerProfileStatsDTO.FromEntity(stats);
+
+        Check.NotNull(dto.AdvancedStats, "AdvancedStats");
+        Check.Equal(CustomerAnalyticsSnapshot.CurrentVersion, dto.AdvancedStats!.Version, "AdvancedStats.Version");
+        Check.Equal(12, dto.AdvancedStats.DataCompleteness.TotalContracts, "AdvancedStats.TotalContracts");
+        Check.Equal(1, dto.AdvancedStats.LawBreakdown.Count, "AdvancedStats.LawBreakdown.Count");
+        Check.Equal("44-ФЗ", dto.AdvancedStats.LawBreakdown[0].Label, "AdvancedStats.LawBreakdown[0].Label");
+    }
+}
+
+internal static class CustomerAnalyticsPromptBuilderTests
+{
+    public static void NullSnapshot_IsExplicit()
+    {
+        var text = CustomerAnalyticsPromptBuilder.Build(null);
+
+        Check.Contains("пока не собрана", text, "null snapshot message");
+    }
+
+    public static void BuildsCompactSummary()
+    {
+        var snapshot = new CustomerAnalyticsSnapshot
+        {
+            DataCompleteness = new CustomerAnalyticsDataCompleteness
+            {
+                TotalContracts = 10,
+                DetailsParsedContracts = 8,
+                ContractsWithSavingsPercent = 6,
+                ContractsWithSupplier = 7,
+                DetailsParsedPercent = 80m,
+                SavingsCoveragePercent = 60m,
+                SupplierCoveragePercent = 70m,
+                IsComplete = false
+            },
+            LawBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "44",
+                    Label = "44-ФЗ",
+                    Count = 7,
+                    TotalValue = 1_200_000m,
+                    CountPercent = 70m,
+                    ValuePercent = 80m
+                }
+            ],
+            StageBreakdown =
+            [
+                new CustomerBreakdownItem
+                {
+                    Key = "Исполнение",
+                    Label = "Исполнение",
+                    Count = 5,
+                    TotalValue = 900_000m,
+                    CountPercent = 50m,
+                    ValuePercent = 60m
+                }
+            ],
+            SavingsHistogram =
+            [
+                new CustomerSavingsBucket
+                {
+                    Key = "zero",
+                    Label = "Без снижения",
+                    Count = 2,
+                    Percent = 33.33m,
+                    TotalValue = 300_000m
+                }
+            ],
+            Suppliers =
+            [
+                new CustomerSupplierAnalyticsItem
+                {
+                    Inn = "7703011490",
+                    Name = "ООО ТЕСТ",
+                    Count = 4,
+                    TotalValue = 800_000m,
+                    ValueSharePercent = 66.67m
+                }
+            ],
+            OkpdGroups =
+            [
+                new CustomerOkpdAnalyticsItem
+                {
+                    Code = "41.20",
+                    Name = "Строительство",
+                    Count = 5,
+                    TotalValue = 1_000_000m,
+                    ValueSharePercent = 83.33m
+                }
+            ]
+        };
+
+        var text = CustomerAnalyticsPromptBuilder.Build(snapshot);
+
+        Check.Contains("Готовность данных: собирается", text, "completeness status");
+        Check.Contains("детали 8/10 (80%)", text, "details coverage");
+        Check.Contains("Законы: 44-ФЗ: 7 (70%), 1 200 000 ₽", text, "law breakdown");
+        Check.Contains("Снижение цены: Без снижения: 2 (33.33%), 300 000 ₽", text, "savings bucket");
+        Check.Contains("ООО ТЕСТ: 4 контр., 800 000 ₽, доля 66.67%", text, "supplier concentration");
+        Check.Contains("41.20 Строительство: 5 контр., 1 000 000 ₽, доля 83.33%", text, "okpd group");
     }
 }
 

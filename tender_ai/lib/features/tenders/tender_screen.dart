@@ -283,36 +283,40 @@ class TenderScreen extends StatelessWidget {
       ]);
     }
 
-    if (tender.bidAssurance != null &&
-        _hasBidAssuranceData(tender.bidAssurance!)) {
-      widgets.addAll([
-        _SectionHead(
-          icon: Icons.lock_clock_rounded,
-          iconColor: p.accent,
-          title: 'ОБЕСПЕЧЕНИЕ ЗАЯВКИ',
-        ),
-        const SizedBox(height: 10),
-        _BidAssuranceCard(
-          assurance: tender.bidAssurance!,
-          formatPrice: _formatPrice,
-        ),
-        const SizedBox(height: 18),
-      ]);
-    }
+    // Обеспечения показываем всегда: при отсутствии данных выводим «Не указано»
+    // (в тендерплане поле присутствует всегда, а не исчезает из карточки).
+    final hasBid = tender.bidAssurance != null &&
+        _hasBidAssuranceData(tender.bidAssurance!);
+    widgets.addAll([
+      _SectionHead(
+        icon: Icons.lock_clock_rounded,
+        iconColor: p.accent,
+        title: 'ОБЕСПЕЧЕНИЕ ЗАЯВКИ',
+      ),
+      const SizedBox(height: 10),
+      hasBid
+          ? _BidAssuranceCard(
+              assurance: tender.bidAssurance!,
+              formatPrice: _formatPrice,
+            )
+          : const _NotSpecifiedCard(),
+      const SizedBox(height: 18),
+    ]);
 
-    if (tender.executionAssurance != null &&
-        _hasExecutionAssuranceData(tender.executionAssurance!)) {
-      widgets.addAll([
-        _SectionHead(
-          icon: Icons.shield_rounded,
-          iconColor: p.gold,
-          title: 'ОБЕСПЕЧЕНИЕ ИСПОЛНЕНИЯ',
-        ),
-        const SizedBox(height: 10),
-        _ExecutionAssuranceCard(assurance: tender.executionAssurance!),
-        const SizedBox(height: 18),
-      ]);
-    }
+    final hasExec = tender.executionAssurance != null &&
+        _hasExecutionAssuranceData(tender.executionAssurance!);
+    widgets.addAll([
+      _SectionHead(
+        icon: Icons.shield_rounded,
+        iconColor: p.gold,
+        title: 'ОБЕСПЕЧЕНИЕ ИСПОЛНЕНИЯ',
+      ),
+      const SizedBox(height: 10),
+      hasExec
+          ? _ExecutionAssuranceCard(assurance: tender.executionAssurance!)
+          : const _NotSpecifiedCard(),
+      const SizedBox(height: 18),
+    ]);
 
     if (tender.qualityWarranty != null &&
         _hasQualityWarrantyData(tender.qualityWarranty!)) {
@@ -528,6 +532,11 @@ class TenderScreen extends StatelessWidget {
                     currency: price?.currency ?? '₽',
                     deadline: deadline,
                     deadlineColors: deadlineColors,
+                  ),
+                  const SizedBox(height: 10),
+                  _AssuranceSummary(
+                    bid: tender.bidAssurance,
+                    execution: tender.executionAssurance,
                   ),
                   const SizedBox(height: 18),
                   ..._officialSections(p, customer, procedure),
@@ -979,6 +988,105 @@ class _PriceCard extends StatelessWidget {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+// Компактная сводка обеспечений рядом с ценой (как в тендерплане): два пилла
+// «Обеспечение заявки / контракта» с процентом (или суммой / «—»).
+class _AssuranceSummary extends StatelessWidget {
+  const _AssuranceSummary({required this.bid, required this.execution});
+  final BidAssurance? bid;
+  final ExecutionAssurance? execution;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: _AssurancePill(label: 'Обеспечение заявки', value: _bidValue()),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _AssurancePill(
+            label: 'Обеспечение контракта',
+            value: _execValue(),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _bidValue() {
+    final b = bid;
+    if (b != null && b.percent != null) return '${_fmtPct(b.percent!)}%';
+    if (b != null && b.amount != null) return _fmtMoney(b.amount!);
+    if (b?.required == false) return 'Не требуется';
+    return '—';
+  }
+
+  String _execValue() {
+    final e = execution;
+    if (e != null && e.percent != null) return '${_fmtPct(e.percent!)}%';
+    if (e?.required == false) return 'Не требуется';
+    return '—';
+  }
+
+  static String _fmtPct(double v) => v == v.truncateToDouble()
+      ? v.toInt().toString()
+      : v.toString().replaceAll('.', ',');
+
+  static String _fmtMoney(double v) {
+    final s = v.toStringAsFixed(0).replaceAllMapped(
+          RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+          (m) => '${m[1]} ',
+        );
+    return '$s ₽';
+  }
+}
+
+class _AssurancePill extends StatelessWidget {
+  const _AssurancePill({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+              color: p.inkDim,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
+            ),
+          ),
         ],
       ),
     );
@@ -1898,6 +2006,34 @@ class _ExecutionAssuranceCard extends StatelessWidget {
   static String _formatPercent(double p) {
     if (p == p.truncateToDouble()) return p.toInt().toString();
     return p.toString().replaceAll('.', ',');
+  }
+}
+
+// Карточка-заглушка для секций, которые показываем всегда (обеспечения),
+// когда данных в источнике нет.
+class _NotSpecifiedCard extends StatelessWidget {
+  const _NotSpecifiedCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Text(
+        'Не указано',
+        style: TextStyle(
+          fontFamily: 'Manrope',
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: p.inkDim,
+        ),
+      ),
+    );
   }
 }
 

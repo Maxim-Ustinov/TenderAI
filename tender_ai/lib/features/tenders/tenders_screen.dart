@@ -148,6 +148,9 @@ class _TendersScreenState extends State<TendersScreen> {
   Future<void> _saveTender(Tender tender) async {
     final ok = await savedService.save(tender.id);
     if (!mounted) return;
+    // Не копим очередь снэков при быстрых сохранениях — иначе они показываются
+    // друг за другом по 2 сек и кажется, что уведомление «висит вечность».
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     if (!ok) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -171,9 +174,12 @@ class _TendersScreenState extends State<TendersScreen> {
               size: 20,
             ),
             const SizedBox(width: 10),
-            Text(
-              'Сохранено в избранное',
-              style: TextStyle(color: context.pal.ink, fontFamily: 'Manrope'),
+            Flexible(
+              child: Text(
+                'Сохранено в избранное',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: context.pal.ink, fontFamily: 'Manrope'),
+              ),
             ),
           ],
         ),
