@@ -52,6 +52,9 @@ namespace TenderAI.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("AdmittedCount")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("ConcludedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -96,6 +99,12 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("OkpdName")
                         .HasColumnType("text");
 
+                    b.Property<int?>("ParticipantsCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("ParticipantsParsedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("ProcurementMethod")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)");
@@ -136,6 +145,8 @@ namespace TenderAI.Infrastructure.Migrations
                     b.HasIndex("DetailsParsedAt");
 
                     b.HasIndex("LastSyncedAt");
+
+                    b.HasIndex("ParticipantsParsedAt");
 
                     b.HasIndex("Stage");
 
@@ -591,6 +602,9 @@ namespace TenderAI.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("AdmittedCount")
+                        .HasColumnType("integer");
+
                     b.Property<string>("BankingSupport")
                         .HasColumnType("text");
 
@@ -609,6 +623,12 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.Property<string>("NationalRegime")
                         .HasColumnType("text");
+
+                    b.Property<int?>("ParticipantsCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("ParticipantsParsedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("PlanGraphPosition")
                         .HasColumnType("text");
@@ -648,6 +668,8 @@ namespace TenderAI.Infrastructure.Migrations
                         .IsUnique();
 
                     b.HasIndex("LotsParsedAt");
+
+                    b.HasIndex("ParticipantsParsedAt");
 
                     b.ToTable("Tenders");
                 });

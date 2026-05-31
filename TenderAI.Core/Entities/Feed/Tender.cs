@@ -26,6 +26,14 @@ namespace TenderAI.Core.Entities
     // в сутки; снимает прежний костыль «брать только тендеры за 2 дня».
     public DateTime? DetailParsedAt { get; set; }
 
+    // Участники из протокола подведения итогов (ветка A — по тендерам ленты).
+    // ParticipantsCount — подано заявок, AdmittedCount — допущено (соответствует
+    // требованиям). ParticipantsParsedAt — маркер обработки (как DetailParsedAt):
+    // not null = пробовали, повторно не берём (несостоявшиеся/без протокола — норма).
+    public int? ParticipantsCount { get; set; }
+    public int? AdmittedCount { get; set; }
+    public DateTime? ParticipantsParsedAt { get; set; }
+
     public Customer? Customer { get; set; }
     public TenderProcedure? TenderProcedure { get; set; }
     public ContractPrice? ContractPrice { get; set; }

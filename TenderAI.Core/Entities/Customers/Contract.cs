@@ -83,6 +83,14 @@ namespace TenderAI.Core.Entities
         // нашли — у 223-ФЗ часто нет SupplierInn, это нормально).
         public DateTime? DetailsParsedAt { get; set; }
 
+        // Участники из протокола подведения итогов (ветка B — бэкфилл по контрактам
+        // через TenderRegNumber). ParticipantsCount — подано заявок, AdmittedCount —
+        // допущено. ParticipantsParsedAt — маркер (как DetailsParsedAt): not null =
+        // пробовали, повторно не берём (несостоявшиеся/без протокола — норма).
+        public int? ParticipantsCount { get; set; }
+        public int? AdmittedCount { get; set; }
+        public DateTime? ParticipantsParsedAt { get; set; }
+
         public DateTime CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }
     }

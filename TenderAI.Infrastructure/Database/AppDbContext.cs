@@ -51,6 +51,9 @@ namespace TenderAI.Infrastructure.Database
             // HtmlParseJob выбирает по DetailParsedAt (null/устаревшие).
             modelBuilder.Entity<Tender>()
                .HasIndex(t => t.DetailParsedAt);
+            // Ветка A: джоб участников берёт тендеры по ParticipantsParsedAt == null.
+            modelBuilder.Entity<Tender>()
+               .HasIndex(t => t.ParticipantsParsedAt);
             modelBuilder.Entity<Alert>()
         .HasIndex(a => a.UserId);
             modelBuilder.Entity<Alert>()
@@ -241,6 +244,9 @@ namespace TenderAI.Infrastructure.Database
             // ContractDetailParseJob выбирает контракты по c.DetailsParsedAt == null.
             modelBuilder.Entity<Contract>()
                 .HasIndex(c => c.DetailsParsedAt);
+            // Ветка B: бэкфилл участников берёт контракты по ParticipantsParsedAt == null.
+            modelBuilder.Entity<Contract>()
+                .HasIndex(c => c.ParticipantsParsedAt);
             modelBuilder.Entity<Contract>()
                 .Property(c => c.CustomerInn)
                 .HasMaxLength(20);

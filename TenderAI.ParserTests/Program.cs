@@ -61,6 +61,10 @@ var tests = new (string Name, Action Run)[]
     ("deep analysis aggregator: customer reliability from stats", DeepAnalysisAggregatorTests.CustomerReliability_UsesStatsScore),
     ("deep analysis aggregator: zero-contract stats are neutral", DeepAnalysisAggregatorTests.ZeroContractsStats_AreNeutral),
     ("deep analysis aggregator: no stats keeps gpt component", DeepAnalysisAggregatorTests.NoStats_KeepsGptComponent),
+    ("protocol participants: bid-list extracts counts", ProtocolParticipantsParserTests.BidList_ExtractsCounts),
+    ("protocol participants: inconsistent summary warns", ProtocolParticipantsParserTests.BidList_InconsistentSummary_Warns),
+    ("protocol participants: missing summary is structural fail", ProtocolParticipantsParserTests.BidList_MissingSummary_IsStructuralFail),
+    ("protocol participants: procedure and protocol-id helpers", ProtocolParticipantsParserTests.Helpers_ProcedureAndProtocolId),
 };
 
 var failures = 0;
@@ -1000,6 +1004,67 @@ internal static class ProcurementMethodClassifierTests
             ProcurementMethodKind.Unknown,
             ProcurementMethodClassifier.Classify("Неконкурентная закупка"),
             "non-competitive generic unknown");
+    }
+}
+
+internal static class ProtocolParticipantsParserTests
+{
+    public static void BidList_ExtractsCounts()
+    {
+        var parser = new ProtocolParticipantsParser();
+
+        var r1 = parser.ParseBidList(
+            "<div>Подано заявок 8 (из них соответствует требованиям: 8 ; отклонено: 0)</div>",
+            "bid-list-1");
+        Check.True(r1.Success, "r1 success");
+        Check.Equal<int?>(8, r1.Item!.SubmittedCount, "r1 submitted");
+        Check.Equal<int?>(8, r1.Item!.AdmittedCount, "r1 admitted");
+        Check.Equal<int?>(0, r1.Item!.RejectedCount, "r1 rejected");
+        Check.Equal(0, r1.Issues.Count, "r1 no warnings");
+
+        var r2 = parser.ParseBidList(
+            "<div>Подано заявок 3 (из них соответствует требованиям: 2 ; отклонено: 1)</div>",
+            "bid-list-2");
+        Check.True(r2.Success, "r2 success");
+        Check.Equal<int?>(3, r2.Item!.SubmittedCount, "r2 submitted");
+        Check.Equal<int?>(2, r2.Item!.AdmittedCount, "r2 admitted");
+        Check.Equal<int?>(1, r2.Item!.RejectedCount, "r2 rejected");
+    }
+
+    public static void BidList_InconsistentSummary_Warns()
+    {
+        var parser = new ProtocolParticipantsParser();
+        // 5 != 2 + 1 → парсер всё равно Success (подано найдено), но фиксирует Warning.
+        var r = parser.ParseBidList(
+            "<div>Подано заявок 5 (из них соответствует требованиям: 2 ; отклонено: 1)</div>",
+            "bid-list-mismatch");
+        Check.True(r.Success, "mismatch still success");
+        Check.Equal<int?>(5, r.Item!.SubmittedCount, "mismatch submitted");
+        Check.Equal(1, r.Issues.Count, "mismatch warning issued");
+    }
+
+    public static void BidList_MissingSummary_IsStructuralFail()
+    {
+        var parser = new ProtocolParticipantsParser();
+        var r = parser.ParseBidList(
+            "<div>Результаты определения поставщика</div>", "bid-list-empty");
+        Check.True(!r.Success, "missing summary not success");
+        Check.Equal(ParseFailureCategory.Structural, r.FailureCategory, "structural category");
+        Check.Equal<int?>(null, r.Item!.SubmittedCount, "submitted null");
+    }
+
+    public static void Helpers_ProcedureAndProtocolId()
+    {
+        Check.Equal(
+            "ea20",
+            ProtocolParticipantsParser.ExtractProcedureCode(
+                "https://zakupki.gov.ru/epz/order/notice/ea20/view/common-info.html?regNumber=0346300089326000140"),
+            "procedure code");
+        Check.Equal(
+            "52417883",
+            ProtocolParticipantsParser.ExtractFinalProtocolId(
+                "<a href=\"/epz/order/notice/ea20/view/protocol/protocol-main-info.html?regNumber=034&protocolId=52417883\">итоги</a>"),
+            "final protocol id");
     }
 }
 
