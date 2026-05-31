@@ -100,18 +100,29 @@ namespace TenderAI.Infrastructure.Jobs
                 Math.Max(1, _config.GetValue<int?>("Customer:AiSummaryDeltaPercentageInverse") ?? 20),
                 Math.Max(0m, _config.GetValue<decimal?>("Customer:AiSummaryAnomalyThreshold") ?? 5m));
 
+            // GPT-портрет ждёт, пока «осядут» участники заказчика (Tier 2, ветка B):
+            // либо собраны ≤cap свежих 44-ФЗ, либо подходящих контрактов больше нет.
+            // Маркер ParticipantsParsedAt ставится даже при неудаче парса → не виснет.
+            var participantsCap = Math.Max(1, _config.GetValue<int?>("Participants:PerCustomerCap") ?? 30);
+            var participantsParsed = contractsList.Count(c => c.LawType == 44 && c.ParticipantsParsedAt != null);
+            var participantsPending = contractsList.Count(c =>
+                c.LawType == 44 && !string.IsNullOrWhiteSpace(c.TenderRegNumber) && c.ParticipantsParsedAt == null);
+            var participantsSettled = participantsPending == 0 || participantsParsed >= participantsCap;
+
             await _stats.UpsertAggregatesAsync(stats);
-            if (stats.StatsCompletedAt.HasValue && shouldEnqueueAiSummary)
+            var aiSummaryQueued = stats.StatsCompletedAt.HasValue && participantsSettled && shouldEnqueueAiSummary;
+            if (aiSummaryQueued)
                 BackgroundJob.Enqueue<CustomerAiSummaryJob>(j => j.Run(profile.Id));
 
             _logger.LogInformation(
-                "CustomerStatsRecalcJob: {Inn} → total={Total}, avgSavings={AvgSavings:0.##}%, uniqueSuppliers={UniqSup}, completed={Completed}, aiSummaryQueued={Queued}",
+                "CustomerStatsRecalcJob: {Inn} → total={Total}, avgSavings={AvgSavings:0.##}%, uniqueSuppliers={UniqSup}, completed={Completed}, participantsSettled={Settled}, aiSummaryQueued={Queued}",
                 customerInn,
                 stats.TotalContracts,
                 stats.AvgSavingsPercent ?? -1m,
                 stats.UniqueSuppliersCount,
                 stats.StatsCompletedAt.HasValue,
-                stats.StatsCompletedAt.HasValue && shouldEnqueueAiSummary);
+                participantsSettled,
+                aiSummaryQueued);
         }
 
         private static bool IsStatsComplete(

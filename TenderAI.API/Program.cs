@@ -92,6 +92,7 @@ builder.Services.AddScoped<Contracts44ListParser>();
 builder.Services.AddScoped<Contracts223ListParser>();
 builder.Services.AddScoped<Contract44DetailParser>();
 builder.Services.AddScoped<Contract223DetailParser>();
+builder.Services.AddScoped<ProtocolParticipantsParser>();
 builder.Services.AddSingleton<IRawHtmlStore, FileRawHtmlStore>();
 builder.Services.AddSingleton<IParserHealthMonitor, ParserHealthMonitor>();
 builder.Services.AddSingleton<IParserHtmlSnapshotStore, FileParserHtmlSnapshotStore>();
@@ -199,6 +200,12 @@ builder.Services.AddHttpClient<CustomerContractsParseJob>(client =>
          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
 });
 builder.Services.AddHttpClient<ContractDetailParseJob>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.Add("User-Agent",
+         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+});
+builder.Services.AddHttpClient<ProtocolParticipantsJob>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
     client.DefaultRequestHeaders.Add("User-Agent",
@@ -323,6 +330,7 @@ RecurringJob.AddOrUpdate<ParserHealthAlertJob>("parser-health-alert", j => j.Run
 RecurringJob.AddOrUpdate<ParserSnapshotsCleanupJob>("parser-snapshots-cleanup", j => j.Run(), "0 4 * * *");
 RecurringJob.AddOrUpdate<ContractDetailParseJob>("contract-detail-parse", j => j.Run(), "*/10 * * * *");
 RecurringJob.AddOrUpdate<ContractDetailParseJob>("contract-procurement-method-backfill", j => j.RunProcurementMethodBackfill(), "*/10 * * * *");
+RecurringJob.AddOrUpdate<ProtocolParticipantsJob>("participants-backfill", j => j.Run(), "*/30 * * * *");
 RecurringJob.AddOrUpdate<CustomerContractsRefreshJob>("customer-contracts-refresh", j => j.Run(), "0 3 * * *");
 
 

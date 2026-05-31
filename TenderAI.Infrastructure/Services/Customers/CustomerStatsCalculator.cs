@@ -49,6 +49,8 @@ namespace TenderAI.Infrastructure.Services
             int terminated = 0;
             decimal finalPriceSum = 0m;
             int finalPriceCount = 0;
+            int participantsSum = 0;
+            int participantsWithData = 0;
             var suppliers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var c in contracts)
@@ -71,6 +73,11 @@ namespace TenderAI.Infrastructure.Services
                 if (c.IsTerminated) terminated++;
                 if (!string.IsNullOrWhiteSpace(c.SupplierInn))
                     suppliers.Add(c.SupplierInn);
+                if (c.ParticipantsCount.HasValue)
+                {
+                    participantsSum += c.ParticipantsCount.Value;
+                    participantsWithData++;
+                }
             }
 
             stats.TotalContractsValue = totalValue;
@@ -89,6 +96,9 @@ namespace TenderAI.Infrastructure.Services
             stats.AvgContractValue = finalPriceCount == 0
                 ? null
                 : Math.Round(finalPriceSum / finalPriceCount, 2);
+            stats.AvgParticipantsPerContract = participantsWithData == 0
+                ? null
+                : Math.Round((decimal)participantsSum / participantsWithData, 2);
 
             stats.TopSuppliersJson = SerializeTopSuppliers(contracts);
             stats.TopOkpdJson = SerializeTopOkpd(contracts);
