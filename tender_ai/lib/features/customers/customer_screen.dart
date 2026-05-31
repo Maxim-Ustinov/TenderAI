@@ -87,6 +87,8 @@ class _CustomerScreenState extends State<CustomerScreen> {
       if (stats == null) ...[
         _LockedStatsCard(statsLocked: analytics.statsLocked),
       ] else ...[
+        _VerdictCard(stats: stats, formatPct: _formatPct),
+        const SizedBox(height: 14),
         _AiSummaryCard(stats: stats),
         const SizedBox(height: 14),
         if (advanced != null) ...[
@@ -288,6 +290,488 @@ class _ProfileCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+enum _SignalLevel { good, neutral, caution, bad, unknown }
+
+class _VerdictSignal {
+  final String name;
+  final String status; // короткий статус-слово
+  final String detail; // фраза по-человечески
+  final String? value; // число справа (% / балл), может быть null
+  final _SignalLevel level;
+
+  const _VerdictSignal({
+    required this.name,
+    required this.status,
+    required this.detail,
+    required this.value,
+    required this.level,
+  });
+}
+
+class _VerdictCard extends StatelessWidget {
+  const _VerdictCard({required this.stats, required this.formatPct});
+
+  final CustomerProfileStats stats;
+  final String Function(double?) formatPct;
+
+  Color _levelColor(dynamic p, _SignalLevel level) {
+    switch (level) {
+      case _SignalLevel.good:
+        return p.green;
+      case _SignalLevel.caution:
+        return p.orange;
+      case _SignalLevel.bad:
+        return p.red;
+      case _SignalLevel.neutral:
+      case _SignalLevel.unknown:
+        return p.inkDim;
+    }
+  }
+
+  // 1) Конкуренция (шанс выиграть)
+  _VerdictSignal _competition() {
+    final avgP = stats.avgParticipantsPerContract;
+    if (avgP != null) {
+      if (avgP <= 2) {
+        return _VerdictSignal(
+          name: 'Конкуренция',
+          status: 'Низкая',
+          detail: 'Мало участников — выше шанс выиграть',
+          value: avgP.toStringAsFixed(1),
+          level: _SignalLevel.good,
+        );
+      }
+      if (avgP <= 4) {
+        return _VerdictSignal(
+          name: 'Конкуренция',
+          status: 'Средняя',
+          detail: 'Умеренное число участников',
+          value: avgP.toStringAsFixed(1),
+          level: _SignalLevel.neutral,
+        );
+      }
+      return _VerdictSignal(
+        name: 'Конкуренция',
+        status: 'Высокая',
+        detail: 'Лоты активно торгуются',
+        value: avgP.toStringAsFixed(1),
+        level: _SignalLevel.caution,
+      );
+    }
+
+    final w = stats.contractsWithoutSavingsPercent;
+    if (w >= 70) {
+      return _VerdictSignal(
+        name: 'Конкуренция',
+        status: 'Низкая',
+        detail: 'Многие лоты без снижения — выше шанс',
+        value: formatPct(w),
+        level: _SignalLevel.good,
+      );
+    }
+    if (w >= 30) {
+      return _VerdictSignal(
+        name: 'Конкуренция',
+        status: 'Средняя',
+        detail: 'Умеренная борьба за лоты',
+        value: formatPct(w),
+        level: _SignalLevel.neutral,
+      );
+    }
+    return _VerdictSignal(
+      name: 'Конкуренция',
+      status: 'Высокая',
+      detail: 'Лоты активно торгуются',
+      value: formatPct(w),
+      level: _SignalLevel.caution,
+    );
+  }
+
+  // 2) Снижение цены (выживет ли маржа)
+  _VerdictSignal _savings() {
+    final s = stats.avgSavingsPercent;
+    if (s == null) {
+      return const _VerdictSignal(
+        name: 'Снижение цены',
+        status: 'Нет данных',
+        detail: 'Недостаточно данных о снижении цены',
+        value: null,
+        level: _SignalLevel.unknown,
+      );
+    }
+    if (s < 5) {
+      return _VerdictSignal(
+        name: 'Снижение цены',
+        status: 'Слабое',
+        detail: 'Почти не режут цену — маржа сохраняется',
+        value: formatPct(s),
+        level: _SignalLevel.good,
+      );
+    }
+    if (s <= 20) {
+      return _VerdictSignal(
+        name: 'Снижение цены',
+        status: 'Умеренное',
+        detail: 'Умеренно снижают цену',
+        value: formatPct(s),
+        level: _SignalLevel.caution,
+      );
+    }
+    return _VerdictSignal(
+      name: 'Снижение цены',
+      status: 'Сильное',
+      detail: 'Агрессивно режут цену — маржа под давлением',
+      value: formatPct(s),
+      level: _SignalLevel.bad,
+    );
+  }
+
+  // 3) Концентрация / инкумбент
+  _VerdictSignal _concentration() {
+    double? share;
+    final advSuppliers = stats.advancedStats?.suppliers;
+    if (advSuppliers != null && advSuppliers.isNotEmpty) {
+      share = advSuppliers.first.valueSharePercent;
+    } else if (stats.topSuppliers.isNotEmpty &&
+        stats.totalContractsValue > 0) {
+      share =
+          stats.topSuppliers.first.totalValue / stats.totalContractsValue * 100;
+    }
+
+    if (share == null) {
+      return const _VerdictSignal(
+        name: 'Концентрация',
+        status: 'Нет данных',
+        detail: 'Недостаточно данных о поставщиках',
+        value: null,
+        level: _SignalLevel.unknown,
+      );
+    }
+    if (share < 30) {
+      return _VerdictSignal(
+        name: 'Концентрация',
+        status: 'Низкая',
+        detail: 'Нет доминирующего поставщика',
+        value: formatPct(share),
+        level: _SignalLevel.good,
+      );
+    }
+    if (share <= 60) {
+      return _VerdictSignal(
+        name: 'Концентрация',
+        status: 'Средняя',
+        detail: 'Есть крупный игрок среди поставщиков',
+        value: formatPct(share),
+        level: _SignalLevel.caution,
+      );
+    }
+    return _VerdictSignal(
+      name: 'Концентрация',
+      status: 'Высокая',
+      detail: 'Вероятно, заточено под своего поставщика',
+      value: formatPct(share),
+      level: _SignalLevel.bad,
+    );
+  }
+
+  // 4) Надёжность
+  _VerdictSignal _reliability() {
+    final score = stats.reliabilityScore;
+    final terminated = stats.terminatedContractsPercent;
+
+    if (score != null) {
+      _SignalLevel level;
+      if (score >= 70) {
+        level = _SignalLevel.good;
+      } else if (score >= 40) {
+        level = _SignalLevel.caution;
+      } else {
+        level = _SignalLevel.bad;
+      }
+      // Много расторжений — не выше оранжевого.
+      if (terminated > 10 && level == _SignalLevel.good) {
+        level = _SignalLevel.caution;
+      }
+      return _VerdictSignal(
+        name: 'Надёжность',
+        status: level == _SignalLevel.good
+            ? 'Высокая'
+            : level == _SignalLevel.caution
+                ? 'Средняя'
+                : 'Низкая',
+        detail: level == _SignalLevel.good
+            ? 'Контракты доводятся до конца'
+            : 'Есть расторжения — стоит проверить',
+        value: '$score/100',
+        level: level,
+      );
+    }
+
+    _SignalLevel level;
+    if (terminated < 3) {
+      level = _SignalLevel.good;
+    } else if (terminated <= 10) {
+      level = _SignalLevel.caution;
+    } else {
+      level = _SignalLevel.bad;
+    }
+    return _VerdictSignal(
+      name: 'Надёжность',
+      status: level == _SignalLevel.good
+          ? 'Высокая'
+          : level == _SignalLevel.caution
+              ? 'Средняя'
+              : 'Низкая',
+      detail: level == _SignalLevel.good
+          ? 'Почти нет расторжений'
+          : level == _SignalLevel.caution
+              ? 'Есть расторжения — стоит проверить'
+              : 'Много расторжений — повышенный риск',
+      value: formatPct(terminated),
+      level: level,
+    );
+  }
+
+  // 5) Работа с СМП (малый бизнес)
+  _VerdictSignal _smp() {
+    final smp = stats.smpContractsPercent;
+    if (smp >= 30) {
+      return _VerdictSignal(
+        name: 'Малый бизнес',
+        status: 'Активно',
+        detail: 'Активно берут малый бизнес',
+        value: formatPct(smp),
+        level: _SignalLevel.good,
+      );
+    }
+    if (smp >= 10) {
+      return _VerdictSignal(
+        name: 'Малый бизнес',
+        status: 'Иногда',
+        detail: 'Иногда работают с малым бизнесом',
+        value: formatPct(smp),
+        level: _SignalLevel.caution,
+      );
+    }
+    return _VerdictSignal(
+      name: 'Малый бизнес',
+      status: 'Редко',
+      detail: 'Почти не берут малый бизнес',
+      value: formatPct(smp),
+      level: _SignalLevel.bad,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+
+    final signals = <_VerdictSignal>[
+      _competition(),
+      _savings(),
+      _concentration(),
+      _reliability(),
+      _smp(),
+    ];
+
+    // Общий тон (unknown не считаем).
+    final badCount =
+        signals.where((s) => s.level == _SignalLevel.bad).length;
+    final cautionCount =
+        signals.where((s) => s.level == _SignalLevel.caution).length;
+
+    String toneText;
+    _SignalLevel toneLevel;
+    if (badCount >= 2) {
+      toneText = 'Высокие риски';
+      toneLevel = _SignalLevel.bad;
+    } else if (badCount == 1 || cautionCount >= 2) {
+      toneText = 'С осторожностью';
+      toneLevel = _SignalLevel.caution;
+    } else {
+      toneText = 'Скорее благоприятный заказчик';
+      toneLevel = _SignalLevel.good;
+    }
+    final toneColor = _levelColor(p, toneLevel);
+
+    final preliminary =
+        stats.advancedStats?.dataCompleteness.isComplete != true ||
+            stats.totalContracts < 10;
+
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Заголовок-тон
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            decoration: BoxDecoration(
+              color: toneColor.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: toneColor.withValues(alpha: 0.25)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.traffic_rounded, size: 20, color: toneColor),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ПОРТРЕТ ЗАКАЗЧИКА',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.8,
+                          color: p.inkDim,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        toneText,
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: toneColor,
+                          height: 1.2,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Сигналы-светофор
+          for (var i = 0; i < signals.length; i++) ...[
+            _SignalRow(signal: signals[i], color: _levelColor(p, signals[i].level)),
+            if (i != signals.length - 1) const SizedBox(height: 13),
+          ],
+
+          if (preliminary) ...[
+            const SizedBox(height: 14),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 13, color: p.inkDim),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Оценка предварительная — данные ещё подтягиваются',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 11,
+                      height: 1.35,
+                      fontWeight: FontWeight.w600,
+                      color: p.inkDim,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SignalRow extends StatelessWidget {
+  const _SignalRow({required this.signal, required this.color});
+
+  final _VerdictSignal signal;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Цветной маркер-«лампочка»
+        Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Container(
+            width: 11,
+            height: 11,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: color.withValues(alpha: 0.45),
+                  blurRadius: 6,
+                  spreadRadius: 0.5,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                signal.name,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                signal.detail,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 11,
+                  height: 1.3,
+                  fontWeight: FontWeight.w600,
+                  color: p.inkDim,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              signal.status,
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                color: color,
+              ),
+            ),
+            if (signal.value != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                signal.value!,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: p.inkDim,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
     );
   }
 }
