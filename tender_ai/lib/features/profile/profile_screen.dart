@@ -3,6 +3,7 @@ import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/features/profile/profile_card.dart';
 import 'package:tender_ai/main.dart';
 
@@ -51,7 +52,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final message = _hasActivePro
         ? 'Достигнут лимит: 10 профилей поиска.'
         : 'Создание более одного профиля поиска доступно только для PRO-статуса.';
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showAppSnackBar(
       SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
     );
   }
@@ -167,7 +168,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     selectedProfileIdNotifier.value = created.id;
                     tabIndexNotifier.value = 0;
                   } else {
-                    ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                    ScaffoldMessenger.of(sheetCtx).showAppSnackBar(
                       const SnackBar(
                         content: Text('Не удалось создать профиль'),
                         duration: Duration(seconds: 2),

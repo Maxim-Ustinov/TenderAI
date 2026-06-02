@@ -19,8 +19,8 @@ namespace TenderAI.Infrastructure.ExternalServices
         {
             _db = db;
             _log = log;
-            _costPerMillionIn = config.GetValue<decimal?>("OpenAI:CostPerMillionInputRub") ?? 40m;
-            _costPerMillionOut = config.GetValue<decimal?>("OpenAI:CostPerMillionOutputRub") ?? 160m;
+            _costPerMillionIn = config.GetValue<decimal?>("OpenAI:CostPerMillionInputRub") ?? 15m;
+            _costPerMillionOut = config.GetValue<decimal?>("OpenAI:CostPerMillionOutputRub") ?? 60m;
             _dailyBudgetRub = config.GetValue<decimal?>("DeepAnalysis:DailyBudgetRub") ?? 500m;
         }
 

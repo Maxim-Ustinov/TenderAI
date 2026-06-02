@@ -181,6 +181,7 @@ class CustomerAdvancedStats {
   final List<CustomerSavingsBucket> savingsHistogram;
   final List<CustomerSupplierAnalyticsItem> suppliers;
   final List<CustomerOkpdAnalyticsItem> okpdGroups;
+  final List<CustomerRegionItem> supplierRegions;
 
   CustomerAdvancedStats({
     required this.version,
@@ -194,6 +195,7 @@ class CustomerAdvancedStats {
     this.savingsHistogram = const [],
     this.suppliers = const [],
     this.okpdGroups = const [],
+    this.supplierRegions = const [],
   });
 
   factory CustomerAdvancedStats.fromJson(Map<String, dynamic> json) {
@@ -234,6 +236,10 @@ class CustomerAdvancedStats {
       okpdGroups: _parseList(
         json['okpdGroups'],
         CustomerOkpdAnalyticsItem.fromJson,
+      ),
+      supplierRegions: _parseList(
+        json['supplierRegions'],
+        CustomerRegionItem.fromJson,
       ),
     );
   }
@@ -416,6 +422,39 @@ class CustomerOkpdAnalyticsItem {
       name: json['name']?.toString(),
       count: (json['count'] as num?)?.toInt() ?? 0,
       totalValue: (json['totalValue'] as num?)?.toDouble() ?? 0,
+      valueSharePercent: (json['valueSharePercent'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
+class CustomerRegionItem {
+  final String code;
+  final String name;
+  final int supplierCount;
+  final int contractCount;
+  final double totalValue;
+  final double supplierSharePercent;
+  final double valueSharePercent;
+
+  CustomerRegionItem({
+    required this.code,
+    required this.name,
+    required this.supplierCount,
+    required this.contractCount,
+    required this.totalValue,
+    required this.supplierSharePercent,
+    required this.valueSharePercent,
+  });
+
+  factory CustomerRegionItem.fromJson(Map<String, dynamic> json) {
+    return CustomerRegionItem(
+      code: json['code']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      supplierCount: (json['supplierCount'] as num?)?.toInt() ?? 0,
+      contractCount: (json['contractCount'] as num?)?.toInt() ?? 0,
+      totalValue: (json['totalValue'] as num?)?.toDouble() ?? 0,
+      supplierSharePercent:
+          (json['supplierSharePercent'] as num?)?.toDouble() ?? 0,
       valueSharePercent: (json['valueSharePercent'] as num?)?.toDouble() ?? 0,
     );
   }

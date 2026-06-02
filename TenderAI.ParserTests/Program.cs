@@ -45,6 +45,7 @@ var tests = new (string Name, Action Run)[]
     ("advanced stats calculator: completeness and monthly breakdowns", CustomerAdvancedStatsCalculatorTests.CompletenessAndBreakdowns),
     ("advanced stats calculator: savings histogram buckets", CustomerAdvancedStatsCalculatorTests.SavingsHistogram_Buckets),
     ("advanced stats calculator: suppliers and okpd groups", CustomerAdvancedStatsCalculatorTests.SuppliersAndOkpdGroups),
+    ("advanced stats calculator: supplier regions", CustomerAdvancedStatsCalculatorTests.SupplierRegions),
     ("customer analytics snapshot: empty defaults serialize", CustomerAnalyticsSnapshotTests.EmptyDefaults_Serialize),
     ("customer analytics snapshot: roundtrip preserves typed payload", CustomerAnalyticsSnapshotTests.RoundTrip_PreservesTypedPayload),
     ("customer analytics dto: advanced snapshot parsed", CustomerAnalyticsSnapshotTests.Dto_ParsesAdvancedSnapshot),
@@ -934,6 +935,32 @@ internal static class CustomerAdvancedStatsCalculatorTests
         Check.Equal(150m, snapshot.OkpdGroups[0].TotalValue, "OkpdGroups[0].TotalValue");
         Check.Equal(50m, snapshot.OkpdGroups[0].ValueSharePercent, "OkpdGroups[0].ValueSharePercent");
         Check.Equal("10.32", snapshot.OkpdGroups[1].Code, "OkpdGroups[1].Code");
+    }
+
+    public static void SupplierRegions()
+    {
+        var contracts = new List<Contract>
+        {
+            Contract("1", 44, 100m, supplierInn: "7712345678"), // Москва (77)
+            Contract("2", 44, 50m, supplierInn: "7787654321"),  // Москва (77), другой поставщик
+            Contract("3", 44, 30m, supplierInn: "2412345678"),  // Красноярский край (24)
+            Contract("4", 44, 20m),                              // без поставщика — игнор
+        };
+
+        var snapshot = CustomerAdvancedStatsCalculator.Calculate(contracts, [], Now);
+
+        Check.Equal(2, snapshot.SupplierRegions.Count, "SupplierRegions.Count");
+        // Москва первой — больше поставщиков (2 из 3 → 66.67%), сумма 150 из 200 → 75%.
+        Check.Equal("77", snapshot.SupplierRegions[0].Code, "regions[0].Code");
+        Check.Equal("Москва", snapshot.SupplierRegions[0].Name, "regions[0].Name");
+        Check.Equal(2, snapshot.SupplierRegions[0].SupplierCount, "regions[0].SupplierCount");
+        Check.Equal(150m, snapshot.SupplierRegions[0].TotalValue, "regions[0].TotalValue");
+        Check.Equal(66.67m, snapshot.SupplierRegions[0].SupplierSharePercent, "regions[0].SupplierShare");
+        Check.Equal(75m, snapshot.SupplierRegions[0].ValueSharePercent, "regions[0].ValueShare");
+        // Красноярский край вторым — 1 поставщик.
+        Check.Equal("24", snapshot.SupplierRegions[1].Code, "regions[1].Code");
+        Check.Equal("Красноярский край", snapshot.SupplierRegions[1].Name, "regions[1].Name");
+        Check.Equal(1, snapshot.SupplierRegions[1].SupplierCount, "regions[1].SupplierCount");
     }
 
     private static Contract Contract(

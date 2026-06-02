@@ -18,6 +18,7 @@ namespace TenderAI.Core.DTOs
         public List<CustomerSavingsBucket> SavingsHistogram { get; set; } = [];
         public List<CustomerSupplierAnalyticsItem> Suppliers { get; set; } = [];
         public List<CustomerOkpdAnalyticsItem> OkpdGroups { get; set; } = [];
+        public List<CustomerRegionItem> SupplierRegions { get; set; } = [];
     }
 
     public class CustomerAnalyticsDataCompleteness
@@ -78,5 +79,18 @@ namespace TenderAI.Core.DTOs
         public int Count { get; set; }
         public decimal TotalValue { get; set; }
         public decimal ValueSharePercent { get; set; }
+    }
+
+    // #11 «География поставщиков»: распределение поставщиков заказчика по регионам
+    // (код субъекта РФ из первых 2 цифр ИНН) — по количеству поставщиков и сумме.
+    public class CustomerRegionItem
+    {
+        public string Code { get; set; } = null!;   // "24"
+        public string Name { get; set; } = null!;    // "Красноярский край"
+        public int SupplierCount { get; set; }        // уникальных поставщиков
+        public int ContractCount { get; set; }
+        public decimal TotalValue { get; set; }
+        public decimal SupplierSharePercent { get; set; } // доля от всех поставщиков
+        public decimal ValueSharePercent { get; set; }    // доля от всей суммы
     }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 
 /// Shared design tokens & widgets for SmartTender auth screens.
 /// Matches the splash screen style: dark #1F1F1F, indigo #4F7CFF, gold #FFB547.
@@ -329,7 +330,7 @@ class PrimaryButton extends StatelessWidget {
 
 /// Themed snackbar for auth errors.
 void showAuthSnack(BuildContext context, String message) {
-  ScaffoldMessenger.of(context).showSnackBar(
+  ScaffoldMessenger.of(context).showAppSnackBar(
     SnackBar(
       behavior: SnackBarBehavior.floating,
       backgroundColor: const Color(0xFF2E2E2E),

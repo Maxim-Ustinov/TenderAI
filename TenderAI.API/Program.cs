@@ -14,12 +14,11 @@ using TenderAI.Infrastructure.Services;
 using TenderAI.Infrastructure.Storage;
 using Hangfire.PostgreSql;
 using Hangfire;
-using OpenAI;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
-using System.ClientModel;
 using FirebaseAdmin;
 using Google.Apis.Auth.OAuth2;
+using System.Net.Http.Headers;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -27,13 +26,36 @@ var port = Environment.GetEnvironmentVariable("PORT") ?? "5033";
 builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 
 builder.Services.AddOpenApi();
-builder.Services.AddSingleton(sp => 
-    new OpenAIClient(
-        new ApiKeyCredential(builder.Configuration["OpenAI:ApiKey"]!),
-        new OpenAIClientOptions
-        {
-            Endpoint = new Uri("https://openai.api.proxyapi.ru/v1")
-        }));
+builder.Services.AddHttpClient<OpenAiChatCompletionClient>((sp, client) =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var apiKey = NormalizeOpenAiApiKey(config["OpenAI:ApiKey"]);
+    if (string.IsNullOrWhiteSpace(apiKey) || apiKey == "SET_IN_USER_SECRETS")
+        throw new InvalidOperationException("OpenAI:ApiKey is not configured");
+
+    client.BaseAddress = new Uri(NormalizeOpenAiBaseUrl(config["OpenAI:BaseUrl"]));
+    client.DefaultRequestHeaders.Authorization =
+        new AuthenticationHeaderValue("Bearer", apiKey);
+    client.Timeout = TimeSpan.FromSeconds(120);
+});
+
+static string NormalizeOpenAiApiKey(string? value)
+{
+    return (value ?? "")
+        .Trim()
+        .Replace("\r", "")
+        .Replace("\n", "")
+        .Replace("\0", "");
+}
+
+static string NormalizeOpenAiBaseUrl(string? value)
+{
+    var baseUrl = string.IsNullOrWhiteSpace(value)
+        ? "https://api.openai.com/v1"
+        : value.Trim();
+
+    return baseUrl.EndsWith('/') ? baseUrl : baseUrl + "/";
+}
 
 string connectionString;
 
@@ -314,7 +336,15 @@ else
     Console.WriteLine($"Firebase service account not found at '{firebaseCredPath}' — push notifications disabled");
 }
 
-app.MapHangfireDashboard();
+app.MapHangfireDashboard("/hangfire", new DashboardOptions
+{
+    Authorization = new[]
+    {
+        new HangfireDashboardBasicAuthFilter(
+            app.Configuration["Hangfire:DashboardUser"],
+            app.Configuration["Hangfire:DashboardPassword"])
+    }
+});
 RecurringJob.RemoveIfExists("rss-parser");
 RecurringJob.AddOrUpdate<SearchPagesJob>("search-pages", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<NotificationJob>("notifications", alerts => alerts.Run(), "*/5 * * * *");
@@ -341,13 +371,8 @@ app.MapControllers();
 
 app.Run();
 
-/*       ВАЖНО 
-         1) ПЕРЕД ДЕПЛОЕМ ОГРАДИТЬ HANGFIRE DASHBOARD
-         2) ПЕРЕД ДЕПЛОЕМ  Перенести OpenAI:ApiKey из appsettings.json в env переменные
- Убедиться что appsettings.json в .gitignore (если там ключ)
-
-  app.MapHangfireDashboard("/hangfire", new DashboardOptions
-{
-    Authorization = new[] { new HangfireLocalhostAuthFilter() }  // см. ниже
-});
+/*       ВАЖНО ПЕРЕД ДЕПЛОЕМ
+         - Перенести OpenAI:ApiKey из appsettings.json в env-переменные;
+           убедиться, что в appsettings.json нет реального ключа.
+         (Hangfire dashboard уже защищён Basic Auth — Hangfire:DashboardUser/Password.)
 */

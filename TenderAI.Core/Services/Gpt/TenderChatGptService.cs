@@ -1,8 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using OpenAI;
-using OpenAI.Chat;
 using TenderAI.Core.Constants;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
@@ -11,16 +10,19 @@ namespace TenderAI.Core.Services
 {
     public class TenderChatGptService
     {
-        private readonly OpenAIClient _client;
+        private readonly OpenAiChatCompletionClient _client;
+        private readonly IConfiguration _config;
         private readonly TenderService _tenderService;
         private readonly ILogger<TenderChatGptService> _logger;
 
         public TenderChatGptService(
-            OpenAIClient client,
+            OpenAiChatCompletionClient client,
+            IConfiguration config,
             TenderService tenderService,
             ILogger<TenderChatGptService> logger)
         {
             _client = client;
+            _config = config;
             _tenderService = tenderService;
             _logger = logger;
         }
@@ -32,32 +34,28 @@ namespace TenderAI.Core.Services
         {
             var summary = _tenderService.GetDatabaseSummary();
 
-            var messages = new List<ChatMessage>
+            var messages = new List<OpenAiChatMessage>
             {
-                new SystemChatMessage(BuildChatSystemPrompt(profile, summary))
+                new("system", BuildChatSystemPrompt(profile, summary))
             };
 
             foreach (var item in history.TakeLast(20))
             {
                 if (item.Role == "user")
-                    messages.Add(new UserChatMessage(item.Content));
+                    messages.Add(new OpenAiChatMessage("user", item.Content));
                 else if (item.Role == "assistant")
-                    messages.Add(new AssistantChatMessage(item.Content));
+                    messages.Add(new OpenAiChatMessage("assistant", item.Content));
             }
 
-            messages.Add(new UserChatMessage(userMessage));
-
-            var options = new ChatCompletionOptions
-            {
-                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat()
-            };
+            messages.Add(new OpenAiChatMessage("user", userMessage));
 
             await GptRuntime.Semaphore.WaitAsync();
             try
             {
-                var chat = _client.GetChatClient(GptRuntime.ChatModel);
-                var response = await chat.CompleteChatAsync(messages, options);
-                var json = response.Value.Content[0].Text;
+                var response = await _client.CompleteJsonAsync(
+                    GptRuntime.GetModel(_config, "ChatModel"),
+                    messages);
+                var json = response.Content;
 
                 var parsed = JsonSerializer.Deserialize<GptChatResponse>(
                     json,
@@ -92,17 +90,17 @@ namespace TenderAI.Core.Services
         {
             if (!tenders.Any()) return new List<PersonalScoreDTO>();
 
-            var messages = new List<ChatMessage>
+            var messages = new List<OpenAiChatMessage>
             {
-                new SystemChatMessage(BuildPersonalScoreSystemPrompt(profile))
+                new("system", BuildPersonalScoreSystemPrompt(profile))
             };
 
             foreach (var item in history.TakeLast(20))
             {
                 if (item.Role == "user")
-                    messages.Add(new UserChatMessage(item.Content));
+                    messages.Add(new OpenAiChatMessage("user", item.Content));
                 else if (item.Role == "assistant")
-                    messages.Add(new AssistantChatMessage(item.Content));
+                    messages.Add(new OpenAiChatMessage("assistant", item.Content));
             }
 
             var tendersJson = JsonSerializer.Serialize(tenders.Select(t => new
@@ -116,19 +114,15 @@ namespace TenderAI.Core.Services
                 deadline = t.TenderProcedure?.ApplicationDeadline
             }));
 
-            messages.Add(new UserChatMessage($"Оцени эти тендеры:\n{tendersJson}"));
-
-            var options = new ChatCompletionOptions
-            {
-                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat()
-            };
+            messages.Add(new OpenAiChatMessage("user", $"Оцени эти тендеры:\n{tendersJson}"));
 
             await GptRuntime.Semaphore.WaitAsync();
             try
             {
-                var chat = _client.GetChatClient(GptRuntime.ChatModel);
-                var response = await chat.CompleteChatAsync(messages, options);
-                var json = response.Value.Content[0].Text;
+                var response = await _client.CompleteJsonAsync(
+                    GptRuntime.GetModel(_config, "PersonalScoreModel"),
+                    messages);
+                var json = response.Content;
 
                 var parsed = JsonSerializer.Deserialize<PersonalScoreBatchResponse>(
                     json,

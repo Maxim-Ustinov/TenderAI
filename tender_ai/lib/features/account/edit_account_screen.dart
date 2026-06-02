@@ -5,6 +5,7 @@ import 'package:tender_ai/core/services/auth_service.dart';
 import 'package:tender_ai/core/services/push_service.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/main.dart';
 
 class EditAccountScreen extends StatefulWidget {
@@ -27,18 +28,16 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
 
   void _stub(BuildContext context, String label) {
     // Заглушка — логики пока нет.
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          duration: const Duration(milliseconds: 1400),
-          behavior: SnackBarBehavior.floating,
-          content: Text(
-            '$label — скоро',
-            style: const TextStyle(fontFamily: 'Manrope'),
-          ),
+    ScaffoldMessenger.of(context).showAppSnackBar(
+      SnackBar(
+        duration: const Duration(milliseconds: 1400),
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          '$label — скоро',
+          style: const TextStyle(fontFamily: 'Manrope'),
         ),
-      );
+      ),
+    );
   }
 
   Future<void> _confirmDelete(BuildContext context) async {

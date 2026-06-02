@@ -11,6 +11,7 @@ import 'package:tender_ai/features/saved/savedTenders_screen.dart';
 import 'package:tender_ai/features/chat/chat_screen.dart';
 import 'package:tender_ai/core/storage/chat_cache.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/core/constants/region_map.dart';
 import 'package:tender_ai/features/tenders/region_picker.dart';
 import 'dart:convert';
@@ -148,11 +149,9 @@ class _TendersScreenState extends State<TendersScreen> {
   Future<void> _saveTender(Tender tender) async {
     final ok = await savedService.save(tender.id);
     if (!mounted) return;
-    // Не копим очередь снэков при быстрых сохранениях — иначе они показываются
-    // друг за другом по 2 сек и кажется, что уведомление «висит вечность».
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    // showAppSnackBar чистит очередь, чтобы быстрые сохранения не копили снэки.
     if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         const SnackBar(
           content: Text('Не удалось сохранить тендер'),
           duration: Duration(seconds: 2),
@@ -160,7 +159,7 @@ class _TendersScreenState extends State<TendersScreen> {
       );
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showAppSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
         backgroundColor: context.pal.surface2,
@@ -842,7 +841,7 @@ class _TendersScreenState extends State<TendersScreen> {
     );
     if (!mounted) return;
     if (result == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         const SnackBar(
           content: Text('Не удалось сохранить фильтры. Попробуйте снова'),
           duration: Duration(seconds: 2),

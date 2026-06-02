@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using TenderAI.Core.Constants;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Services;
@@ -31,7 +32,8 @@ namespace TenderAI.Infrastructure.Services
                 ProcurementTypeBreakdown = BuildProcurementTypeBreakdown(contracts, totalContracts, totalValue),
                 SavingsHistogram = BuildSavingsHistogram(contracts),
                 Suppliers = BuildSuppliers(contracts, totalValue),
-                OkpdGroups = BuildOkpdGroups(contracts, totalValue)
+                OkpdGroups = BuildOkpdGroups(contracts, totalValue),
+                SupplierRegions = BuildSupplierRegions(contracts, totalValue)
             };
         }
 
@@ -258,6 +260,52 @@ namespace TenderAI.Infrastructure.Services
                 .OrderByDescending(o => o.TotalValue)
                 .ThenByDescending(o => o.Count)
                 .ToList();
+        }
+
+        private static List<CustomerRegionItem> BuildSupplierRegions(
+            IReadOnlyList<Contract> contracts,
+            decimal totalValue)
+        {
+            var withSupplier = contracts
+                .Where(c => !string.IsNullOrWhiteSpace(c.SupplierInn))
+                .ToList();
+            if (withSupplier.Count == 0) return [];
+
+            var totalSuppliers = withSupplier
+                .Select(c => c.SupplierInn!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
+
+            return withSupplier
+                .GroupBy(c => RegionCodeFromInn(c.SupplierInn!))
+                .Select(g =>
+                {
+                    var value = SumFinalPrice(g);
+                    var suppliers = g
+                        .Select(c => c.SupplierInn!)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Count();
+                    return new CustomerRegionItem
+                    {
+                        Code = g.Key,
+                        Name = RegionMap.GetName(g.Key) ?? $"Регион {g.Key}",
+                        SupplierCount = suppliers,
+                        ContractCount = g.Count(),
+                        TotalValue = value,
+                        SupplierSharePercent = Percent(suppliers, totalSuppliers),
+                        ValueSharePercent = Percent(value, totalValue)
+                    };
+                })
+                .OrderByDescending(r => r.SupplierCount)
+                .ThenByDescending(r => r.TotalValue)
+                .ToList();
+        }
+
+        // Регион поставщика = первые 2 цифры ИНН (код субъекта РФ).
+        private static string RegionCodeFromInn(string inn)
+        {
+            var digits = new string(inn.Where(char.IsDigit).ToArray());
+            return digits.Length >= 2 ? digits[..2] : "00";
         }
 
         private static string NormalizeOkpdGroupCode(string code)

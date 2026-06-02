@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/models/customer.dart';
+import 'package:tender_ai/core/models/customer_analytics.dart';
+import 'package:tender_ai/core/services/customer_service.dart';
 import 'package:tender_ai/core/models/tender_procedure.dart';
 import 'package:tender_ai/core/models/tender_score.dart';
 import 'package:tender_ai/core/models/tender_lot.dart';
@@ -16,6 +18,7 @@ import 'package:tender_ai/core/models/tender_document.dart';
 import 'package:tender_ai/core/models/personal_score.dart';
 import 'package:tender_ai/core/constants/region_map.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/features/customers/customer_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -285,7 +288,8 @@ class TenderScreen extends StatelessWidget {
 
     // Обеспечения показываем всегда: при отсутствии данных выводим «Не указано»
     // (в тендерплане поле присутствует всегда, а не исчезает из карточки).
-    final hasBid = tender.bidAssurance != null &&
+    final hasBid =
+        tender.bidAssurance != null &&
         _hasBidAssuranceData(tender.bidAssurance!);
     widgets.addAll([
       _SectionHead(
@@ -303,7 +307,8 @@ class TenderScreen extends StatelessWidget {
       const SizedBox(height: 18),
     ]);
 
-    final hasExec = tender.executionAssurance != null &&
+    final hasExec =
+        tender.executionAssurance != null &&
         _hasExecutionAssuranceData(tender.executionAssurance!);
     widgets.addAll([
       _SectionHead(
@@ -518,14 +523,17 @@ class TenderScreen extends StatelessWidget {
                       onTap: customer.inn == null || customer.inn!.isEmpty
                           ? null
                           : () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => CustomerScreen(
-                                    inn: customer.inn!,
-                                  ),
-                                ),
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    CustomerScreen(inn: customer.inn!),
                               ),
+                            ),
                     ),
+                  if (customer?.inn != null && customer!.inn!.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _CustomerContextCard(inn: customer.inn!),
+                  ],
                   const SizedBox(height: 18),
                   _PriceCard(
                     price: _formatPrice(price?.startPrice),
@@ -628,7 +636,7 @@ class TenderScreen extends StatelessWidget {
                             mode: LaunchMode.externalApplication,
                           );
                           if (!ok && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            ScaffoldMessenger.of(context).showAppSnackBar(
                               const SnackBar(
                                 content: Text('Не удалось открыть ссылку'),
                                 duration: Duration(seconds: 2),
@@ -747,6 +755,541 @@ class _AppBarBtn extends StatelessWidget {
   }
 }
 
+// ============================================================
+// CUSTOMER CONTEXT CARD — per-tender «win-контекст» по заказчику.
+// Лениво грузит аналитику, рисует тон + ключевые сигналы, ведёт
+// в полный портрет (CustomerScreen). Логика сигналов = _VerdictCard.
+// ============================================================
+
+enum _CtxTone { good, neutral, caution, bad, unknown }
+
+class _CtxSig {
+  final String name;
+  final String status;
+  final String? value;
+  final _CtxTone tone;
+  const _CtxSig(this.name, this.status, this.value, this.tone);
+}
+
+class _CustomerContextCard extends StatefulWidget {
+  const _CustomerContextCard({required this.inn});
+  final String inn;
+
+  @override
+  State<_CustomerContextCard> createState() => _CustomerContextCardState();
+}
+
+class _CustomerContextCardState extends State<_CustomerContextCard> {
+  bool _loading = true;
+  bool _error = false;
+  bool _locked = false;
+  CustomerProfileStats? _stats;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final analytics = await CustomerService().getByInn(widget.inn);
+      if (!mounted) return;
+      setState(() {
+        _locked = analytics.statsLocked;
+        _stats = analytics.stats;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = true;
+        _loading = false;
+      });
+    }
+  }
+
+  void _openProfile() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => CustomerScreen(inn: widget.inn)),
+    );
+  }
+
+  // ---------- форматирование ----------
+  String _fmtPct(double v) {
+    if (v == v.truncateToDouble()) return '${v.toInt()}%';
+    return '${v.toStringAsFixed(1).replaceAll('.', ',')}%';
+  }
+
+  Color _col(AppPalette p, _CtxTone t) {
+    switch (t) {
+      case _CtxTone.good:
+        return p.green;
+      case _CtxTone.caution:
+        return p.orange;
+      case _CtxTone.bad:
+        return p.red;
+      case _CtxTone.neutral:
+        return p.inkDim;
+      case _CtxTone.unknown:
+        return p.inkMute;
+    }
+  }
+
+  // ---------- сигналы ----------
+  _CtxSig _competition(CustomerProfileStats s) {
+    final avg = s.avgParticipantsPerContract;
+    if (avg != null) {
+      if (avg <= 2) {
+        return _CtxSig(
+          'Конкуренция',
+          'Низкая',
+          avg.toStringAsFixed(1),
+          _CtxTone.good,
+        );
+      }
+      if (avg <= 4) {
+        return _CtxSig(
+          'Конкуренция',
+          'Средняя',
+          avg.toStringAsFixed(1),
+          _CtxTone.neutral,
+        );
+      }
+      return _CtxSig(
+        'Конкуренция',
+        'Высокая',
+        avg.toStringAsFixed(1),
+        _CtxTone.caution,
+      );
+    }
+    final w = s.contractsWithoutSavingsPercent;
+    if (w >= 70) {
+      return _CtxSig('Конкуренция', 'Низкая', _fmtPct(w), _CtxTone.good);
+    }
+    if (w >= 30) {
+      return _CtxSig('Конкуренция', 'Средняя', _fmtPct(w), _CtxTone.neutral);
+    }
+    return _CtxSig('Конкуренция', 'Высокая', _fmtPct(w), _CtxTone.caution);
+  }
+
+  _CtxSig _savings(CustomerProfileStats s) {
+    final v = s.avgSavingsPercent;
+    if (v == null) {
+      return const _CtxSig('Снижение', 'Нет данных', null, _CtxTone.unknown);
+    }
+    if (v < 5) return _CtxSig('Снижение', 'Слабое', _fmtPct(v), _CtxTone.good);
+    if (v <= 20) {
+      return _CtxSig('Снижение', 'Умеренное', _fmtPct(v), _CtxTone.caution);
+    }
+    return _CtxSig('Снижение', 'Сильное', _fmtPct(v), _CtxTone.bad);
+  }
+
+  _CtxSig _concentration(CustomerProfileStats s) {
+    double? share;
+    final adv = s.advancedStats?.suppliers;
+    if (adv != null && adv.isNotEmpty) {
+      share = adv.first.valueSharePercent;
+    } else if (s.topSuppliers.isNotEmpty && s.totalContractsValue > 0) {
+      share = s.topSuppliers.first.totalValue / s.totalContractsValue * 100;
+    }
+    if (share == null) {
+      return const _CtxSig(
+        'Концентрация',
+        'Нет данных',
+        null,
+        _CtxTone.unknown,
+      );
+    }
+    if (share < 30) {
+      return _CtxSig('Концентрация', 'Низкая', _fmtPct(share), _CtxTone.good);
+    }
+    if (share <= 60) {
+      return _CtxSig(
+        'Концентрация',
+        'Средняя',
+        _fmtPct(share),
+        _CtxTone.caution,
+      );
+    }
+    return _CtxSig('Концентрация', 'Высокая', _fmtPct(share), _CtxTone.bad);
+  }
+
+  _CtxSig _reliability(CustomerProfileStats s) {
+    final score = s.reliabilityScore;
+    final term = s.terminatedContractsPercent;
+    if (score != null) {
+      _CtxTone tone;
+      if (score >= 70) {
+        tone = _CtxTone.good;
+      } else if (score >= 40) {
+        tone = _CtxTone.caution;
+      } else {
+        tone = _CtxTone.bad;
+      }
+      if (term > 10 && tone == _CtxTone.good) tone = _CtxTone.caution;
+      final status = tone == _CtxTone.good
+          ? 'Высокая'
+          : tone == _CtxTone.caution
+          ? 'Средняя'
+          : 'Низкая';
+      return _CtxSig('Надёжность', status, '$score/100', tone);
+    }
+    _CtxTone tone;
+    if (term < 3) {
+      tone = _CtxTone.good;
+    } else if (term <= 10) {
+      tone = _CtxTone.caution;
+    } else {
+      tone = _CtxTone.bad;
+    }
+    final status = tone == _CtxTone.good
+        ? 'Высокая'
+        : tone == _CtxTone.caution
+        ? 'Средняя'
+        : 'Низкая';
+    return _CtxSig('Надёжность', status, _fmtPct(term), tone);
+  }
+
+  _CtxSig _smp(CustomerProfileStats s) {
+    final v = s.smpContractsPercent;
+    if (v >= 30) {
+      return _CtxSig('Малый бизнес', 'Активно', _fmtPct(v), _CtxTone.good);
+    }
+    if (v >= 10) {
+      return _CtxSig('Малый бизнес', 'Иногда', _fmtPct(v), _CtxTone.caution);
+    }
+    return _CtxSig('Малый бизнес', 'Редко', _fmtPct(v), _CtxTone.bad);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+
+    // Ошибка — карточки нет.
+    if (_error) return const SizedBox.shrink();
+
+    // Загрузка — компактный плейсхолдер.
+    if (_loading) {
+      return Container(
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: p.border),
+        ),
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor: AlwaysStoppedAnimation(p.inkMute),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              'Анализируем заказчика…',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: p.inkDim,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Free-юзер: тизер-строка в Pro.
+    if (_locked) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _openProfile,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: p.border),
+            ),
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: p.gold.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: p.gold.withValues(alpha: 0.28)),
+                  ),
+                  child: Icon(Icons.lock_rounded, size: 16, color: p.gold),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Аналитика заказчика — в Pro',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(Icons.chevron_right_rounded, size: 22, color: p.inkMute),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Нет статистики — прячем.
+    final s = _stats;
+    if (s == null) return const SizedBox.shrink();
+
+    final competition = _competition(s);
+    final savings = _savings(s);
+    final concentration = _concentration(s);
+    final reliability = _reliability(s);
+    final smp = _smp(s);
+    final signals = [competition, savings, concentration, reliability, smp];
+
+    final bad = signals.where((x) => x.tone == _CtxTone.bad).length;
+    final caution = signals.where((x) => x.tone == _CtxTone.caution).length;
+
+    String toneText;
+    _CtxTone toneLevel;
+    if (bad >= 2) {
+      toneText = 'Высокие риски';
+      toneLevel = _CtxTone.bad;
+    } else if (bad == 1 || caution >= 2) {
+      toneText = 'С осторожностью';
+      toneLevel = _CtxTone.caution;
+    } else {
+      toneText = 'Скорее благоприятный заказчик';
+      toneLevel = _CtxTone.good;
+    }
+    final toneColor = _col(p, toneLevel);
+
+    final preliminary =
+        s.advancedStats?.dataCompleteness.isComplete != true ||
+        s.totalContracts < 10;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _openProfile,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: p.border),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Заголовок: тон-точка + метка + тон + шеврон
+              Row(
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: toneColor,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: toneColor.withValues(alpha: 0.45),
+                          blurRadius: 6,
+                          spreadRadius: 0.5,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'ЗАКАЗЧИК',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                            color: p.inkDim,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          toneText,
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: toneColor,
+                            height: 1.2,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(Icons.chevron_right_rounded, size: 22, color: p.inkMute),
+                ],
+              ),
+              const SizedBox(height: 13),
+
+              // Два главных сигнала
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _cell(p, competition)),
+                  Container(
+                    width: 1,
+                    height: 34,
+                    color: p.borderSoft,
+                    margin: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  Expanded(child: _cell(p, reliability)),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Остальные три — точками
+              Wrap(
+                spacing: 14,
+                runSpacing: 6,
+                children: [
+                  _dot(p, savings),
+                  _dot(p, concentration),
+                  _dot(p, smp),
+                ],
+              ),
+
+              if (preliminary) ...[
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 12,
+                      color: p.inkMute,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        'Оценка предварительная — мало данных',
+                        style: TextStyle(
+                          fontFamily: 'Manrope',
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: p.inkMute,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Главный сигнал: имя + статус (цветом) + число.
+  Widget _cell(AppPalette p, _CtxSig s) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          s.name.toUpperCase(),
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.4,
+            color: p.inkDim,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Flexible(
+              child: Text(
+                s.status,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: _col(p, s.tone),
+                ),
+              ),
+            ),
+            if (s.value != null) ...[
+              const SizedBox(width: 5),
+              Text(
+                s.value!,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: p.inkDim,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  // Второстепенный сигнал: цветная точка + подпись.
+  Widget _dot(AppPalette p, _CtxSig s) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: _col(p, s.tone),
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          s.name,
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: p.inkDim,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _CustomerBlock extends StatelessWidget {
   const _CustomerBlock({
     required this.name,
@@ -830,11 +1373,7 @@ class _CustomerBlock extends StatelessWidget {
               ),
               if (onTap != null) ...[
                 const SizedBox(width: 8),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 22,
-                  color: p.inkMute,
-                ),
+                Icon(Icons.chevron_right_rounded, size: 22, color: p.inkMute),
               ],
             ],
           ),
@@ -1006,7 +1545,10 @@ class _AssuranceSummary extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: _AssurancePill(label: 'Обеспечение заявки', value: _bidValue()),
+          child: _AssurancePill(
+            label: 'Обеспечение заявки',
+            value: _bidValue(),
+          ),
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -1039,10 +1581,9 @@ class _AssuranceSummary extends StatelessWidget {
       : v.toString().replaceAll('.', ',');
 
   static String _fmtMoney(double v) {
-    final s = v.toStringAsFixed(0).replaceAllMapped(
-          RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-          (m) => '${m[1]} ',
-        );
+    final s = v
+        .toStringAsFixed(0)
+        .replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]} ');
     return '$s ₽';
   }
 }
@@ -2115,7 +2656,7 @@ class _DocumentRow extends StatelessWidget {
     if (uri == null) return;
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         const SnackBar(
           content: Text('Не удалось открыть документ'),
           duration: Duration(seconds: 2),

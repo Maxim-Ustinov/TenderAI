@@ -116,7 +116,7 @@ namespace TenderAI.Infrastructure.Jobs
 
             // Учёт токенов только когда OpenAI реально вернул usage. Угадывать
             // split input/output без него — попадание мимо счёта в рублях
-            // (input/output тарифицируются по разной ставке у proxyapi).
+            // (input/output тарифицируются по разной ставке у OpenAI).
             var tokensIn = result.TokensIn ?? 0;
             var tokensOut = result.TokensOut ?? 0;
             var total = result.TokensUsed ?? (tokensIn + tokensOut);

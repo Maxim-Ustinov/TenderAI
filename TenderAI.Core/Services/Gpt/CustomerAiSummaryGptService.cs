@@ -1,7 +1,6 @@
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using OpenAI;
-using OpenAI.Chat;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 
@@ -9,14 +8,17 @@ namespace TenderAI.Core.Services
 {
     public class CustomerAiSummaryGptService
     {
-        private readonly OpenAIClient _client;
+        private readonly OpenAiChatCompletionClient _client;
+        private readonly IConfiguration _config;
         private readonly ILogger<CustomerAiSummaryGptService> _logger;
 
         public CustomerAiSummaryGptService(
-            OpenAIClient client,
+            OpenAiChatCompletionClient client,
+            IConfiguration config,
             ILogger<CustomerAiSummaryGptService> logger)
         {
             _client = client;
+            _config = config;
             _logger = logger;
         }
 
@@ -25,20 +27,14 @@ namespace TenderAI.Core.Services
             CustomerProfileStats stats,
             IReadOnlyList<Contract> recentContracts)
         {
-            var options = new ChatCompletionOptions
-            {
-                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat(),
-                Temperature = 0.4f
-            };
-
             var payload = CustomerAiSummaryPromptBuilder.BuildPayload(
                 profile,
                 stats,
                 recentContracts);
 
-            var messages = new List<ChatMessage>
+            var messages = new List<OpenAiChatMessage>
             {
-                new SystemChatMessage("""
+                new("system", """
                 Ты аналитик госзакупок РФ для малого и среднего бизнеса.
 
                 На основе статистики заказчика напиши короткий портрет его поведения в закупках.
@@ -71,15 +67,17 @@ namespace TenderAI.Core.Services
                   слишком узкий круг поставщиков, мало данных.
                 - Если серьёзных красных флагов нет, верни пустой массив.
                 """),
-                new UserChatMessage("Статистика заказчика JSON:\n" + payload)
+                new("user", "Статистика заказчика JSON:\n" + payload)
             };
 
             await GptRuntime.Semaphore.WaitAsync();
             try
             {
-                var chat = _client.GetChatClient(GptRuntime.ChatModel);
-                var response = await chat.CompleteChatAsync(messages, options);
-                var json = response.Value.Content[0].Text;
+                var response = await _client.CompleteJsonAsync(
+                    GptRuntime.GetModel(_config, "CustomerSummaryModel"),
+                    messages,
+                    temperature: 0.4f);
+                var json = response.Content;
 
                 var parsed = JsonSerializer.Deserialize<CustomerAiSummaryResult>(
                     json,
@@ -88,9 +86,9 @@ namespace TenderAI.Core.Services
 
                 parsed.ReliabilityScore = Math.Clamp(parsed.ReliabilityScore, 0, 100);
                 parsed.RedFlags ??= [];
-                parsed.TokensIn = response.Value.Usage?.InputTokenCount;
-                parsed.TokensOut = response.Value.Usage?.OutputTokenCount;
-                parsed.TokensUsed = response.Value.Usage?.TotalTokenCount;
+                parsed.TokensIn = response.InputTokenCount;
+                parsed.TokensOut = response.OutputTokenCount;
+                parsed.TokensUsed = response.TotalTokenCount;
                 return parsed;
             }
             catch (Exception e)

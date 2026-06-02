@@ -60,7 +60,7 @@ zakupki.gov.ru
 
 **Health** — наблюдаемость парсеров: каждый парсер возвращает `ParseResult`, `ParserHealthMonitor` собирает метрики → `ParserHealthFlushJob`/`AlertJob`/`SnapshotsCleanupJob` → `ParserHealthSample` + email-алерты при деградации. Сюда же debug-контроллеры и сырые HTML-снапшоты.
 
-**Gpt** *(shared)* — общая GPT-инфраструктура: `GptRuntime` (модель `gpt-4o-mini` через proxyapi.ru, `SemaphoreSlim(20)`), `GptJson`, singleton `OpenAIClient`, фасад `GptService`. Модуль-специфичные GPT-сервисы живут в своих модулях.
+**Gpt** *(shared)* — общая GPT-инфраструктура: `GptRuntime` (`SemaphoreSlim(20)`, JSON options), `GptJson`, singleton `OpenAIClient`, фасад `GptService`. Провайдер и модели задаются через `OpenAI:*` config; по умолчанию прямой OpenAI Platform (`BaseUrl=https://api.openai.com/v1`) и `gpt-4o-mini`. Модуль-специфичные GPT-сервисы живут в своих модулях.
 
 **Platform** *(shared)* — `AppDbContext`, миграции, репозитории, `RegionMap`, общие DTO (`PagedResult`).
 
@@ -100,7 +100,7 @@ zakupki.gov.ru
 
 ## Стек
 
-**Бэкенд:** ASP.NET Core (.NET 10), PostgreSQL + EF Core (с OwnsOne), Hangfire, OpenAI SDK через **proxyapi.ru** (модель `openai/gpt-4o-mini`, base URL `https://openai.api.proxyapi.ru/v1`), HtmlAgilityPack.
+**Бэкенд:** ASP.NET Core (.NET 10), PostgreSQL + EF Core (с OwnsOne), Hangfire, OpenAI SDK напрямую через **OpenAI Platform** (`BaseUrl=https://api.openai.com/v1`, модель по умолчанию `gpt-4o-mini`), HtmlAgilityPack.
 **Фронтенд:** Flutter, flutter_bloc, dio, go_router, flutter_secure_storage, firebase_messaging, url_launcher.
 **Секреты:** `dotnet user-secrets` для локалки (`Jwt:Key`, `OpenAI:ApiKey`, `ConnectionStrings:DefaultConnection`). На проде — env-переменные.
 **Деплой (НЕ сделано):** Российский VPS (Selectel / Yandex Cloud / TimeWeb / Beget) для бэка + Postgres, Firebase для push, Google Play + RuStore, ЮKassa. **Не Railway** — см. ниже про zakupki.gov.ru.
@@ -220,7 +220,7 @@ SmartTender/                              ← файлы сгруппирова�
       Saved/     SavedService (← Add с Exists check, Delete, GetByUserId)
       Customers/ ProcurementMethodClassifier (← competitive/soleSupplier/unknown по тексту способа закупки)
       Gpt/  (shared GPT)
-        GptRuntime                        ← модель gpt-4o-mini (proxyapi.ru), SemaphoreSlim(20), JsonSerializerOptions
+        GptRuntime                        ← SemaphoreSlim(20), JsonSerializerOptions, helper выбора модели из OpenAI:* config
         GptJson                           ← общие хелперы парсинга GPT-JSON
         GptService                        ← backward-compatible facade. Новую GPT-логику сюда не добавлять.
         TenderAnalysisGptService          ← ScoreTender + DeepAnalyze (+ блок "ИСТОРИЯ ЗАКАЗЧИКА")
@@ -357,7 +357,7 @@ SmartTender/                              ← файлы сгруппирова�
 **Search profiles:** `POST /Create` (создаёт с пустыми фильтрами — настраивается через чат), `GET /GetProfiles`, `PUT /{id}`, `DELETE /{id}` (auto-recreate "Все тендеры").
 **Tenders:** `GET /TendersFeed?profileId=&page=&pageSize=` → `PagedResult<Tender>`. `GET /{id}`.
 **Notifications:** `POST /toggle` (мастер-свитч).
-**GPT chat:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 5/день). **Протестировано вживую через proxyapi.ru** — GPT корректно различает `action=answer` (просто отвечает, спрашивает уточнения) и `action=updateFilters` (обновляет ParsedParams). На примере "Покажи тендеры на ремонт зданий в Москве до 5 миллионов" → `keywords=["ремонт зданий"], regionCodes=["77"], priceTo=5000000`.
+**GPT chat:** `POST /chat/{profileId}` — оркестрация: ChatReply → save profile → top-20 тендеров → персональный скор для Pro → `ChatActionResult` (rate-limit 5/мин, Free 5/день). Исторически протестировано вживую через ProxyAPI; текущий провайдер — прямой OpenAI Platform. GPT корректно различает `action=answer` (просто отвечает, спрашивает уточнения) и `action=updateFilters` (обновляет ParsedParams). На примере "Покажи тендеры на ремонт зданий в Москве до 5 миллионов" → `keywords=["ремонт зданий"], regionCodes=["77"], priceTo=5000000`.
 **Saved:** `POST /Save/{id}`, `DELETE /{id}`, `GET /GetSaved` (с Include Tender).
 **Search pipeline:** `SearchPagesJob` тащит реальные данные с zakupki.gov.ru (HTML-страница поиска, раз в 5 минут, сейчас dev-режим `recordsPerPage=_10` на каждый закон со всеми стадиями; перед продом поднять до `_100`), сразу заполняет основные поля. `HtmlParseJob` догоняет детали (Email, телефон, адрес, даты, метаданные 44/223-ФЗ) когда детальная страница тендера становится доступна.
 **Универсальный AI-скоринг:** `ScoringJob` оценивает тендеры через `gpt-4o-mini`. Стоимость ~0.027 коп / тендер. Оценки разнообразные (Profitability 30-80, Competition 10-80), описания осмысленные.
@@ -389,7 +389,7 @@ SmartTender/                              ← файлы сгруппирова�
 ## Технические заметки
 
 - .NET 10, PostgreSQL `tenderai`, JWT BCrypt 7 дней
-- DI: `OpenAIClient` — Singleton (с base URL proxyapi.ru через `OpenAIClientOptions.Endpoint`); `HtmlParseJob` и `SearchPagesJob` через `AddHttpClient<>`; всё остальное — Scoped
+- DI: `OpenAIClient` — Singleton (`OpenAI:BaseUrl`, default `https://api.openai.com/v1`; ключ `OpenAI:ApiKey` из user-secrets/env); `HtmlParseJob` и `SearchPagesJob` через `AddHttpClient<>`; всё остальное — Scoped
 - JWT key — минимум 32 символа (256 бит) для HS256, иначе `IDX10720`. Хранится в `dotnet user-secrets`, ключ `Jwt:Key`. Сгенерировать: `openssl rand -base64 48`.
 - Команды миграций: `dotnet ef migrations add NAME --project TenderAI.Infrastructure --startup-project TenderAI.API`
 - **HtmlParser таймзоны:** игнорирует `(МСК+N)`. Время хранится с пометкой UTC, но фактически смещено. Для сортировки норм. На MVP допустимо.
@@ -419,7 +419,7 @@ SmartTender/                              ← файлы сгруппирова�
 
    *Принцип:* юзер пишет в чате → GPT решает (a) обновить фильтры профиля, (b) ничего не трогать. Полная замена фильтров (без частичных слияний). Персональный скор для Pro — считается батчем для топ-20 видимых тендеров на каждом чат-ходу, перезаписывается полностью.
 
-   ✅ Бэк (Этапы 1-4) **протестирован вживую через proxyapi.ru** — `POST /api/gpt/chat/{profileId}` корректно различает `answer` и `updateFilters`, GPT возвращает структурный JSON, оркестрация в endpoint работает.
+   ✅ Бэк (Этапы 1-4) **протестирован вживую через ProxyAPI; после 02.06.2026 провайдер переключён на OpenAI Platform** — `POST /api/gpt/chat/{profileId}` корректно различает `answer` и `updateFilters`, GPT возвращает структурный JSON, оркестрация в endpoint работает.
 
    - [x] **Этап 1 — фундамент**
      - [x] `TenderScore`: убрать `WinChance`, переименовать `Reasoning` → `Description`, `Profitability/Competition` → `int 0-100`.
@@ -527,7 +527,7 @@ SmartTender/                              ← файлы сгруппирова�
       - **Поздний budget guard** на случай параллельного исчерпания лимита.
       - **failed_budget** статус возвращает тендер в очередь EnqueueJob'ом на следующий день.
 
-   6. **Fallback на split токенов:** proxyapi.ru/OpenAI SDK иногда возвращает `Usage.InputTokenCount/OutputTokenCount` как null (приходит в формате `prompt_tokens/completion_tokens`). При null'е восстанавливаем из total пропорцией 85/15.
+   6. **Fallback на split токенов:** OpenAI SDK/провайдер иногда может вернуть `Usage.InputTokenCount/OutputTokenCount` как null. При null'е восстанавливаем из total пропорцией 85/15.
 
    7. **`[DisableConcurrentExecution]` НЕ применён** к `DeepAnalysisJob.Run` — он блокирует все вызовы по имени метода (даже с разными tenderId), создавая глобальное узкое место. Параллелизм ограничен `GptRuntime.SemaphoreSlim(20)`.
 
@@ -592,8 +592,14 @@ SmartTender/                              ← файлы сгруппирова�
    DeepAnalysis:EnqueueBatchSize = 30
    DeepAnalysis:MaxTenderAgeDays = 30
    DeepAnalysis:DailyBudgetRub = 500
-   OpenAI:CostPerMillionInputRub = 40
-   OpenAI:CostPerMillionOutputRub = 160
+   OpenAI:BaseUrl = https://api.openai.com/v1
+   OpenAI:ChatModel = gpt-4o-mini
+   OpenAI:FastScoringModel = gpt-4o-mini
+   OpenAI:PersonalScoreModel = gpt-4o-mini
+   OpenAI:DeepAnalysisModel = gpt-4o-mini
+   OpenAI:CustomerSummaryModel = gpt-4o-mini
+   OpenAI:CostPerMillionInputRub = 15
+   OpenAI:CostPerMillionOutputRub = 60
    UpdateCheck:BatchSize = 100
    UpdateCheck:MaxTenderAgeDays = 30
    UpdateCheck:DelayBetweenRequestsMs = 500
@@ -602,9 +608,8 @@ SmartTender/                              ← файлы сгруппирова�
 
    ### Реальные цифры (с продакшна)
 
-   - **Средняя стоимость DeepAnalyze** через proxyapi.ru: ~1.1 ₽ за тендер (15-30k input + 700-2k output токенов). Это в 3x дороже прямого OpenAI из-за наценки прокси.
-   - **При 300 тендеров/день и pre-filter ≥ 50** (~50% проходят): ~180 ₽/день ≈ **5400 ₽/мес**. Маржа при 50 Pro юзерах = 85%.
-   - **Прокси-лимит** в proxyapi.ru стоит 20 000 ₽/мес как «жёсткий потолок».
+   - 02.06.2026: переход с ProxyAPI на прямой OpenAI Platform. Base URL и все модели вынесены в `OpenAI:*` config, поэтому смена модели (`gpt-5.4`, `gpt-5.4-mini`, etc.) делается без правки кода.
+   - `CostPerMillion*Rub` — локальная оценка расходов для `DailyTokenUsage`/budget guard. При смене модели обновить эти две ставки под актуальный прайс OpenAI и курс.
 
    ### Долгосрочный потенциал (Pro+ тариф)
 
@@ -1001,7 +1006,7 @@ SmartTender/                              ← файлы сгруппирова�
    Что сделано:
    - `DTOs/CustomerAiSummaryResult.cs` — результат GPT: `Summary`, `ReliabilityScore`, `RedFlags`, `TokensIn`, `TokensOut`, `TokensUsed`.
    - `CustomerAiSummaryGptService.GenerateCustomerAiSummary(profile, stats, recentContracts)`:
-     - использует тот же `OpenAIClient`, `GptRuntime.ChatModel = "openai/gpt-4o-mini"` и общий `GptRuntime.SemaphoreSlim(20)`;
+    - использует тот же `OpenAIClient`, `OpenAI:CustomerSummaryModel` (fallback `OpenAI:ChatModel`) и общий `GptRuntime.SemaphoreSlim(20)`;
      - `ResponseFormat = JsonObject`, `Temperature = 0.4`;
      - user-message содержит компактный JSON: профиль заказчика, агрегаты `CustomerProfileStats`, top suppliers/top okpd, sample последних контрактов (по умолчанию 10);
      - system prompt требует русский JSON без markdown: `{summary, reliabilityScore, redFlags}`;
@@ -1912,14 +1917,14 @@ SmartTender/                              ← файлы сгруппирова�
 **Функциональность:**
 - [x] Парсинг тендеров: `test_rss.xml` → HttpClient → RSS (10-лимит) → HTML-поиск через `SearchPagesJob` (оба закона, все стадии)
 - [ ] **Поднять `recordsPerPage=_10` → `_100` в [SearchPagesJob.cs](TenderAI.Infrastructure/Jobs/SearchPagesJob.cs) перед продакшн-релизом.** Сейчас `_10` чтобы не разорять GPT-бюджет на dev (каждый новый тендер → ScoringJob + потенциально DeepAnalysisJob). На проде `_100` даст top-100 на каждый закон = 200 тендеров за тик `*/5 мин`, покроет реальный поток с запасом.
-- [x] OpenAI: подключён через proxyapi.ru, модель `openai/gpt-4o-mini`
+- [x] OpenAI: подключён напрямую через OpenAI Platform (`OpenAI:BaseUrl=https://api.openai.com/v1`), модели без provider-prefix (`gpt-4o-mini` по умолчанию)
 - [x] Удалена заглушка `ParseQuery` — фильтры настраиваются через чат
 - [ ] Middleware ошибок (единый формат 500)
 - [ ] Endpoint `POST /api/search/{id}/toggle-notifications`
 - [ ] `IsUserPro(user)` хелпер + проверки в endpoints
 - [ ] 44-ФЗ ea615 шаблон страницы (`EnrichFrom44_ea615` или универсализация селекторов)
 - [ ] **Multi-customer tenders:** в ЕИС одна закупка может иметь несколько заказчиков (пример: карточка показывает "Несколько заказчиков" и отдельные блоки по каждому заказчику с ценой/ИКЗ/планом-графиком/местом поставки). Сейчас модель упрощает до `Tender.Customer` = один заказчик. Перед продакшн-масштабированием добавить `TenderCustomers[]`/`TenderCustomer` с ролями (`Customer`, `Organizer`, `AuthorizedBody`), долей начальной цены/обеспечений, ИКЗ, планом-графиком и местом поставки. Для обратной совместимости оставить основной `Tender.Customer`, но DeepAnalysis и Customer Analytics должны учитывать multi-customer, чтобы не приписывать всю сумму первому заказчику.
-- [ ] OpenAI models → config вместо константы: вынести `GptRuntime.ChatModel` в `appsettings.json`. Лучше сразу раздельно: `OpenAI:FastScoringModel`, `OpenAI:ChatModel`, `OpenAI:DeepAnalysisModel`, `OpenAI:CustomerSummaryModel`, чтобы позже перейти на GPT-5.x без правки кода и держать дорогую модель только на DeepAnalysis/CustomerSummary.
+- [x] OpenAI models → config вместо константы: `OpenAI:FastScoringModel`, `OpenAI:ChatModel`, `OpenAI:PersonalScoreModel`, `OpenAI:DeepAnalysisModel`, `OpenAI:CustomerSummaryModel`. Можно перейти на GPT-5.x без правки кода и держать дорогую модель только на DeepAnalysis/CustomerSummary.
 - [ ] **Промпт `DeepAnalyze` — финальная вычитка перед продакшн-масштабированием.** Часть проблем уже закрыта: агрегаты считаются в C# через `DeepAnalysisAggregator`, official metadata добавлены в user-message, промпт уточнён про конкуренцию/нацрежим/обеспечения. Исторический сигнал 14.05.2026: первые 4 анализа сходились к `OverallScore=75`; это стало причиной переноса формулы из GPT в код. Всё равно нужен прогон на ~20 реальных тендерах разных типов (мелкая поставка, крупная стройка, услуги, узкая ниша), сбор повторяющихся семантических косяков и точечная правка промпта до широкого запуска. После релиза любая правка промпта = переанализ тендеров = деньги.
 
 ### 🟡 Технический долг
@@ -2151,7 +2156,7 @@ sudo ip route add 10.106.180.0/24 dev wlp46s0 table 233
 
 То же самое если через split-tunnel ходишь на специфические IP — для каждого добавить роут.
 
-**OpenAI прокси (proxyapi.ru):** работает в обе стороны — и из РФ-VPS, и из Railway/AWS. Так что эта часть инфраструктуры от региона деплоя не зависит.
+**OpenAI Platform:** прямой API может зависеть от сетевой доступности с выбранного VPS/региона. Если РФ-VPS не ходит напрямую в OpenAI, понадобится сетевой прокси/VPN на уровне backend или альтернативный регион деплоя.
 
 **Firebase / Google Play:** Доступ к Google-сервисам с РФ-VPS возможен через прокси/VPN на уровне приложения. Альтернатива push — собственный сервер push'ей через WebSocket (но это лишняя работа на старте, лучше Firebase + прокси).
 

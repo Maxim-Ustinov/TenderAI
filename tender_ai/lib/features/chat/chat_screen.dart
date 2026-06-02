@@ -7,6 +7,7 @@ import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/services/chat_service.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:tender_ai/core/storage/chat_cache.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/features/chat/chat_bubble.dart';
 import 'package:tender_ai/main.dart';
 
@@ -344,7 +345,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showAuthSnack(String message, {SnackBarAction? snackAction}) {
     final p = ChatPalette.of(context);
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showAppSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
         backgroundColor: p.surface2,

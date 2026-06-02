@@ -1,8 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using OpenAI;
-using OpenAI.Chat;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 
@@ -10,23 +9,22 @@ namespace TenderAI.Core.Services
 {
     public class TenderAnalysisGptService
     {
-        private readonly OpenAIClient _client;
+        private readonly OpenAiChatCompletionClient _client;
+        private readonly IConfiguration _config;
         private readonly ILogger<TenderAnalysisGptService> _logger;
 
         public TenderAnalysisGptService(
-            OpenAIClient client,
+            OpenAiChatCompletionClient client,
+            IConfiguration config,
             ILogger<TenderAnalysisGptService> logger)
         {
             _client = client;
+            _config = config;
             _logger = logger;
         }
 
         public async Task<TenderScore?> ScoreTender(Tender tender)
         {
-            var options = new ChatCompletionOptions
-            {
-                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat()
-            };
             var userMessage = $"""
             Название: {tender.Title}
             Закон: {tender.LawType}
@@ -37,9 +35,9 @@ namespace TenderAI.Core.Services
             Способ закупки: {tender.TenderType}
             """;
 
-            var messages = new List<ChatMessage>
+            var messages = new List<OpenAiChatMessage>
             {
-                new SystemChatMessage ("""
+                new("system", """
                 Ты эксперт по госзакупкам в России (44-ФЗ и 223-ФЗ), оцениваешь тендеры
                 для малого и среднего бизнеса.
 
@@ -80,15 +78,16 @@ namespace TenderAI.Core.Services
                 Ставь числа ОБОСНОВАННО, на основе того что видишь в данных.
                 Не округляй к 50/70/80 если данные говорят 47 или 73.
                 """),
-                new UserChatMessage(userMessage)
+                new("user", userMessage)
             };
 
             await GptRuntime.Semaphore.WaitAsync();
             try
             {
-                var chat = _client.GetChatClient(GptRuntime.ChatModel);
-                var response = await chat.CompleteChatAsync(messages, options);
-                var json = response.Value.Content[0].Text;
+                var response = await _client.CompleteJsonAsync(
+                    GptRuntime.GetModel(_config, "FastScoringModel"),
+                    messages);
+                var json = response.Content;
                 var tenderScore = JsonSerializer.Deserialize<TenderScore>(
                     json,
                     GptRuntime.CaseInsensitiveJson);
@@ -114,12 +113,6 @@ namespace TenderAI.Core.Services
             string documentsText,
             CustomerProfileStats? customerStats = null)
         {
-            var options = new ChatCompletionOptions
-            {
-                ResponseFormat = ChatResponseFormat.CreateJsonObjectFormat(),
-                Temperature = 0.6f
-            };
-
             var lotsBlock = BuildLotsBlock(tender);
             var factsBlock = BuildTenderFactsBlock(tender, customerStats);
 
@@ -149,18 +142,20 @@ namespace TenderAI.Core.Services
             ---
             """;
 
-            var messages = new List<ChatMessage>
+            var messages = new List<OpenAiChatMessage>
             {
-                new SystemChatMessage(BuildDeepAnalysisSystemPrompt()),
-                new UserChatMessage(userMessage)
+                new("system", BuildDeepAnalysisSystemPrompt()),
+                new("user", userMessage)
             };
 
             await GptRuntime.Semaphore.WaitAsync();
             try
             {
-                var chat = _client.GetChatClient(GptRuntime.ChatModel);
-                var response = await chat.CompleteChatAsync(messages, options);
-                var json = response.Value.Content[0].Text;
+                var response = await _client.CompleteJsonAsync(
+                    GptRuntime.GetModel(_config, "DeepAnalysisModel"),
+                    messages,
+                    temperature: 0.6f);
+                var json = response.Content;
 
                 var parsed = JsonSerializer.Deserialize<DeepAnalysisDTO>(
                     json,
@@ -168,9 +163,9 @@ namespace TenderAI.Core.Services
 
                 if (parsed != null)
                 {
-                    parsed.TokensIn = response.Value.Usage?.InputTokenCount;
-                    parsed.TokensOut = response.Value.Usage?.OutputTokenCount;
-                    parsed.TokensUsed = response.Value.Usage?.TotalTokenCount;
+                    parsed.TokensIn = response.InputTokenCount;
+                    parsed.TokensOut = response.OutputTokenCount;
+                    parsed.TokensUsed = response.TotalTokenCount;
                 }
 
                 return parsed;

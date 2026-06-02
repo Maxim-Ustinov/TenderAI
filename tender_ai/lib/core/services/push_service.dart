@@ -7,6 +7,7 @@ import 'package:tender_ai/core/api/api_client.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/services/tender_service.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/features/tenders/tender_screen.dart';
 import 'package:tender_ai/main.dart';
 
@@ -92,10 +93,11 @@ class PushService {
     if (ctx == null || !ctx.mounted) return;
 
     final messenger = scaffoldMessengerKey.currentState;
-    messenger?.hideCurrentSnackBar();
-    messenger?.showSnackBar(
+    messenger?.showAppSnackBar(
       const SnackBar(
-        content: Text('Вы вошли в аккаунт на другом устройстве. Сессия завершена.'),
+        content: Text(
+          'Вы вошли в аккаунт на другом устройстве. Сессия завершена.',
+        ),
         duration: Duration(seconds: 3),
       ),
     );
@@ -131,8 +133,7 @@ class PushService {
       return;
     }
 
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
+    messenger.showAppSnackBar(
       SnackBar(
         content: Text(
           '$title\n$body',

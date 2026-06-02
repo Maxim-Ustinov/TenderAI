@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/services/saved_service.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/features/tenders/tender_card.dart';
 import 'package:tender_ai/features/tenders/tender_screen.dart';
 
@@ -108,105 +109,99 @@ class _SavedTendersScreenState extends State<SavedTendersScreen> {
             ),
           Expanded(
             child: isLoading
-                ? Center(
-                    child: CircularProgressIndicator(color: p.accent),
-                  )
+                ? Center(child: CircularProgressIndicator(color: p.accent))
                 : tenders.isEmpty
-                    ? _EmptySaved(onBack: () => Navigator.pop(context))
-                    : RefreshIndicator(
-                        color: p.accent,
-                        backgroundColor: p.surface,
-                        onRefresh: _load,
-                        child: ListView.separated(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
-                          itemCount: tenders.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, index) {
-                            final tender = tenders[index];
-                            return Dismissible(
-                              key: ValueKey(tender.id),
-                              direction: DismissDirection.endToStart,
-                              background: Container(
-                                margin: const EdgeInsets.symmetric(vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: p.red.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: p.red.withValues(alpha: 0.32),
+                ? _EmptySaved(onBack: () => Navigator.pop(context))
+                : RefreshIndicator(
+                    color: p.accent,
+                    backgroundColor: p.surface,
+                    onRefresh: _load,
+                    child: ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
+                      itemCount: tenders.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final tender = tenders[index];
+                        return Dismissible(
+                          key: ValueKey(tender.id),
+                          direction: DismissDirection.endToStart,
+                          background: Container(
+                            margin: const EdgeInsets.symmetric(vertical: 1),
+                            decoration: BoxDecoration(
+                              color: p.red.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: p.red.withValues(alpha: 0.32),
+                              ),
+                            ),
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.symmetric(horizontal: 22),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Text(
+                                  'Удалить',
+                                  style: TextStyle(
+                                    fontFamily: 'Manrope',
+                                    color: p.red,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                                alignment: Alignment.centerRight,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 22,
+                                const SizedBox(width: 8),
+                                Icon(
+                                  Icons.bookmark_remove_rounded,
+                                  color: p.red,
+                                  size: 22,
                                 ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
+                              ],
+                            ),
+                          ),
+                          onDismissed: (_) {
+                            _remove(tender);
+                            ScaffoldMessenger.of(context).showAppSnackBar(
+                              SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                backgroundColor: p.surface2,
+                                margin: const EdgeInsets.all(16),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                content: Row(
                                   children: [
-                                    Text(
-                                      'Удалить',
-                                      style: TextStyle(
-                                        fontFamily: 'Manrope',
-                                        color: p.red,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
                                     Icon(
                                       Icons.bookmark_remove_rounded,
                                       color: p.red,
-                                      size: 22,
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      'Удалено из избранного',
+                                      style: TextStyle(
+                                        color: p.ink,
+                                        fontFamily: 'Manrope',
+                                      ),
                                     ),
                                   ],
                                 ),
-                              ),
-                              onDismissed: (_) {
-                                _remove(tender);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    behavior: SnackBarBehavior.floating,
-                                    backgroundColor: p.surface2,
-                                    margin: const EdgeInsets.all(16),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    content: Row(
-                                      children: [
-                                        Icon(
-                                          Icons.bookmark_remove_rounded,
-                                          color: p.red,
-                                          size: 20,
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Text(
-                                          'Удалено из избранного',
-                                          style: TextStyle(
-                                            color: p.ink,
-                                            fontFamily: 'Manrope',
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    duration: const Duration(seconds: 2),
-                                  ),
-                                );
-                              },
-                              child: TenderCard(
-                                tender: tender,
-                                onTap: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        TenderScreen(tender: tender),
-                                  ),
-                                ),
+                                duration: const Duration(seconds: 2),
                               ),
                             );
                           },
-                        ),
-                      ),
+                          child: TenderCard(
+                            tender: tender,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => TenderScreen(tender: tender),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
           ),
         ],
       ),

@@ -1,6 +1,7 @@
 import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:flutter/material.dart';
 
 class ProfileCard extends StatefulWidget {
@@ -77,7 +78,7 @@ class _ProfileCardState extends State<ProfileCard> {
         _notificationsEnabled = !value;
         _saving = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         const SnackBar(
           content: Text('Не удалось изменить уведомления'),
           duration: Duration(seconds: 2),
@@ -90,7 +91,7 @@ class _ProfileCardState extends State<ProfileCard> {
   }
 
   void _showProSnack() {
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context).showAppSnackBar(
       const SnackBar(
         content: Text('Уведомления доступны только для PRO-статуса.'),
         duration: Duration(seconds: 2),
@@ -186,7 +187,7 @@ class _ProfileCardState extends State<ProfileCard> {
                         if (ok) {
                           widget.onDeleted?.call();
                         } else if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          ScaffoldMessenger.of(context).showAppSnackBar(
                             const SnackBar(
                               content: Text('Не удалось удалить профиль'),
                               duration: Duration(seconds: 2),

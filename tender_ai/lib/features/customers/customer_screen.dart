@@ -165,6 +165,14 @@ class _CustomerScreenState extends State<CustomerScreen> {
           )
         else if (stats.topOkpd.isNotEmpty)
           _TopOkpdCard(items: stats.topOkpd, formatMoney: _formatMoney),
+        if (advanced?.supplierRegions.isNotEmpty == true) ...[
+          const SizedBox(height: 14),
+          _SupplierRegionsCard(
+            items: advanced!.supplierRegions,
+            formatMoney: _formatMoney,
+            formatPct: _formatPct,
+          ),
+        ],
       ],
     ];
   }
@@ -1647,6 +1655,148 @@ class _AdvancedOkpdCard extends StatelessWidget {
             ),
           )
           .toList(),
+    );
+  }
+}
+
+class _SupplierRegionsCard extends StatelessWidget {
+  const _SupplierRegionsCard({
+    required this.items,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final List<CustomerRegionItem> items;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  static const _maxRows = 8;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final visible =
+        items.length > _maxRows ? items.take(_maxRows).toList() : items;
+    final hidden = items.length - visible.length;
+
+    return _ShareListCard(
+      title: 'География поставщиков',
+      icon: Icons.public_rounded,
+      children: [
+        for (final r in visible)
+          _RegionShareRow(
+            item: r,
+            formatMoney: formatMoney,
+            formatPct: formatPct,
+          ),
+        if (hidden > 0)
+          Text(
+            '+$hidden ${_pluralRegions(hidden)}',
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: p.inkDim,
+            ),
+          ),
+      ],
+    );
+  }
+
+  String _pluralRegions(int n) {
+    final mod10 = n % 10;
+    final mod100 = n % 100;
+    if (mod10 == 1 && mod100 != 11) return 'регион';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) {
+      return 'региона';
+    }
+    return 'регионов';
+  }
+}
+
+class _RegionShareRow extends StatelessWidget {
+  const _RegionShareRow({
+    required this.item,
+    required this.formatMoney,
+    required this.formatPct,
+  });
+
+  final CustomerRegionItem item;
+  final String Function(double?) formatMoney;
+  final String Function(double?) formatPct;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final normalized =
+        (item.supplierSharePercent / 100).clamp(0.0, 1.0).toDouble();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: p.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${formatMoney(item.totalValue)} · ${formatPct(item.valueSharePercent)} от суммы',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: p.inkDim,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  '${item.supplierCount} · ${formatPct(item.supplierSharePercent)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: normalized,
+              minHeight: 6,
+              backgroundColor: p.surface2,
+              valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

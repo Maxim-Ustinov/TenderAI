@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
+import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/main.dart';
 import 'package:go_router/go_router.dart';
 
@@ -44,8 +45,11 @@ class ApiClient {
               final message = reason == 'session_revoked'
                   ? 'Вы вошли в аккаунт на другом устройстве. Сессия завершена.'
                   : 'Сессия истекла. Войдите снова.';
-              ScaffoldMessenger.of(ctx).showSnackBar(
-                SnackBar(content: Text(message), duration: const Duration(seconds: 3)),
+              ScaffoldMessenger.of(ctx).showAppSnackBar(
+                SnackBar(
+                  content: Text(message),
+                  duration: const Duration(seconds: 3),
+                ),
               );
               ctx.go('/login');
             }
