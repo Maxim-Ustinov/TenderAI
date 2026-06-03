@@ -104,6 +104,20 @@ namespace TenderAI.Core.Services
             };
         }
 
+        // Явный выход: отзываем текущую сессию на сервере. Логика та же, что в
+        // блоке single-session у Login — инкремент TokenVersion делает уже
+        // выданный JWT невалидным (его claim "tver" отстаёт от БД), сброс кэша
+        // даёт 401 session_revoked на ближайшем же запросе со старым токеном.
+        public void Logout(Guid userId)
+        {
+            var user = _userRepository.GetById(userId);
+            if (user == null) return;
+
+            user.TokenVersion++;
+            _userRepository.Update(user);
+            _cache.Remove(TokenVersionCacheKey(user.Id));
+        }
+
         public async Task<DeleteAccountResult> DeleteAccount(Guid userId, string? password, string? confirmation)
         {
             var user = _userRepository.GetById(userId);

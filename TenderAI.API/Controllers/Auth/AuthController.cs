@@ -124,6 +124,18 @@ public class AuthController : ControllerBase
         });
     }
 
+    // Явный выход с отзывом текущей сессии на сервере. [Authorize] даёт нам
+    // userId из токена и гоняет запрос через TokenVersionValidator. Logout
+    // бампит TokenVersion → этот же токен на следующем запросе получит 401.
+    [Authorize]
+    [HttpPost("logout")]
+    public IActionResult Logout()
+    {
+        var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+        _authService.Logout(userId);
+        return NoContent();
+    }
+
     // Лёгкая проверка «я ещё валиден?» для фронта. Полезно при resume из background
     // и для UI: получить актуальные isPro/proExpiresAt без полного re-login.
     // Защищён [Authorize] — проходит через TokenVersionValidator, при отозванной
