@@ -76,6 +76,14 @@ class AuthService {
     }
   }
 
+  // Отзыв текущей сессии на сервере. Ошибки глотаем: нет сети или токен уже
+  // мёртв — выходить локально всё равно надо, падать тут нельзя.
+  Future<void> logout() async {
+    try {
+      await apiClient.post('/api/auth/logout', null);
+    } catch (_) {}
+  }
+
   Future<String?> register(
     String name,
     String email,
