@@ -104,7 +104,6 @@ builder.Services.AddScoped<GptService>();
 builder.Services.AddScoped<ITenderRepository, TenderRepository>();
 builder.Services.AddScoped<TenderService>();
 builder.Services.AddScoped<NotificationJob>();
-builder.Services.AddScoped<ScoringJob>();
 builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();
 builder.Services.AddScoped<GoszakupkiParser>();
@@ -241,6 +240,7 @@ builder.Services.AddScoped<CustomerAiSummaryService>();
 builder.Services.AddScoped<ParserHealthFlushJob>();
 builder.Services.AddScoped<ParserHealthAlertJob>();
 builder.Services.AddScoped<ParserSnapshotsCleanupJob>();
+builder.Services.AddScoped<CustomerAnalysisRequeueService>();
 builder.Services.AddScoped<CustomerStatsRecalcJob>();
 builder.Services.AddScoped<CustomerAiSummaryJob>();
 builder.Services.AddScoped<CustomerContractsRefreshJob>();
@@ -348,7 +348,9 @@ app.MapHangfireDashboard("/hangfire", new DashboardOptions
 RecurringJob.RemoveIfExists("rss-parser");
 RecurringJob.AddOrUpdate<SearchPagesJob>("search-pages", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<NotificationJob>("notifications", alerts => alerts.Run(), "*/5 * * * *");
-RecurringJob.AddOrUpdate<ScoringJob>("scoring", score => score.Run(), "*/10 * * * *");
+// ScoringJob удалён: скоринг теперь делает DeepAnalysisJob (состояние-1, по документам).
+// RemoveIfExists чистит старую recurring-задачу из стора Hangfire при старте.
+RecurringJob.RemoveIfExists("scoring");
 RecurringJob.AddOrUpdate<HtmlParseJob>("html-parse", j => j.Run(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<EmailCodeCleanupJob>("email-code-cleanup", j => j.Run(), "*/10 * * * *");
 RecurringJob.AddOrUpdate<DeepAnalysisEnqueueJob>("deep-analysis-enqueue", j => j.Run(), "*/30 * * * *");

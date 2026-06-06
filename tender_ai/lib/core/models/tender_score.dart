@@ -40,6 +40,12 @@ class TenderScore {
 
   bool get hasDeepAnalysis => deepStatus == 'done' && summary != null;
 
+  // Есть ли вообще оценка (состояние-1 или состояние-2). pending/null — ещё анализируется.
+  bool get hasAnalysis => deepStatus == 'preliminary' || deepStatus == 'done';
+
+  // Полный анализ с учётом заказчика (состояние-2). false = предварительный.
+  bool get isFinal => deepStatus == 'done';
+
   factory TenderScore.fromJson(Map<String, dynamic> json) {
     return TenderScore(
       profitability: json['profitability'],

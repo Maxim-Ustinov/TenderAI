@@ -905,6 +905,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("CustomerContextAppliedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("DeepAnalyzedAt")
                         .HasColumnType("timestamp with time zone");
 

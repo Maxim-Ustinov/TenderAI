@@ -23,6 +23,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly ITokenUsageTracker _usageTracker;
         private readonly IConfiguration _config;
         private readonly ILogger<CustomerAiSummaryJob> _logger;
+        private readonly CustomerAnalysisRequeueService _requeue;
 
         public CustomerAiSummaryJob(
             AppDbContext db,
@@ -30,7 +31,8 @@ namespace TenderAI.Infrastructure.Jobs
             ICustomerProfileStatsRepository statsRepository,
             ITokenUsageTracker usageTracker,
             IConfiguration config,
-            ILogger<CustomerAiSummaryJob> logger)
+            ILogger<CustomerAiSummaryJob> logger,
+            CustomerAnalysisRequeueService requeue)
         {
             _db = db;
             _summaryService = summaryService;
@@ -38,10 +40,15 @@ namespace TenderAI.Infrastructure.Jobs
             _usageTracker = usageTracker;
             _config = config;
             _logger = logger;
+            _requeue = requeue;
         }
 
+        // Ретраим до 3 раз: пустой/битый ответ GPT часто разовый (контент-фильтр,
+        // кривой JSON). При исчерпании попыток оставляем job в Failed (виден в
+        // дашборде), а НЕ удаляем молча — иначе заказчик навсегда остаётся без
+        // портрета и это нечем заметить (был баг с ИНН 0203002170).
         [DisableConcurrentExecution(timeoutInSeconds: 300)]
-        [AutomaticRetry(Attempts = 1, OnAttemptsExceeded = AttemptsExceededAction.Delete)]
+        [AutomaticRetry(Attempts = 3, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
         public async Task Run(Guid customerProfileId)
         {
             var minContracts = Math.Max(1, _config.GetValue<int?>("Customer:AiSummaryMinContracts") ?? 5);
@@ -110,6 +117,10 @@ namespace TenderAI.Infrastructure.Jobs
             var result = await _summaryService.Generate(profile, stats, recentContracts);
             if (result == null || string.IsNullOrWhiteSpace(result.Summary))
             {
+                _logger.LogWarning(
+                    "CustomerAiSummaryJob: empty summary for {Inn} (contracts={Total}) — will retry",
+                    profile.Inn,
+                    stats.TotalContracts);
                 throw new InvalidOperationException(
                     $"CustomerAiSummaryJob: GPT returned empty summary for {profile.Inn}");
             }
@@ -146,6 +157,10 @@ namespace TenderAI.Infrastructure.Jobs
                 result.ReliabilityScore,
                 result.RedFlags.Count,
                 total);
+
+            // Портрет готов → переанализируем тендеры этого заказчика с учётом него
+            // (preliminary → done и протухшие done с новым customer-контекстом).
+            await _requeue.EnqueueForCustomerAsync(profile.Inn, DateTime.UtcNow);
         }
     }
 }

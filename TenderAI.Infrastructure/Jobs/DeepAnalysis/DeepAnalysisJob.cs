@@ -5,6 +5,7 @@ using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
 using TenderAI.Core.Interfaces;
 using TenderAI.Core.Services;
@@ -15,10 +16,17 @@ using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 
 namespace TenderAI.Infrastructure.Jobs
 {
+    // Анализ тендера в ДВА состояния (один конвейер):
+    //   Состояние-1 (preliminary) — сухой анализ по документам БЕЗ заказчика.
+    //     Заполняет Profitability/Competition (Free-балл) + глубокие поля как
+    //     предварительные. Идёт для ВСЕХ тендеров, без PRO-гейта.
+    //   Состояние-2 (done) — учёт заказчика (PRO). Дешёвый combine-проход:
+    //     берёт готовый preliminary + историю заказчика, НЕ перечитывает
+    //     документы. Не трогает Profitability/Competition (Free остаётся
+    //     customer-free). Идёт только когда числа заказчика готовы И в системе
+    //     есть активный PRO.
     public class DeepAnalysisJob
     {
-        private const string WaitingCustomerStatsStatus = "waiting_customer_stats";
-
         // camelCase для JSON-полей в БД — Flutter-модели читают именно так
         private static readonly JsonSerializerOptions JsonOpts = new()
         {
@@ -36,7 +44,6 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly TenderAnalysisGptService _gpt;
         private readonly ITokenUsageTracker _usageTracker;
 
-        private readonly int _minProfitability;
         private readonly int _maxFiles;
         private readonly int _maxChars;
         private readonly int _readinessWaitHours;
@@ -65,7 +72,6 @@ namespace TenderAI.Infrastructure.Jobs
             _gpt = gpt;
             _usageTracker = usageTracker;
 
-            _minProfitability = config.GetValue<int?>("DeepAnalysis:MinProfitability") ?? 50;
             _maxFiles = config.GetValue<int?>("DeepAnalysis:MaxFilesPerTender") ?? 20;
             _maxChars = config.GetValue<int?>("DeepAnalysis:MaxTotalTextChars") ?? 200_000;
             _readinessWaitHours = config.GetValue<int?>("DeepAnalysis:ReadinessWaitHours") ?? 2;
@@ -78,22 +84,6 @@ namespace TenderAI.Infrastructure.Jobs
         [AutomaticRetry(Attempts = 5, DelaysInSeconds = new[] { 300, 900, 1800, 3600, 7200 })]
         public async Task Run(Guid tenderId, bool forceReanalyze = false)
         {
-            var hasActivePro = await _db.Users.AnyAsync(u =>
-                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
-
-            if (!hasActivePro)
-            {
-                // PRO мог истечь между enqueue и стартом job'а. Откатываем 'pending'
-                // в null, иначе тендер застрянет навсегда: DeepAnalysisEnqueueJob
-                // подбирает только null/failed_budget. Когда PRO вернётся —
-                // EnqueueJob снова его подхватит. 'done' не трогаем (force-reanalyze).
-                await _db.TenderScores
-                    .Where(s => s.TenderId == tenderId && s.DeepStatus == "pending")
-                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.DeepStatus, (string?)null));
-                _log.LogDebug("Tender {Id}: no active PRO users, skipping deep analysis", tenderId);
-                return;
-            }
-
             var tender = await _db.Tenders
                 .Include(t => t.Customer)
                 .Include(t => t.TenderProcedure)
@@ -104,13 +94,13 @@ namespace TenderAI.Infrastructure.Jobs
 
             if (tender == null)
             {
-                _log.LogInformation("Tender {Id} not found, skipping deep analysis", tenderId);
+                _log.LogInformation("Tender {Id} not found, skipping analysis", tenderId);
                 return;
             }
 
-            // 1. Готовность HtmlParseJob (детальная страница распарсена)
-            //    Сигнал — есть Customer.Email. Если HtmlParseJob не успел и тендер свежий —
-            //    бросаем исключение, Hangfire ретраит.
+            // 1. Готовность HtmlParseJob (детальная страница распарсена). Сигнал —
+            //    есть Customer.Email. Свежий тендер без обогащения → бросаем,
+            //    Hangfire ретраит.
             var publishedAt = tender.PublishedAt ?? DateTime.UtcNow;
             var waitDeadline = publishedAt.AddHours(_readinessWaitHours);
             if (string.IsNullOrEmpty(tender.Customer?.Email) && DateTime.UtcNow < waitDeadline)
@@ -119,53 +109,36 @@ namespace TenderAI.Infrastructure.Jobs
                     $"Tender {tenderId} HTML not yet enriched (waiting for HtmlParseJob)");
             }
 
-            // 2. Готовность ScoringJob (быстрый scoring сделан)
-            if (tender.TenderScore == null && DateTime.UtcNow < waitDeadline)
-            {
-                throw new InvalidOperationException(
-                    $"Tender {tenderId} not yet scored (waiting for ScoringJob)");
-            }
-
-            // 3. Если TenderScore до сих пор null после дедлайна — пропускаем, нечего обогащать
+            // 2. TenderScore раньше создавал ScoringJob; теперь его нет — создаём
+            //    здесь, состояние-1 заполнит поля.
             var score = tender.TenderScore;
             if (score == null)
             {
-                _log.LogInformation("Tender {Id}: TenderScore still null after deadline, skipping", tenderId);
-                return;
+                score = new TenderScore
+                {
+                    Id = Guid.NewGuid(),
+                    TenderId = tender.Id,
+                    CreatedAt = DateTime.UtcNow
+                };
+                _db.TenderScores.Add(score);
             }
 
-            // 4. Не делаем повторно, если не запрошен force-reanalyze (используется UpdateCheckJob'ом)
+            // 3. Уже финал — без форса не трогаем.
             if (!forceReanalyze && (score.DeepStatus == "done" || score.DeepStatus == "skipped"))
             {
-                _log.LogDebug("Tender {Id}: deep analysis already {Status}", tenderId, score.DeepStatus);
+                _log.LogDebug("Tender {Id}: analysis already {Status}", tenderId, score.DeepStatus);
                 return;
             }
 
-            // 5. Pre-filter по Profitability
-            if (score.Profitability < _minProfitability)
-            {
-                score.DeepStatus = "skipped";
-                await _db.SaveChangesAsync();
-                _log.LogInformation("Tender {Id}: skipped (Profitability {P} < {Min})",
-                    tenderId, score.Profitability, _minProfitability);
-                return;
-            }
-
+            // 4. Контекст заказчика (best-effort), готовность его ЧИСЕЛ и наличие PRO.
+            //    Состояние-1 идёт для всех; состояние-2 (с заказчиком) — только при
+            //    готовых числах заказчика И активном PRO в системе.
             var customerStats = await LoadCustomerStatsAsync(tender);
-            if (!await IsCustomerStatsReadyAsync(tender, customerStats))
-            {
-                score.DeepStatus = WaitingCustomerStatsStatus;
-                await _db.SaveChangesAsync();
-                _log.LogInformation(
-                    "Tender {Id}: waiting for customer stats (inn={Inn})",
-                    tenderId,
-                    NormalizeInn(tender.Customer?.Inn));
-                return;
-            }
+            var customerNumbersReady = await IsCustomerStatsReadyAsync(tender, customerStats);
+            var hasActivePro = await _db.Users.AnyAsync(u =>
+                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
 
-            // 5a. Ранний budget guard: не качаем файлы и не тратим S3 трафик
-            //     если на сегодня лимит уже выбран. "failed_budget" подхватит
-            //     DeepAnalysisEnqueueJob на следующий день (когда счётчик обнулится).
+            // 5. Ранний budget guard: не качаем документы, если лимит на сегодня выбран.
             var earlyBudget = await _usageTracker.CheckBudgetAsync();
             if (earlyBudget.Exceeded)
             {
@@ -182,22 +155,91 @@ namespace TenderAI.Infrastructure.Jobs
 
             try
             {
-                await ProcessAsync(tender, score, forceReanalyze, customerStats);
+                await ProcessAsync(tender, score, customerStats, customerNumbersReady, hasActivePro);
             }
             catch (Exception ex)
             {
-                _log.LogError(ex, "Deep analysis failed for tender {Id}", tenderId);
+                _log.LogError(ex, "Analysis failed for tender {Id}", tenderId);
                 score.DeepStatus = "failed";
                 await _db.SaveChangesAsync();
                 throw; // отдадим в Hangfire для retry
             }
         }
 
+        // Состояние-2 «в одиночку»: заказчик дозрел — берём УЖЕ готовый
+        // preliminary из полей TenderScore (БЕЗ повторного чтения документов) и
+        // досчитываем customer-aware результат. Вызывает обратный триггер
+        // (CustomerAnalysisRequeueService). Profitability/Competition не трогаем.
+        [AutomaticRetry(Attempts = 3, DelaysInSeconds = new[] { 60, 300, 900 })]
+        public async Task ApplyCustomerContext(Guid tenderId)
+        {
+            var tender = await _db.Tenders
+                .Include(t => t.Customer)
+                .Include(t => t.TenderScore)
+                .FirstOrDefaultAsync(t => t.Id == tenderId);
+
+            var score = tender?.TenderScore;
+            if (tender == null || score == null) return;
+            if (score.DeepStatus != "preliminary" && score.DeepStatus != "done") return;
+
+            var customerStats = await LoadCustomerStatsAsync(tender);
+            if (customerStats == null || !await IsCustomerStatsReadyAsync(tender, customerStats))
+                return; // числа заказчика ещё не готовы — остаёмся в preliminary
+
+            var hasActivePro = await _db.Users.AnyAsync(u =>
+                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
+            if (!hasActivePro) return; // PRO-контент не генерим без активного PRO
+
+            // Уже done и контекст заказчика не устарел — нечего пересчитывать.
+            var changedAt = Latest(customerStats.StatsCompletedAt, customerStats.AiSummaryGeneratedAt);
+            if (score.DeepStatus == "done"
+                && (changedAt == null
+                    || (score.CustomerContextAppliedAt.HasValue
+                        && score.CustomerContextAppliedAt.Value >= changedAt.Value)))
+                return;
+
+            var budget = await _usageTracker.CheckBudgetAsync();
+            if (budget.Exceeded) return; // подхватится позже
+
+            // Восстанавливаем preliminary из сохранённых полей (как текст для промпта).
+            var preliminaryText =
+                $"summary: {score.Summary}\n"
+                + $"confidence: {score.Confidence}\n"
+                + $"scores: {score.ScoreBreakdown}\n"
+                + $"risks: {score.Risks}\n"
+                + $"technicalRequirements: {score.TechnicalRequirements}\n"
+                + $"requirementsForBidder: {score.RequirementsForBidder}";
+
+            var combined = await _gpt.CombineWithCustomer(tender, preliminaryText, customerStats);
+            if (combined == null)
+            {
+                _log.LogWarning("Tender {Id}: CombineWithCustomer (requeue) returned null", tenderId);
+                return;
+            }
+
+            DeepAnalysisAggregator.ApplyCustomerStats(combined, customerStats);
+            DeepAnalysisAggregator.FillAggregates(combined);
+
+            var tk = SplitTokens(combined);
+            await _usageTracker.RecordUsageAsync(tk.In, tk.Out);
+
+            ApplyDeepFields(score, combined); // Profitability/Competition не трогает
+            score.TokensUsed = (score.TokensUsed ?? 0) + tk.Total;
+            score.DeepStatus = "done";
+            score.CustomerContextAppliedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            _log.LogInformation(
+                "Tender {Id}: customer context applied → done (overall={Overall})",
+                tenderId, score.OverallScore);
+        }
+
         private async Task ProcessAsync(
             Tender tender,
             TenderScore score,
-            bool forceReanalyze,
-            CustomerProfileStats? customerStats)
+            CustomerProfileStats? customerStats,
+            bool customerNumbersReady,
+            bool hasActivePro)
         {
             // 6. Построение URL вкладки документов из основного URL тендера
             if (string.IsNullOrEmpty(tender.Url))
@@ -214,8 +256,12 @@ namespace TenderAI.Infrastructure.Jobs
             try { docsHtml = await _http.GetStringAsync(docsUrl); }
             catch (Exception ex)
             {
-                _log.LogWarning(ex, "Tender {Id}: failed to fetch documents page {Url}", tender.Id, docsUrl);
-                score.DeepStatus = "skipped";
+                // Транспортный сбой (zakupki недоступен/таймаут) — это НЕ «нечего
+                // анализировать». Возвращаем в очередь (DeepStatus=null): пикер
+                // переподхватит на следующем тике, когда источник оживёт. Иначе
+                // временное падение zakupki навсегда хоронит тендер в 'skipped'.
+                _log.LogWarning(ex, "Tender {Id}: documents page fetch failed — requeue {Url}", tender.Id, docsUrl);
+                score.DeepStatus = null;
                 await _db.SaveChangesAsync();
                 return;
             }
@@ -246,7 +292,7 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
-            // 8. Лимит на число файлов
+            // 8. Лимит на число файлов, скачивание и извлечение текста
             var picked = links.Take(_maxFiles).ToList();
             var attachments = new List<TenderAttachment>();
             var combined = new StringBuilder();
@@ -328,94 +374,11 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
-            var fingerprint = AttachmentsFingerprintCalculator.Compute(attachments.Select(a => a.FileHash));
-            var customerInn = NormalizeInn(tender.Customer?.Inn);
+            // Fingerprint храним для детекта изменений (кросс-тендерный кэш убран).
+            score.AttachmentsFingerprint =
+                AttachmentsFingerprintCalculator.Compute(attachments.Select(a => a.FileHash));
 
-            // 9.4. Самопроверка: если форс-переанализ, но fingerprint совпал с прошлым — документы
-            //      не менялись с последнего анализа, GPT не вызываем. UpdateCheckJob увидел
-            //      изменение в шапке (например смену этапа), но файлы те же → реальной работы нет.
-            if (forceReanalyze && !string.IsNullOrEmpty(score.AttachmentsFingerprint)
-                && score.AttachmentsFingerprint == fingerprint)
-            {
-                score.DeepStatus = "done";
-                score.DeepAnalyzedAt = DateTime.UtcNow;
-                await _db.SaveChangesAsync();
-                await CleanupAttachmentsAsync(attachments);
-                _log.LogInformation(
-                    "Tender {Id}: force-reanalyze SKIPPED (fingerprint unchanged: {Fp})",
-                    tender.Id, fingerprint);
-                return;
-            }
-
-            // 9.5. Кеш по fingerprint — если идентичный набор файлов уже был проанализирован
-            //      на другом тендере, копируем результат без GPT-вызова. Это спасает например
-            //      когда один тендер опубликован на двух площадках с одинаковым пакетом.
-            var cachedQuery = _db.TenderScores
-                .AsNoTracking()
-                .Where(s =>
-                    s.AttachmentsFingerprint == fingerprint
-                    && s.DeepStatus == "done"
-                    && s.TenderId != tender.Id);
-
-            // После Блока 8 deep-analysis зависит не только от документов,
-            // но и от истории заказчика. Поэтому cache можно брать только
-            // для того же ИНН, иначе перетащим чужой customerReliability.
-            // Если у текущего тендера ИНН пустой (редко, но бывает на 223) —
-            // источник тоже должен быть с пустым ИНН, иначе подтянем чужие
-            // данные из ApplyCustomerStats.
-            if (!string.IsNullOrWhiteSpace(customerInn))
-            {
-                cachedQuery = cachedQuery.Where(s =>
-                    s.Tender != null
-                    && s.Tender.Customer != null
-                    && s.Tender.Customer.Inn == customerInn);
-            }
-            else
-            {
-                cachedQuery = cachedQuery.Where(s =>
-                    s.Tender == null
-                    || s.Tender.Customer == null
-                    || s.Tender.Customer.Inn == null
-                    || s.Tender.Customer.Inn == "");
-            }
-
-            // Если AI-портрет заказчика был сгенерирован позже старого deep-analysis,
-            // старый cache не содержит новый customer history context.
-            if (customerStats?.AiSummaryGeneratedAt is DateTime aiGeneratedAt)
-                cachedQuery = cachedQuery.Where(s => s.DeepAnalyzedAt != null && s.DeepAnalyzedAt >= aiGeneratedAt);
-
-            var cached = await cachedQuery.FirstOrDefaultAsync();
-
-            if (cached != null)
-            {
-                score.Summary = cached.Summary;
-                // Description не копируем из кеша — это per-tender быстрый скоринг,
-                // а не deep-поле (иначе вернётся дубль СВОДКА/AI-ОЦЕНКА).
-                score.OverallScore = cached.OverallScore;
-                score.Recommendation = cached.Recommendation;
-                score.Confidence = cached.Confidence;
-                score.ScoreBreakdown = cached.ScoreBreakdown;
-                score.TechnicalRequirements = cached.TechnicalRequirements;
-                score.Risks = cached.Risks;
-                score.RequirementsForBidder = cached.RequirementsForBidder;
-                score.AttachmentsFingerprint = fingerprint;
-                score.DeepAnalyzedAt = DateTime.UtcNow;
-                score.DeepStatus = "done";
-                score.TokensUsed = 0; // экономия — GPT не вызывался
-                if (cached.Profitability > 0) score.Profitability = cached.Profitability;
-                if (cached.Competition > 0) score.Competition = cached.Competition;
-
-                await _db.SaveChangesAsync();
-                await CleanupAttachmentsAsync(attachments);
-                _log.LogInformation(
-                    "Tender {Id}: deep analysis COPIED from cache (fingerprint {Fp})",
-                    tender.Id, fingerprint);
-                return;
-            }
-
-            // 9.6. Budget guard — если сегодня уже превышен лимит расходов на GPT,
-            //      не вызываем модель. Тендер вернётся в очередь следующим тиком
-            //      DeepAnalysisEnqueueJob (на новый день счётчик = 0, recovery автоматический).
+            // 10. Budget guard перед дорогим документным проходом (состояние-1).
             var budget = await _usageTracker.CheckBudgetAsync();
             if (budget.Exceeded)
             {
@@ -423,69 +386,119 @@ namespace TenderAI.Infrastructure.Jobs
                 await _db.SaveChangesAsync();
                 await CleanupAttachmentsAsync(attachments);
                 _log.LogWarning(
-                    "Tender {Id}: daily budget exceeded ({Cost:F2} ₽ / {Budget:F2} ₽), deferred to next day",
+                    "Tender {Id}: daily budget exceeded ({Cost:F2} ₽ / {Budget:F2} ₽), deferred",
                     tender.Id, budget.CurrentCostRub, budget.BudgetRub);
                 return;
             }
 
-            // 10. GPT
-            var analysis = await _gpt.DeepAnalyze(tender, documentsText, customerStats);
-            if (analysis == null)
+            // ===== СОСТОЯНИЕ-1: сухой анализ по документам, БЕЗ заказчика (виден Free) =====
+            var preliminary = await _gpt.DeepAnalyze(tender, documentsText, customerStats: null);
+            if (preliminary == null)
             {
                 score.DeepStatus = "failed";
                 await _db.SaveChangesAsync();
                 await CleanupAttachmentsAsync(attachments);
-                _log.LogWarning("Tender {Id}: DeepAnalyze returned null", tender.Id);
+                _log.LogWarning("Tender {Id}: state-1 DeepAnalyze returned null", tender.Id);
                 return;
             }
+            DeepAnalysisAggregator.FillAggregates(preliminary);
 
-            // 10.1. Записываем расход токенов в DailyTokenUsage (атомарный UPSERT).
-            //       Proxyapi.ru/OpenAI SDK иногда не отдаёт раздельно input/output.
-            //       Если split null — восстанавливаем из total пропорцией ~85/15
-            //       (типично для DeepAnalyze: огромный документный input + короткий JSON output).
-            var total = analysis.TokensUsed ?? ((analysis.TokensIn ?? 0) + (analysis.TokensOut ?? 0));
-            var tokensIn = analysis.TokensIn ?? (int)(total * 0.85);
-            var tokensOut = analysis.TokensOut ?? (total - tokensIn);
-            await _usageTracker.RecordUsageAsync(tokensIn, tokensOut);
+            var t1 = SplitTokens(preliminary);
+            await _usageTracker.RecordUsageAsync(t1.In, t1.Out);
 
-            // 10.2. Применяем точные агрегаты заказчика и считаем totals в коде
-            DeepAnalysisAggregator.ApplyCustomerStats(analysis, customerStats);
-            DeepAnalysisAggregator.FillAggregates(analysis);
-
-            // 11. Запись результата в TenderScore
-            score.Summary = analysis.Summary;
-            // Description НЕ трогаем: это пояснение быстрого скоринга (ScoringJob),
-            // оно живёт в карточке "AI-ОЦЕНКА" рядом с Выгодностью/Конкуренцией.
-            // Summary — отдельная секция "СВОДКА". Раньше здесь был дубль текста.
-            score.OverallScore = analysis.OverallScore;
-            score.Recommendation = analysis.Recommendation;
-            score.Confidence = analysis.Confidence;
-            score.ScoreBreakdown = analysis.Scores != null ? JsonSerializer.Serialize(analysis.Scores, JsonOpts) : null;
-            score.TechnicalRequirements = analysis.TechnicalRequirements != null
-                ? JsonSerializer.Serialize(analysis.TechnicalRequirements, JsonOpts) : null;
-            score.Risks = analysis.Risks != null ? JsonSerializer.Serialize(analysis.Risks, JsonOpts) : null;
-            score.RequirementsForBidder = analysis.RequirementsForBidder != null
-                ? JsonSerializer.Serialize(analysis.RequirementsForBidder, JsonOpts) : null;
-            score.DeepStatus = "done";
+            // Free-поля (customer-free балл + короткое «почему») + глубокие поля
+            // как предварительные. Description — тоже Free, состояние-2 его не трогает.
+            score.Profitability = preliminary.Scores?.Profitability?.Total ?? score.Profitability;
+            score.Competition = preliminary.Scores?.Competition?.Total ?? score.Competition;
+            score.Description = preliminary.Description;
+            ApplyDeepFields(score, preliminary);
+            score.TokensUsed = t1.Total;
             score.DeepAnalyzedAt = DateTime.UtcNow;
-            score.AttachmentsFingerprint = fingerprint;
-            score.TokensUsed = analysis.TokensUsed;
-
-            // Обновляем Profitability/Competition итогами из breakdown (если есть)
-            if (analysis.Scores?.Profitability != null)
-                score.Profitability = analysis.Scores.Profitability.Total;
-            if (analysis.Scores?.Competition != null)
-                score.Competition = analysis.Scores.Competition.Total;
-
+            score.DeepStatus = "preliminary";
+            score.CustomerContextAppliedAt = null;
             await _db.SaveChangesAsync();
+
+            // ===== СОСТОЯНИЕ-2: учёт заказчика (PRO). Только при готовых числах + PRO. =====
+            if (customerNumbersReady && hasActivePro && customerStats != null)
+            {
+                var preliminaryJson = JsonSerializer.Serialize(new
+                {
+                    summary = preliminary.Summary,
+                    confidence = preliminary.Confidence,
+                    scores = preliminary.Scores,
+                    risks = preliminary.Risks,
+                    technicalRequirements = preliminary.TechnicalRequirements,
+                    requirementsForBidder = preliminary.RequirementsForBidder
+                }, JsonOpts);
+
+                var combinedAnalysis = await _gpt.CombineWithCustomer(tender, preliminaryJson, customerStats);
+                if (combinedAnalysis != null)
+                {
+                    DeepAnalysisAggregator.ApplyCustomerStats(combinedAnalysis, customerStats);
+                    DeepAnalysisAggregator.FillAggregates(combinedAnalysis);
+
+                    var t2 = SplitTokens(combinedAnalysis);
+                    await _usageTracker.RecordUsageAsync(t2.In, t2.Out);
+
+                    // PRO / customer-aware поля. Profitability/Competition НЕ трогаем —
+                    // Free-балл остаётся customer-free.
+                    ApplyDeepFields(score, combinedAnalysis);
+                    score.TokensUsed = (score.TokensUsed ?? 0) + t2.Total;
+                    score.DeepStatus = "done";
+                    score.CustomerContextAppliedAt = DateTime.UtcNow;
+                    await _db.SaveChangesAsync();
+                }
+                else
+                {
+                    _log.LogWarning(
+                        "Tender {Id}: CombineWithCustomer returned null, staying preliminary", tender.Id);
+                }
+            }
+            else if (!customerNumbersReady)
+            {
+                _log.LogInformation(
+                    "Tender {Id}: preliminary done, waiting for customer numbers (inn={Inn})",
+                    tender.Id, NormalizeInn(tender.Customer?.Inn));
+            }
 
             // 12. Чистим S3 и помечаем attachments soft-deleted
             await CleanupAttachmentsAsync(attachments);
 
             _log.LogInformation(
-                "Tender {Id}: deep analysis DONE (overall={Overall}, recommendation={Rec}, tokens={Tokens})",
-                tender.Id, score.OverallScore, score.Recommendation, score.TokensUsed);
+                "Tender {Id}: analysis {Status} (profitability={Prof}, overall={Overall}, tokens={Tokens})",
+                tender.Id, score.DeepStatus, score.Profitability, score.OverallScore, score.TokensUsed);
         }
+
+        // Пишет в TenderScore «глубокие» поля из DTO. НЕ трогает Profitability/
+        // Competition/Description — это Free-поля, заполняемые только состоянием-1.
+        private void ApplyDeepFields(TenderScore score, DeepAnalysisDTO a)
+        {
+            score.Summary = a.Summary;
+            score.OverallScore = a.OverallScore;
+            score.Recommendation = a.Recommendation;
+            score.Confidence = a.Confidence;
+            score.ScoreBreakdown = a.Scores != null
+                ? JsonSerializer.Serialize(a.Scores, JsonOpts) : null;
+            score.TechnicalRequirements = a.TechnicalRequirements != null
+                ? JsonSerializer.Serialize(a.TechnicalRequirements, JsonOpts) : null;
+            score.Risks = a.Risks != null
+                ? JsonSerializer.Serialize(a.Risks, JsonOpts) : null;
+            score.RequirementsForBidder = a.RequirementsForBidder != null
+                ? JsonSerializer.Serialize(a.RequirementsForBidder, JsonOpts) : null;
+        }
+
+        // Расход токенов. Если split null — восстанавливаем из total пропорцией
+        // ~85/15 (большой документный input + короткий JSON output).
+        private static (int In, int Out, int Total) SplitTokens(DeepAnalysisDTO a)
+        {
+            var total = a.TokensUsed ?? ((a.TokensIn ?? 0) + (a.TokensOut ?? 0));
+            var tokensIn = a.TokensIn ?? (int)(total * 0.85);
+            var tokensOut = a.TokensOut ?? (total - tokensIn);
+            return (tokensIn, tokensOut, total);
+        }
+
+        private static DateTime? Latest(DateTime? a, DateTime? b)
+            => !a.HasValue ? b : !b.HasValue ? a : (a.Value > b.Value ? a : b);
 
         private async Task CleanupAttachmentsAsync(List<TenderAttachment> attachments)
         {
@@ -525,6 +538,8 @@ namespace TenderAI.Infrastructure.Jobs
                 : Regex.Replace(inn, @"\D+", "");
         }
 
+        // Готовы ли ЧИСЛА заказчика (детерминированный gate для состояния-2).
+        // Портрет (AiSummary) сюда не входит — он подаётся best-effort в combine.
         private async Task<bool> IsCustomerStatsReadyAsync(Tender tender, CustomerProfileStats? stats)
         {
             var inn = NormalizeInn(tender.Customer?.Inn);
@@ -541,7 +556,7 @@ namespace TenderAI.Infrastructure.Jobs
             // есть ли незавершённые детали + самая поздняя отметка изменения.
             // НЕ полагаемся на stats.TotalContracts — снапшот мог устареть (новые
             // контракты уже в БД, а CustomerStatsRecalcJob ещё не отработал), иначе
-            // DeepAnalysis запустится по пустому baseline заказчика.
+            // состояние-2 запустится по пустому baseline заказчика.
             // GROUP BY константе: пустой набор → 0 строк → agg == null → ждать нечего.
             var agg = await _db.Contracts
                 .AsNoTracking()

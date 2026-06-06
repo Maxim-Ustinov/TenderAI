@@ -6,7 +6,8 @@ namespace TenderAI.Core.Entities
         public Guid TenderId { get; set; }
         public Tender? Tender { get; set; }
 
-        // Быстрый анализ (ScoringJob) — заполняется из RSS+HTML метаданных
+        // Предварительный балл (состояние-1 DeepAnalysisJob): по документам, без
+        // заказчика. Видим Free. Состояние-2 эти поля НЕ трогает.
         public int Profitability { get; set; }
         public int Competition { get; set; }
         public string? Description { get; set; }
@@ -23,7 +24,14 @@ namespace TenderAI.Core.Entities
         public string? Recommendation { get; set; }         // "participate" | "skip" | "review"
         public int? Confidence { get; set; }               // 0-100
         public DateTime? DeepAnalyzedAt { get; set; }
-        public string? DeepStatus { get; set; }            // null | "pending" | "done" | "failed" | "skipped"
+        // null | "pending" | "preliminary" | "done" | "failed" | "skipped" | "failed_budget" | "waiting_customer_stats"
+        // "preliminary" = состояние-1 готово (сухой анализ по документам, без заказчика);
+        // "done" = состояние-2 применено (учтён заказчик). См. CustomerContextAppliedAt.
+        public string? DeepStatus { get; set; }
+        // Когда к анализу был применён контекст заказчика (состояние-2). null =
+        // оценка ещё без заказчика (preliminary). Маркер провенанса: позволяет
+        // отличить «оценка с заказчиком» от «ещё без него» без догадок.
+        public DateTime? CustomerContextAppliedAt { get; set; }
         public string? AttachmentsFingerprint { get; set; } // SHA-256 от хэшей файлов — для детекта изменений
         public int? TokensUsed { get; set; }
     }

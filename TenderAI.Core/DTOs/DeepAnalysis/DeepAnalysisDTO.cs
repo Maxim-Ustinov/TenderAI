@@ -4,6 +4,7 @@ namespace TenderAI.Core.DTOs
     public class DeepAnalysisDTO
     {
         public string? Summary { get; set; }
+        public string? Description { get; set; }      // короткое сухое «почему» для карточки (Free); без заказчика
         public int? OverallScore { get; set; }       // Metacritic-итог 0-100
         public string? Recommendation { get; set; }  // "participate" | "skip" | "review"
         public int? Confidence { get; set; }         // уверенность модели 0-100

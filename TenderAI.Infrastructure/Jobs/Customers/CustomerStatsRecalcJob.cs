@@ -35,19 +35,22 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly ICustomerProfileStatsRepository _stats;
         private readonly IConfiguration _config;
         private readonly ILogger<CustomerStatsRecalcJob> _logger;
+        private readonly CustomerAnalysisRequeueService _requeue;
 
         public CustomerStatsRecalcJob(
             ICustomerProfileRepository profiles,
             IContractRepository contracts,
             ICustomerProfileStatsRepository stats,
             IConfiguration config,
-            ILogger<CustomerStatsRecalcJob> logger)
+            ILogger<CustomerStatsRecalcJob> logger,
+            CustomerAnalysisRequeueService requeue)
         {
             _profiles = profiles;
             _contracts = contracts;
             _stats = stats;
             _config = config;
             _logger = logger;
+            _requeue = requeue;
         }
 
         [DisableConcurrentExecution(timeoutInSeconds: 60)]
@@ -113,6 +116,15 @@ namespace TenderAI.Infrastructure.Jobs
             var aiSummaryQueued = stats.StatsCompletedAt.HasValue && participantsSettled && shouldEnqueueAiSummary;
             if (aiSummaryQueued)
                 BackgroundJob.Enqueue<CustomerAiSummaryJob>(j => j.Run(profile.Id));
+
+            // Обратный триггер: числа заказчика ТОЛЬКО ЧТО собрались (переход
+            // null→complete) → его preliminary-тендеры (и протухшие done) в
+            // состояние-2. Только на переходе: StatsCompletedAt = CalculatedAt
+            // бампается каждый пересчёт, иначе гоняли бы combine вхолостую.
+            // Портрет, когда дозреет, дёрнет триггер ещё раз из CustomerAiSummaryJob.
+            var justCompleted = previousStats?.StatsCompletedAt == null && stats.StatsCompletedAt.HasValue;
+            if (justCompleted)
+                await _requeue.EnqueueForCustomerAsync(customerInn, stats.StatsCompletedAt!.Value);
 
             _logger.LogInformation(
                 "CustomerStatsRecalcJob: {Inn} → total={Total}, avgSavings={AvgSavings:0.##}%, uniqueSuppliers={UniqSup}, completed={Completed}, participantsSettled={Settled}, aiSummaryQueued={Queued}",

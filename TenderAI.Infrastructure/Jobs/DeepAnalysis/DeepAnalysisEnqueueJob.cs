@@ -2,19 +2,24 @@ using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using TenderAI.Core.Entities;
 using TenderAI.Infrastructure.Database;
 
 namespace TenderAI.Infrastructure.Jobs
 {
-    // Recurring job: раз в 30 минут собирает eligible тендеры
-    // и ставит DeepAnalysisJob в очередь Hangfire.
-    // Этот подход надёжнее чем enqueue из RssParser — пропущенные тендеры
-    // (из-за рестарта бэка, бага) подтянутся при следующем тике.
+    // Recurring job (раз в 30 минут): ставит в очередь анализ тендеров.
+    // Состояние-1 (сухой анализ по документам) идёт для ВСЕХ тендеров — без
+    // PRO-гейта и без фильтра по профитабельности (предварительный балл нужен
+    // каждому). Состояние-2 (учёт заказчика, PRO) решает уже сам DeepAnalysisJob.
+    //
+    // Берём тендеры без завершённого анализа: нет TenderScore вовсе, либо статус
+    // не финальный (null/failed_budget/legacy waiting_customer_stats). 'preliminary'
+    // НЕ берём — его в 'done' переводит обратный триггер (дешёвое состояние-2 без
+    // повторного чтения документов), а не полный повторный проход.
     public class DeepAnalysisEnqueueJob
     {
         private readonly ILogger<DeepAnalysisEnqueueJob> _log;
         private readonly AppDbContext _db;
-        private readonly int _minProfitability;
         private readonly int _batchSize;
         private readonly int _maxTenderAgeDays;
 
@@ -25,7 +30,6 @@ namespace TenderAI.Infrastructure.Jobs
         {
             _log = log;
             _db = db;
-            _minProfitability = config.GetValue<int?>("DeepAnalysis:MinProfitability") ?? 50;
             _batchSize = config.GetValue<int?>("DeepAnalysis:EnqueueBatchSize") ?? 30;
             _maxTenderAgeDays = config.GetValue<int?>("DeepAnalysis:MaxTenderAgeDays") ?? 30;
         }
@@ -33,46 +37,51 @@ namespace TenderAI.Infrastructure.Jobs
         [DisableConcurrentExecution(timeoutInSeconds: 120)]
         public async Task Run()
         {
-            var hasActivePro = await _db.Users.AnyAsync(u =>
-                u.IsPro && (u.ProExpiresAt == null || u.ProExpiresAt > DateTime.UtcNow));
-
-            if (!hasActivePro)
-            {
-                _log.LogDebug("DeepAnalysisEnqueueJob: no active PRO users, skipping");
-                return;
-            }
-
             var ageCutoff = DateTime.UtcNow.AddDays(-_maxTenderAgeDays);
 
-            // Тендеры готовые к глубокому анализу:
-            //  - есть TenderScore с Profitability >= MinProfitability
-            //  - DeepStatus ещё не выставлен (null), был отложен по бюджету (failed_budget),
-            //    либо ждёт статистику заказчика (waiting_customer_stats)
-            //  - тендер не старше N дней
-            var ids = await _db.TenderScores
-                .Where(s => (s.DeepStatus == null
-                            || s.DeepStatus == "failed_budget"
-                            || s.DeepStatus == "waiting_customer_stats")
-                            && s.Profitability >= _minProfitability
-                            && s.Tender!.PublishedAt > ageCutoff)
-                .OrderByDescending(s => s.Tender!.PublishedAt)
+            var picked = await _db.Tenders
+                .Where(t => t.Title != null
+                    && t.PublishedAt > ageCutoff
+                    && (t.TenderScore == null
+                        || t.TenderScore.DeepStatus == null
+                        || t.TenderScore.DeepStatus == "failed"
+                        || t.TenderScore.DeepStatus == "failed_budget"
+                        || t.TenderScore.DeepStatus == "waiting_customer_stats"))
+                .OrderByDescending(t => t.PublishedAt)
                 .Take(_batchSize)
-                .Select(s => s.TenderId)
+                .Select(t => new { t.Id, HasScore = t.TenderScore != null })
                 .ToListAsync();
 
-            if (ids.Count == 0)
+            if (picked.Count == 0)
             {
                 _log.LogDebug("DeepAnalysisEnqueueJob: nothing to enqueue");
                 return;
             }
 
-            // Помечаем pending сразу, чтобы между тиками не enqueue'ить дубли
+            var ids = picked.Select(p => p.Id).ToList();
+
+            // Дедуп: помечаем pending, чтобы между тиками не enqueue'ить дубли
+            // (иначе двойное скачивание документов + двойной GPT). Для тендеров
+            // без TenderScore создаём строку — её заполнит состояние-1.
+            var scoreless = picked.Where(p => !p.HasScore).Select(p => p.Id).ToList();
+            if (scoreless.Count > 0)
+            {
+                _db.TenderScores.AddRange(scoreless.Select(id => new TenderScore
+                {
+                    Id = Guid.NewGuid(),
+                    TenderId = id,
+                    CreatedAt = DateTime.UtcNow,
+                    DeepStatus = "pending"
+                }));
+                await _db.SaveChangesAsync();
+            }
+
             await _db.TenderScores
-                .Where(s => ids.Contains(s.TenderId))
+                .Where(s => ids.Contains(s.TenderId) && s.DeepStatus != "pending")
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.DeepStatus, "pending"));
 
             foreach (var id in ids)
-                BackgroundJob.Enqueue<DeepAnalysisJob>(j => j.Run(id));
+                BackgroundJob.Enqueue<DeepAnalysisJob>(j => j.Run(id, false));
 
             _log.LogInformation("DeepAnalysisEnqueueJob: enqueued {Count} tenders", ids.Count);
         }

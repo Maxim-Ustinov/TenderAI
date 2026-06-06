@@ -94,7 +94,10 @@ class TenderCard extends StatelessWidget {
     final deadline = tender.tenderProcedure?.applicationDeadline;
     final customer = tender.customer?.organization;
 
-    final scoreColors = _scoreColors(p, score?.profitability);
+    // Балл показываем только при готовом анализе (preliminary/done). pending/
+    // skipped/failed/null → «—», а не дефолтный «0».
+    final hasScore = score != null && score.hasAnalysis;
+    final scoreColors = _scoreColors(p, hasScore ? score.profitability : null);
     final deadlineColors = _deadlineColors(p, deadline);
 
     return Container(
@@ -145,7 +148,7 @@ class TenderCard extends StatelessWidget {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Text(
-                                score?.profitability?.toString() ?? '—',
+                                hasScore ? '${score.profitability ?? '—'}' : '—',
                                 style: TextStyle(
                                   fontFamily: 'Manrope',
                                   fontSize: 16,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:tender_ai/core/services/auth_service.dart';
 import 'package:tender_ai/core/services/push_service.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/core/theme/app_palette.dart';
@@ -47,6 +48,11 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _logout() async {
     await PushService().unregisterToken();
+    // logout() — ПОСЛЕДНИЙ authed-запрос: он бампит TokenVersion и делает
+    // текущий токен невалидным. После него никаких authed-вызовов быть не
+    // должно, иначе они получат 401 и дёрнут глобальный перехватчик (ложный
+    // тост «Сессия истекла» + навигация).
+    await AuthService().logout();
     await tokenStorage.deleteToken();
     const storage = FlutterSecureStorage();
     final all = await storage.readAll();

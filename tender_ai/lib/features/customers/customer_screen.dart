@@ -371,6 +371,18 @@ class _VerdictCard extends StatelessWidget {
       );
     }
 
+    // Фолбэк по снижению цены осмыслен только при наличии данных о снижении.
+    // Иначе 0% «без снижения» — это отсутствие данных, а не «активные торги».
+    if (stats.avgSavingsPercent == null) {
+      return const _VerdictSignal(
+        name: 'Конкуренция',
+        status: 'Нет данных',
+        detail: 'Недостаточно данных о торгах',
+        value: null,
+        level: _SignalLevel.unknown,
+      );
+    }
+
     final w = stats.contractsWithoutSavingsPercent;
     if (w >= 70) {
       return _VerdictSignal(
@@ -488,6 +500,15 @@ class _VerdictCard extends StatelessWidget {
 
   // 4) Надёжность
   _VerdictSignal _reliability() {
+    if (stats.totalContracts == 0) {
+      return const _VerdictSignal(
+        name: 'Надёжность',
+        status: 'Нет данных',
+        detail: 'Недостаточно данных о расторжениях',
+        value: null,
+        level: _SignalLevel.unknown,
+      );
+    }
     final score = stats.reliabilityScore;
     final terminated = stats.terminatedContractsPercent;
 
@@ -546,6 +567,15 @@ class _VerdictCard extends StatelessWidget {
 
   // 5) Работа с СМП (малый бизнес)
   _VerdictSignal _smp() {
+    if (stats.totalContracts == 0) {
+      return const _VerdictSignal(
+        name: 'Малый бизнес',
+        status: 'Нет данных',
+        detail: 'Недостаточно данных о малом бизнесе',
+        value: null,
+        level: _SignalLevel.unknown,
+      );
+    }
     final smp = stats.smpContractsPercent;
     if (smp >= 30) {
       return _VerdictSignal(
@@ -574,9 +604,67 @@ class _VerdictCard extends StatelessWidget {
     );
   }
 
+  // Плейсхолдер, пока данные заказчика не собраны полностью.
+  Widget _collectingState(dynamic p, {required bool firstTime}) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.hourglass_empty_rounded, size: 20, color: p.inkDim),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                firstTime ? 'Данные пока не собраны' : 'Данные собираются',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Портрет появится после сбора данных',
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 12,
+                  height: 1.35,
+                  fontWeight: FontWeight.w600,
+                  color: p.inkDim,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // Относительная дата последнего полного сбора: сегодня / вчера / N дн. назад.
+  static String _relativeUpdated(DateTime dtUtc) {
+    final now = DateTime.now();
+    final d = dtUtc.toLocal();
+    final days = DateTime(now.year, now.month, now.day)
+        .difference(DateTime(d.year, d.month, d.day))
+        .inDays;
+    if (days <= 0) return 'сегодня';
+    if (days == 1) return 'вчера';
+    return '$days дн. назад';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+
+    // Гейт: пока данные не собраны полностью — портрета нет (иначе показали бы
+    // вердикт из неполных/разбавленных чисел). Прогресс виден в «Готовности данных».
+    final completeness = stats.advancedStats?.dataCompleteness;
+    if (completeness?.isComplete != true) {
+      final firstTime = (completeness?.detailsParsedContracts ?? 0) == 0;
+      return _Card(child: _collectingState(p, firstTime: firstTime));
+    }
 
     final signals = <_VerdictSignal>[
       _competition(),
@@ -591,10 +679,15 @@ class _VerdictCard extends StatelessWidget {
         signals.where((s) => s.level == _SignalLevel.bad).length;
     final cautionCount =
         signals.where((s) => s.level == _SignalLevel.caution).length;
+    final knownCount =
+        signals.where((s) => s.level != _SignalLevel.unknown).length;
 
     String toneText;
     _SignalLevel toneLevel;
-    if (badCount >= 2) {
+    if (knownCount == 0) {
+      toneText = 'Недостаточно данных';
+      toneLevel = _SignalLevel.unknown;
+    } else if (badCount >= 2) {
       toneText = 'Высокие риски';
       toneLevel = _SignalLevel.bad;
     } else if (badCount == 1 || cautionCount >= 2) {
@@ -606,9 +699,9 @@ class _VerdictCard extends StatelessWidget {
     }
     final toneColor = _levelColor(p, toneLevel);
 
-    final preliminary =
-        stats.advancedStats?.dataCompleteness.isComplete != true ||
-            stats.totalContracts < 10;
+    // Сюда доходим только с собранными данными (гейт выше) — «предварительно»
+    // оставляем лишь для малой выборки.
+    final preliminary = stats.totalContracts < 10;
 
     return _Card(
       child: Column(
@@ -665,6 +758,25 @@ class _VerdictCard extends StatelessWidget {
             if (i != signals.length - 1) const SizedBox(height: 13),
           ],
 
+          if (completeness?.statsCompletedAt != null) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Icon(Icons.history_rounded, size: 13, color: p.inkDim),
+                const SizedBox(width: 6),
+                Text(
+                  'Обновлено ${_relativeUpdated(completeness!.statsCompletedAt!)}',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: p.inkDim,
+                  ),
+                ),
+              ],
+            ),
+          ],
+
           if (preliminary) ...[
             const SizedBox(height: 14),
             Row(
@@ -674,7 +786,7 @@ class _VerdictCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Оценка предварительная — данные ещё подтягиваются',
+                    'Оценка предварительная — мало данных',
                     style: TextStyle(
                       fontFamily: 'Manrope',
                       fontSize: 11,
@@ -862,8 +974,17 @@ class _DataCompletenessCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final statusColor = data.isComplete ? p.green : p.orange;
-    final statusText = data.isComplete ? 'Готово' : 'Собирается';
+    final noData = data.totalContracts == 0;
+    final statusColor = noData
+        ? p.inkDim
+        : data.isComplete
+            ? p.green
+            : p.orange;
+    final statusText = noData
+        ? 'Нет данных'
+        : data.isComplete
+            ? 'Готово'
+            : 'Собирается';
 
     return _Card(
       child: Column(

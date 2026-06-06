@@ -151,8 +151,13 @@ namespace TenderAI.Core.Services
             await GptRuntime.Semaphore.WaitAsync();
             try
             {
+                // Состояние-1 (сухой анализ документов) идёт на ВСЕ тендеры (Free),
+                // поэтому модель ДЕШЁВАЯ (FastScoringModel = gpt-4o-mini). Премиум
+                // (DeepAnalysisModel = gpt-5.4) тратится только в состоянии-2
+                // (CombineWithCustomer): крошечный вход + только PRO. Иначе премиум ×
+                // документы × все тендеры мгновенно сжигает баланс.
                 var response = await _client.CompleteJsonAsync(
-                    GptRuntime.GetModel(_config, "DeepAnalysisModel"),
+                    GptRuntime.GetModel(_config, "FastScoringModel"),
                     messages,
                     temperature: 0.6f);
                 var json = response.Content;
@@ -179,6 +184,93 @@ namespace TenderAI.Core.Services
             {
                 GptRuntime.Semaphore.Release();
             }
+        }
+
+        // Состояние-2 (дешёвое объединение): берём ГОТОВЫЙ предварительный анализ
+        // тендера (состояние-1, по документам, без заказчика) и историю заказчика,
+        // и просим GPT свести их в финальную customer-aware оценку. Документы
+        // повторно НЕ отправляем — только свой же предыдущий результат + цифры
+        // заказчика, поэтому проход дешёвый.
+        public async Task<DeepAnalysisDTO?> CombineWithCustomer(
+            Tender tender,
+            string preliminaryAnalysisJson,
+            CustomerProfileStats customerStats)
+        {
+            var userMessage = $"""
+            Тендер: {tender.Title}
+            Закон: {tender.LawType}
+            Заказчик: {tender.Customer?.Organization}
+
+            ТВОЙ ПРЕДВАРИТЕЛЬНЫЙ АНАЛИЗ (составлен по документам, БЕЗ истории заказчика):
+            ---
+            {preliminaryAnalysisJson}
+            ---
+
+            {DeepAnalysisCustomerHistoryPromptBuilder.Build(customerStats)}
+            """;
+
+            var messages = new List<OpenAiChatMessage>
+            {
+                new("system", BuildCombineSystemPrompt()),
+                new("user", userMessage)
+            };
+
+            await GptRuntime.Semaphore.WaitAsync();
+            try
+            {
+                var response = await _client.CompleteJsonAsync(
+                    GptRuntime.GetModel(_config, "DeepAnalysisModel"),
+                    messages,
+                    temperature: 0.6f);
+
+                var parsed = JsonSerializer.Deserialize<DeepAnalysisDTO>(
+                    response.Content,
+                    GptRuntime.CaseInsensitiveJson);
+
+                if (parsed != null)
+                {
+                    parsed.TokensIn = response.InputTokenCount;
+                    parsed.TokensOut = response.OutputTokenCount;
+                    parsed.TokensUsed = response.TotalTokenCount;
+                }
+
+                return parsed;
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "CombineWithCustomer failed for tender {TenderId}", tender.Id);
+                return null;
+            }
+            finally
+            {
+                GptRuntime.Semaphore.Release();
+            }
+        }
+
+        private static string BuildCombineSystemPrompt()
+        {
+            return """
+Ты эксперт по госзакупкам (44-ФЗ/223-ФЗ). Ранее ты проанализировал тендер
+ТОЛЬКО по документам, без истории заказчика. Сейчас тебе дан твой предыдущий
+анализ (в JSON) и блок "ИСТОРИЯ ЗАКАЗЧИКА" с точными агрегатами по прошлым
+контрактам заказчика. Обнови анализ, ВПЛЕТАЯ заказчика:
+
+- customerReliability: опирайся на ReliabilityScore/расторжения из истории, не
+  угадывай. Если статистика собрана, но контрактов нет — около 50 (неизвестность,
+  не риск).
+- expectedBidders: учитывай долю контрактов без снижения и круг поставщиков
+  заказчика, но не игнорируй специфику текущего ОКПД/ТЗ.
+- summary: добавь 1-2 предложения про заказчика (надёжность, как ведёт закупки).
+- risks: добавь красные флаги из истории заказчика только если они реально важны
+  для подрядчика в этом тендере.
+- Остальные компоненты оставь как были, если история их не меняет.
+
+Верни ТОЛЬКО валидный JSON в ТОЙ ЖЕ схеме, что и раньше: summary, confidence,
+scores.profitability.components{marginPotential,customerReliability,executionSimplicity},
+scores.competition.components{expectedBidders,requirementsStrictness,regionalAvailability},
+technicalRequirements, risks, requirementsForBidder. НЕ возвращай overallScore,
+recommendation и *.total — их считает бэкенд из компонентов.
+""";
         }
 
         private static string BuildLotsBlock(Tender tender)
@@ -311,6 +403,7 @@ namespace TenderAI.Core.Services
 
 {
   "summary": "<markdown 5-12 предложений с разделами>",
+  "description": "<1-2 коротких предложения простым языком: суть закупки и почему такой балл; БЕЗ истории заказчика — это для карточки списка>",
   "confidence": <0-100>,
   "scores": {
     "profitability": {

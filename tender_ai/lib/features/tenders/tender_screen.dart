@@ -5,6 +5,7 @@ import 'package:tender_ai/core/models/customer_analytics.dart';
 import 'package:tender_ai/core/services/customer_service.dart';
 import 'package:tender_ai/core/models/tender_procedure.dart';
 import 'package:tender_ai/core/models/tender_score.dart';
+import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:tender_ai/core/models/tender_lot.dart';
 import 'package:tender_ai/core/models/electronic_platform.dart';
 import 'package:tender_ai/core/models/contract_execution.dart';
@@ -353,47 +354,67 @@ class TenderScreen extends StatelessWidget {
     return widgets;
   }
 
-  List<Widget> _aiSections(AppPalette p) {
+  List<Widget> _aiSections(AppPalette p, bool isPro) {
     final widgets = <Widget>[];
 
     if (tender.tenderScore != null) {
-      if (tender.tenderScore!.hasDeepAnalysis) {
-        widgets.addAll([
-          _SectionHead(
-            icon: Icons.workspace_premium_rounded,
-            iconColor: p.accent2,
-            title: 'РЕКОМЕНДАЦИЯ AI',
-          ),
-          const SizedBox(height: 10),
-          _OverallScoreCard(score: tender.tenderScore!),
-          const SizedBox(height: 18),
-        ]);
-        if (tender.tenderScore!.summary != null) {
+      // Глубокий блок (Рекомендация + Сводка) — PRO. Free видит тизер; пока
+      // анализа нет (pending/null) — «готовится».
+      if (tender.tenderScore!.hasAnalysis) {
+        if (isPro) {
           widgets.addAll([
             _SectionHead(
-              icon: Icons.description_outlined,
-              iconColor: p.inkDim,
-              title: 'СВОДКА AI',
+              icon: Icons.workspace_premium_rounded,
+              iconColor: p.accent2,
+              title: tender.tenderScore!.isFinal
+                  ? 'РЕКОМЕНДАЦИЯ AI · ПОЛНЫЙ АНАЛИЗ'
+                  : 'РЕКОМЕНДАЦИЯ AI · ПРЕДВАРИТЕЛЬНО',
             ),
             const SizedBox(height: 10),
-            _SummaryCard(text: tender.tenderScore!.summary!),
+            _OverallScoreCard(score: tender.tenderScore!),
+            const SizedBox(height: 18),
+          ]);
+          if (tender.tenderScore!.summary != null) {
+            widgets.addAll([
+              _SectionHead(
+                icon: Icons.description_outlined,
+                iconColor: p.inkDim,
+                title: 'СВОДКА AI',
+              ),
+              const SizedBox(height: 10),
+              _SummaryCard(text: tender.tenderScore!.summary!),
+              const SizedBox(height: 18),
+            ]);
+          }
+        } else {
+          widgets.addAll([
+            const _ProAnalysisTeaser(),
             const SizedBox(height: 18),
           ]);
         }
+      } else {
+        widgets.addAll([
+          const _AnalyzingNote(),
+          const SizedBox(height: 18),
+        ]);
       }
 
-      widgets.addAll([
-        _SectionHead(
-          icon: Icons.auto_awesome,
-          iconColor: p.accent2,
-          title: 'AI-ОЦЕНКА ТЕНДЕРА',
-        ),
-        const SizedBox(height: 10),
-        _AiScoreCard(score: tender.tenderScore!),
-        const SizedBox(height: 18),
-      ]);
+      // AI-ОЦЕНКА (балл + короткое «почему») — Free; только при наличии анализа.
+      if (tender.tenderScore!.hasAnalysis) {
+        widgets.addAll([
+          _SectionHead(
+            icon: Icons.auto_awesome,
+            iconColor: p.accent2,
+            title: 'AI-ОЦЕНКА ТЕНДЕРА',
+          ),
+          const SizedBox(height: 10),
+          _AiScoreCard(score: tender.tenderScore!),
+          const SizedBox(height: 18),
+        ]);
+      }
 
-      if (tender.tenderScore!.scoreBreakdown != null) {
+      // Разбор оценки — PRO.
+      if (isPro && tender.tenderScore!.scoreBreakdown != null) {
         widgets.addAll([
           _SectionHead(
             icon: Icons.analytics_outlined,
@@ -420,7 +441,8 @@ class TenderScreen extends StatelessWidget {
       ]);
     }
 
-    if (tender.tenderScore?.risks != null &&
+    if (isPro &&
+        tender.tenderScore?.risks != null &&
         tender.tenderScore!.risks!.isNotEmpty) {
       widgets.addAll([
         _SectionHead(
@@ -434,7 +456,8 @@ class TenderScreen extends StatelessWidget {
       ]);
     }
 
-    if (tender.tenderScore?.requirementsForBidder != null &&
+    if (isPro &&
+        tender.tenderScore?.requirementsForBidder != null &&
         tender.tenderScore!.requirementsForBidder!.isNotEmpty) {
       widgets.addAll([
         _SectionHead(
@@ -448,7 +471,8 @@ class TenderScreen extends StatelessWidget {
       ]);
     }
 
-    if (tender.tenderScore?.technicalRequirements != null &&
+    if (isPro &&
+        tender.tenderScore?.technicalRequirements != null &&
         tender.tenderScore!.technicalRequirements!.isNotEmpty) {
       widgets.addAll([
         _SectionHead(
@@ -548,7 +572,18 @@ class TenderScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
                   ..._officialSections(p, customer, procedure),
-                  ..._aiSections(p),
+                  FutureBuilder<bool>(
+                    future: TokenStorage().getHasActivePro(),
+                    builder: (context, snapshot) {
+                      if (!snapshot.hasData) {
+                        return const SizedBox.shrink();
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: _aiSections(p, snapshot.data!),
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
@@ -1055,6 +1090,51 @@ class _CustomerContextCardState extends State<_CustomerContextCard> {
     final s = _stats;
     if (s == null) return const SizedBox.shrink();
 
+    // Пока данные заказчика не собраны полностью — не показываем вердикт из
+    // неполных чисел. Тап ведёт в профиль, где виден прогресс сбора.
+    final ready = s.advancedStats?.dataCompleteness.isComplete == true &&
+        s.totalContracts > 0;
+    if (!ready) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _openProfile,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: p.border),
+            ),
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.hourglass_empty_rounded,
+                  size: 18,
+                  color: p.inkMute,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Данные о заказчике собираются',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: p.inkDim,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(Icons.chevron_right_rounded, size: 22, color: p.inkMute),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final competition = _competition(s);
     final savings = _savings(s);
     final concentration = _concentration(s);
@@ -1079,9 +1159,9 @@ class _CustomerContextCardState extends State<_CustomerContextCard> {
     }
     final toneColor = _col(p, toneLevel);
 
-    final preliminary =
-        s.advancedStats?.dataCompleteness.isComplete != true ||
-        s.totalContracts < 10;
+    // Сюда доходим только с собранными данными (гейт выше) — «предварительно»
+    // лишь при малой выборке.
+    final preliminary = s.totalContracts < 10;
 
     return Material(
       color: Colors.transparent,
@@ -1662,6 +1742,81 @@ class _SectionHead extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ProAnalysisTeaser extends StatelessWidget {
+  const _ProAnalysisTeaser();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.lock_rounded, size: 18, color: p.accent2),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Полный AI-анализ доступен в Pro',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: p.ink,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AnalyzingNote extends StatelessWidget {
+  const _AnalyzingNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.surface2,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              valueColor: AlwaysStoppedAnimation(p.inkMute),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'AI-анализ готовится',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: p.inkDim,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
