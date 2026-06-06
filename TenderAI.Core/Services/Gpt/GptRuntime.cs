@@ -6,7 +6,7 @@ namespace TenderAI.Core.Services
     internal static class GptRuntime
     {
         public const string DefaultModel = "gpt-4o-mini";
-        public static SemaphoreSlim Semaphore { get; } = new(20);
+        public static SemaphoreSlim Semaphore { get; } = new(3);
 
         public static readonly JsonSerializerOptions CaseInsensitiveJson = new()
         {

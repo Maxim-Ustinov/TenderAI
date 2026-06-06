@@ -17,22 +17,51 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
     {
         public const string ParserName = "Goszakupki.CustomerOrganizationParser";
 
+        // ЕИС рендерит ссылку на карточку организации двумя способами: в <a href>
+        // (обычные орг. — organizationId/organizationCode) и в JS-обработчике
+        // onclick="getInformation(.., '..view223/info.html?agencyId=..', '..')"
+        // (223-орг.). Прежний код смотрел только в <a href> с agencyId/organizationCode,
+        // не видел onclick и параметр organizationId — из-за этого ~87% заказчиков
+        // уходили в not_found. Собираем кандидатов из обоих атрибутов и выдёргиваем
+        // info-URL'ы регуляркой (в одном onclick их может быть несколько).
+        // ЕИС идентифицирует карточку четырьмя способами: agencyId / organizationCode /
+        // organizationId / inn (последний — с хвостом &kpp=, поэтому '&' в значении
+        // допускаем; границы значения — кавычка/пробел/')' из href или onclick).
+        private static readonly Regex OrganizationInfoUrlRegex = new(
+            @"/epz/organization/view\d*/info\.html\?(?:agencyId|organizationCode|organizationId|inn)=[^""'\s)]+",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         public List<string> ExtractOrganizationInfoUrls(string searchHtml)
         {
             var doc = new HtmlDocument();
             doc.LoadHtml(searchHtml);
 
-            var links = doc.DocumentNode
-                .SelectNodes("//a[@href]")
-                ?.Select(a => a.GetAttributeValue("href", ""))
-                .Where(h => h.Contains("/epz/organization/view", StringComparison.OrdinalIgnoreCase)
-                            && (h.Contains("agencyId=", StringComparison.OrdinalIgnoreCase)
-                                || h.Contains("organizationCode=", StringComparison.OrdinalIgnoreCase)))
+            var nodes = doc.DocumentNode.SelectNodes("//a[@href] | //*[@onclick]");
+            if (nodes == null) return [];
+
+            return nodes
+                .SelectMany(n => new[]
+                {
+                    n.GetAttributeValue("href", ""),
+                    n.GetAttributeValue("onclick", "")
+                })
+                .SelectMany(s => OrganizationInfoUrlRegex.Matches(s).Select(m => m.Value))
+                .Select(u => HtmlEntity.DeEntitize(u))   // &amp;kpp= → &kpp= (если экранировано)
                 .Select(ToAbsoluteUrl)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
 
-            return links ?? [];
+        // true, если страница поиска организаций — легитимный «0 результатов»
+        // (search-results__total = 0 либо фраза «результаты не найдены»). Если же
+        // ссылок нет И этот маркер отсутствует — страница, скорее всего, аномальная
+        // (сайт деградировал под 200), и звать это not_found нельзя. Переиспускаем
+        // тот же детектор, что и контракт/тендер-парсеры.
+        public bool IsEmptyResults(string searchHtml)
+        {
+            var doc = new HtmlDocument();
+            doc.LoadHtml(searchHtml);
+            return GoszakupkiSearchEmptyDetector.IsEmpty(doc);
         }
 
         public ParseResult<CustomerProfile> ParseInfoPage(string html, string sourceUrl, string? expectedInn)
@@ -65,6 +94,7 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
             profile.Address = FindValue(doc,
                 "Адрес",
                 "Место нахождения",
+                "Адрес (место нахождения)",
                 "Почтовый адрес",
                 "Адрес места нахождения");
             profile.RegisteredAt = ParseDate(FindValue(doc,
@@ -144,11 +174,44 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
 
         private static string? FindValue(HtmlDocument doc, params string[] labels)
         {
+            // Сперва точная структура карточки ЕИС (section__title → соседний
+            // section__info): значение берётся ровно из своего поля. Эвристика
+            // FindValueByLabel — фолбэк для нестандартной вёрстки; на узлах-контейнерах
+            // она возвращает «всё после метки» = простыня в Name/ShortName/Address.
+            foreach (var label in labels)
+            {
+                var sectionValue = FindSectionInfoValue(doc, label);
+                if (!string.IsNullOrWhiteSpace(sectionValue))
+                    return sectionValue;
+            }
             foreach (var label in labels)
             {
                 var value = FindValueByLabel(doc, label);
                 if (!string.IsNullOrWhiteSpace(value))
                     return value;
+            }
+            return null;
+        }
+
+        // Точное извлечение по карточке организации ЕИС: span.section__title, чей текст
+        // в точности (без учёта регистра) равен метке, → соседний span.section__info.
+        // В отличие от эвристики не захватывает текст соседних полей.
+        private static string? FindSectionInfoValue(HtmlDocument doc, string label)
+        {
+            var titles = doc.DocumentNode.SelectNodes("//span[contains(@class,'section__title')]");
+            if (titles == null) return null;
+
+            var normalizedLabel = Normalize(label);
+            foreach (var title in titles)
+            {
+                if (!string.Equals(Normalize(CleanText(title.InnerText)), normalizedLabel,
+                        StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var info = title.SelectSingleNode(
+                    "following-sibling::span[contains(@class,'section__info')][1]");
+                var value = info == null ? null : CleanText(info.InnerText);
+                if (!string.IsNullOrWhiteSpace(value)) return value;
             }
             return null;
         }

@@ -34,7 +34,12 @@ namespace TenderAI.Core.Services
             _cache = cache;
         }
 
-        public PagedResult<Tender> GetTendersForUser(Guid userId, Guid profileId, int page = 1, int pageSize = 20)
+        public PagedResult<Tender> GetTendersForUser(
+            Guid userId,
+            Guid profileId,
+            int page = 1,
+            int pageSize = 20,
+            TenderFeedSort sort = TenderFeedSort.Newest)
         {
             if (pageSize > 100) pageSize = 100;
             if (pageSize < 1) pageSize = 20;
@@ -58,14 +63,16 @@ namespace TenderAI.Core.Services
 
             var total = filtered.Count();
 
-            // ThenByDescending(Id) — детерминированный тай-брейкер: PublishedAt не
-            // уникален (и бывает null), а без уникального ключа PostgreSQL не
-            // гарантирует одинаковый порядок «ничьих» между запросами разных страниц
-            // → один тендер попадал на соседние страницы (визуальные дубли при скролле),
-            // а другой проскакивал. Id (Guid PK) делает порядок тотальным и стабильным.
-            var items = filtered
-                .OrderByDescending(t => t.PublishedAt)
-                .ThenByDescending(t => t.Id)
+            // Сортировка в три ключа:
+            // (1) PublishedAt DESC — свежие публикации сверху;
+            // (2) CreatedAt DESC — PublishedAt с ЕИС только дата (полночь), поэтому
+            //     внутри одного дня только что добавленные тендеры поднимаются наверх,
+            //     а не тонут в произвольном порядке строк;
+            // (3) Id DESC — уникальный финальный тай-брейкер: PublishedAt+CreatedAt не
+            //     уникальны (бэкфилл-строки делят время миграции), а без уникального
+            //     ключа PostgreSQL не гарантирует стабильный порядок «ничьих» между
+            //     страницами → один тендер дублировался на соседних страницах при скролле.
+            var items = ApplySort(filtered, sort)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToList();
@@ -237,6 +244,56 @@ namespace TenderAI.Core.Services
                 query = query.Where(t => t.ContractPrice != null && t.ContractPrice.StartPrice <= p.PriceTo.Value);
 
             return query;
+        }
+
+        public static IOrderedQueryable<Tender> ApplySort(IQueryable<Tender> query, TenderFeedSort sort)
+        {
+            return sort switch
+            {
+                TenderFeedSort.PriceAsc => ThenByNewest(query
+                    .OrderBy(t => t.ContractPrice == null || t.ContractPrice.StartPrice == null)
+                    .ThenBy(t => t.ContractPrice == null ? null : t.ContractPrice.StartPrice)),
+
+                TenderFeedSort.PriceDesc => ThenByNewest(query
+                    .OrderBy(t => t.ContractPrice == null || t.ContractPrice.StartPrice == null)
+                    .ThenByDescending(t => t.ContractPrice == null ? null : t.ContractPrice.StartPrice)),
+
+                TenderFeedSort.DeadlineAsc => ThenByNewest(query
+                    .OrderBy(t => t.TenderProcedure == null || t.TenderProcedure.ApplicationDeadline == null)
+                    .ThenBy(t => t.TenderProcedure == null ? null : t.TenderProcedure.ApplicationDeadline)),
+
+                TenderFeedSort.DeadlineDesc => ThenByNewest(query
+                    .OrderBy(t => t.TenderProcedure == null || t.TenderProcedure.ApplicationDeadline == null)
+                    .ThenByDescending(t => t.TenderProcedure == null ? null : t.TenderProcedure.ApplicationDeadline)),
+
+                TenderFeedSort.ProfitabilityDesc => ThenByNewest(query
+                    .OrderBy(t => t.TenderScore == null)
+                    .ThenByDescending(t => t.TenderScore == null ? null : (int?)t.TenderScore.Profitability)),
+
+                TenderFeedSort.CompetitionAsc => ThenByNewest(query
+                    .OrderBy(t => t.TenderScore == null)
+                    .ThenBy(t => t.TenderScore == null ? null : (int?)t.TenderScore.Competition)),
+
+                _ => OrderByNewest(query)
+            };
+        }
+
+        private static IOrderedQueryable<Tender> OrderByNewest(IQueryable<Tender> query)
+        {
+            return query
+                .OrderBy(t => t.PublishedAt == null)
+                .ThenByDescending(t => t.PublishedAt)
+                .ThenByDescending(t => t.CreatedAt)
+                .ThenByDescending(t => t.Id);
+        }
+
+        private static IOrderedQueryable<Tender> ThenByNewest(IOrderedQueryable<Tender> query)
+        {
+            return query
+                .ThenBy(t => t.PublishedAt == null)
+                .ThenByDescending(t => t.PublishedAt)
+                .ThenByDescending(t => t.CreatedAt)
+                .ThenByDescending(t => t.Id);
         }
 
         private static Expression<Func<Tender, bool>> BuildRegionPredicate(IEnumerable<string> regionCodes)

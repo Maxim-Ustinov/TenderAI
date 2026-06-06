@@ -1,4 +1,5 @@
 using Hangfire;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using TenderAI.Core.DTOs;
 using TenderAI.Core.Entities;
@@ -16,6 +17,7 @@ namespace TenderAI.Infrastructure.Jobs
         private readonly CustomerOrganizationParser _parser;
         private readonly IParserHealthMonitor _parserHealth;
         private readonly IParserHtmlSnapshotStore _snapshots;
+        private readonly IConfiguration _config;
         private readonly ILogger<UpsertCustomerJob> _logger;
 
         public UpsertCustomerJob(
@@ -24,6 +26,7 @@ namespace TenderAI.Infrastructure.Jobs
             CustomerOrganizationParser parser,
             IParserHealthMonitor parserHealth,
             IParserHtmlSnapshotStore snapshots,
+            IConfiguration config,
             ILogger<UpsertCustomerJob> logger)
         {
             _httpClient = httpClient;
@@ -31,6 +34,7 @@ namespace TenderAI.Infrastructure.Jobs
             _parser = parser;
             _parserHealth = parserHealth;
             _snapshots = snapshots;
+            _config = config;
             _logger = logger;
         }
 
@@ -49,7 +53,10 @@ namespace TenderAI.Infrastructure.Jobs
             }
 
             var existing = await _profiles.GetByInnLightAsync(inn);
-            if (existing != null && existing.ProfileSyncedAt > DateTime.UtcNow.AddDays(-7))
+            // refreshDays синхронизирован с CustomerProfileRefreshJob (тот же конфиг) —
+            // иначе координатор слал бы профили, которые этот гейт тут же скипает.
+            var refreshDays = Math.Max(1, _config.GetValue<int?>("Customer:OrganizationRefreshDays") ?? 7);
+            if (existing != null && existing.ProfileSyncedAt > DateTime.UtcNow.AddDays(-refreshDays))
             {
                 _logger.LogInformation(
                     "Customer profile {Inn} was synced recently ({Status}), skip",
@@ -76,18 +83,32 @@ namespace TenderAI.Infrastructure.Jobs
             var infoUrls = _parser.ExtractOrganizationInfoUrls(searchHtml);
             if (infoUrls.Count == 0)
             {
+                // Легитимный «0 организаций» (search-results__total = 0) → not_found.
+                // Это не сбой парсера — в health не шумим.
+                if (_parser.IsEmptyResults(searchHtml))
+                {
+                    await UpsertNotFound(existing, inn);
+                    EnqueueContractsParse(inn);
+                    return;
+                }
+
+                // Ссылок нет И маркера пустоты нет → страница аномальная (сайт мог
+                // деградировать под 200). Трактуем как transient: фиксируем структурный
+                // сбой + снапшот для мониторинга, но НЕ клеим not_found — профиль
+                // остаётся на повтор (координатор/триггер подхватят), как при
+                // транспортном сбое. Иначе временный сбой ЕИС отравлял сотни профилей.
                 var issue = new ParseIssue
                 {
                     Field = "OrganizationInfoUrl",
                     Severity = ParseIssueSeverity.Warning,
-                    Message = "Organization search returned no info links",
-                    SelectorXPath = "//a[contains(@href, '/epz/organization/view') and contains(@href, 'agencyId=')]"
+                    Message = "No org info links and no empty-results marker — page possibly degraded",
+                    SelectorXPath = "//*[@href or @onclick] → /epz/organization/viewNNN/info.html"
                 };
                 var snapshot = await _snapshots.SaveAsync(
                     CustomerOrganizationParser.ParserName,
                     searchUrl,
                     searchHtml,
-                    "organization-not-found",
+                    "organization-search-unexpected",
                     [issue]);
 
                 _parserHealth.Report(new ParseResult<CustomerProfile>
@@ -101,8 +122,19 @@ namespace TenderAI.Infrastructure.Jobs
                     RawHtmlSnapshotPath = snapshot
                 });
 
-                await UpsertNotFound(existing, inn);
-                EnqueueContractsParse(inn);
+                // Новый ИНН + аномальная страница: создаём stub с древним ProfileSyncedAt,
+                // чтобы CustomerProfileRefreshJob (он сканирует только существующие профили)
+                // повторил sync. Иначе transient-сбой на ПЕРВОМ sync потерял бы заказчика
+                // до следующего случайного триггера по тендеру.
+                if (existing == null)
+                    await _profiles.AddAsync(new CustomerProfile
+                    {
+                        Id = Guid.NewGuid(),
+                        Inn = inn,
+                        CreatedAt = DateTime.UtcNow,
+                        ProfileSyncedAt = DateTime.UnixEpoch,
+                        SyncStatus = null
+                    });
                 return;
             }
 

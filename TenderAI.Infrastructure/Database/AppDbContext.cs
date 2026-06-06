@@ -54,6 +54,13 @@ namespace TenderAI.Infrastructure.Database
             // Ветка A: джоб участников берёт тендеры по ParticipantsParsedAt == null.
             modelBuilder.Entity<Tender>()
                .HasIndex(t => t.ParticipantsParsedAt);
+            // CreatedAt — время вставки строки в нашу БД: DB-default now() на INSERT,
+            // EF не трогает на UPDATE. Вторичный ключ сортировки ленты (PublishedAt
+            // с ЕИС — только дата, нужен тай-брейкер «новые наверху»).
+            modelBuilder.Entity<Tender>()
+               .Property(t => t.CreatedAt)
+               .HasDefaultValueSql("now()")
+               .ValueGeneratedOnAdd();
             modelBuilder.Entity<Alert>()
         .HasIndex(a => a.UserId);
             modelBuilder.Entity<Alert>()

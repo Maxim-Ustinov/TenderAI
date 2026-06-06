@@ -244,6 +244,7 @@ builder.Services.AddScoped<CustomerAnalysisRequeueService>();
 builder.Services.AddScoped<CustomerStatsRecalcJob>();
 builder.Services.AddScoped<CustomerAiSummaryJob>();
 builder.Services.AddScoped<CustomerContractsRefreshJob>();
+builder.Services.AddScoped<CustomerProfileRefreshJob>();
 builder.Services.AddScoped<DeepAnalysisEnqueueJob>();
 builder.Services.AddScoped<ForceLogoutPushJob>();
 
@@ -364,6 +365,7 @@ RecurringJob.AddOrUpdate<ContractDetailParseJob>("contract-detail-parse", j => j
 RecurringJob.AddOrUpdate<ContractDetailParseJob>("contract-procurement-method-backfill", j => j.RunProcurementMethodBackfill(), "*/10 * * * *");
 RecurringJob.AddOrUpdate<ProtocolParticipantsJob>("participants-backfill", j => j.Run(), "*/30 * * * *");
 RecurringJob.AddOrUpdate<CustomerContractsRefreshJob>("customer-contracts-refresh", j => j.Run(), "0 3 * * *");
+RecurringJob.AddOrUpdate<CustomerProfileRefreshJob>("customer-profile-refresh", j => j.Run(), "*/30 * * * *");
 
 
 app.UseAuthentication();

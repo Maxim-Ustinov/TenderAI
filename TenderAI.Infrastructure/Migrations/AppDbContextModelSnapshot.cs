@@ -608,6 +608,11 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<string>("BankingSupport")
                         .HasColumnType("text");
 
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
                     b.Property<DateTime?>("DetailParsedAt")
                         .HasColumnType("timestamp with time zone");
 

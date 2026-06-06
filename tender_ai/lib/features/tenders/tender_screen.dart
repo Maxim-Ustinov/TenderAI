@@ -1731,14 +1731,16 @@ class _SectionHead extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: iconColor),
         const SizedBox(width: 8),
-        Text(
-          title,
-          style: TextStyle(
-            fontFamily: 'Manrope',
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.2,
-            color: p.inkDim,
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              fontFamily: 'Manrope',
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.2,
+              color: p.inkDim,
+            ),
           ),
         ),
       ],
@@ -3838,7 +3840,7 @@ class _OverallScoreCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(
-                  '${score.overallScore ?? '—'}',
+                  '${score.profitability ?? '—'}',
                   style: TextStyle(
                     fontFamily: 'Manrope',
                     fontSize: 32,
@@ -3897,6 +3899,18 @@ class _OverallScoreCard extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (score.overallScore != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Итог AI: ${score.overallScore}/100',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: p.inkMute,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -3920,17 +3934,70 @@ class _SummaryCard extends StatelessWidget {
         border: Border.all(color: p.border),
       ),
       padding: const EdgeInsets.all(14),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontFamily: 'Manrope',
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-          color: p.ink,
-          height: 1.5,
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: _renderMarkdown(p),
       ),
     );
+  }
+
+  // Лёгкий рендер markdown под формат summary от GPT: заголовки (#/##/###),
+  // инлайновый **жирный**, пустые строки как отступы. Полноценный парсер не
+  // нужен — список markdown-элементов в summary узкий.
+  List<Widget> _renderMarkdown(AppPalette p) {
+    final widgets = <Widget>[];
+    final lines = text.split('\n');
+    var first = true;
+
+    for (final raw in lines) {
+      final line = raw.trimRight();
+      if (line.trim().isEmpty) continue;
+
+      final heading = RegExp(r'^#{1,6}\s+(.*)$').firstMatch(line);
+      if (heading != null) {
+        widgets.add(SizedBox(height: first ? 0 : 14));
+        widgets.add(Text(
+          heading.group(1)!,
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+            color: p.ink,
+            height: 1.3,
+          ),
+        ));
+        widgets.add(const SizedBox(height: 5));
+      } else {
+        if (!first) widgets.add(const SizedBox(height: 6));
+        widgets.add(Text.rich(
+          _inlineSpans(line, p),
+          style: TextStyle(
+            fontFamily: 'Manrope',
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: p.ink,
+            height: 1.5,
+          ),
+        ));
+      }
+      first = false;
+    }
+
+    return widgets;
+  }
+
+  // Разбивает строку по **жирный** на чередующиеся обычные/жирные спаны.
+  TextSpan _inlineSpans(String line, AppPalette p) {
+    final spans = <TextSpan>[];
+    final parts = line.split('**');
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].isEmpty) continue;
+      spans.add(TextSpan(
+        text: parts[i],
+        style: i.isOdd ? const TextStyle(fontWeight: FontWeight.w800) : null,
+      ));
+    }
+    return TextSpan(children: spans);
   }
 }
 

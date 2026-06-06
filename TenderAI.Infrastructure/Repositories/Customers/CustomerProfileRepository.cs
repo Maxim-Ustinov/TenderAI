@@ -106,5 +106,27 @@ namespace TenderAI.Infrastructure.Repositories
                 .Take(limit)
                 .ToListAsync();
         }
+
+        public Task<List<string>> GetStaleProfileInnsAsync(int staleDays, int activityDays, int limit)
+        {
+            var staleThreshold = DateTime.UtcNow.AddDays(-staleDays);
+            var activityThreshold = DateTime.UtcNow.AddDays(-activityDays);
+
+            // Активный = есть тендер за последние activityDays (тот же критерий,
+            // что у контракт-рефреша) — не тратим запросы на заказчиков, которых
+            // уже не показываем. ProfileSyncedAt не nullable, так что без null-веток.
+            var activeInns = _db.Tenders
+                .Where(t => t.PublishedAt != null && t.PublishedAt > activityThreshold
+                            && t.Customer != null && t.Customer.Inn != null)
+                .Select(t => t.Customer!.Inn!)
+                .Distinct();
+
+            return _db.CustomerProfiles
+                .Where(p => p.ProfileSyncedAt < staleThreshold && activeInns.Contains(p.Inn))
+                .OrderBy(p => p.ProfileSyncedAt)
+                .Select(p => p.Inn)
+                .Take(limit)
+                .ToListAsync();
+        }
     }
 }

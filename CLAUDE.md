@@ -66,6 +66,19 @@ For multi-step tasks, state a brief plan:
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
 
+## 5. Stick to the Current Project Architecture
+
+**First identify the current architecture, then make the smallest change that fits it.**
+
+Before implementing non-trivial changes:
+- Read the surrounding code and identify the existing layer/pattern first.
+- Follow Clean Architecture boundaries: API/Infrastructure may depend on Core; Core must not depend on API, Infrastructure, EF Core, Hangfire, Flutter, or external providers.
+- Keep domain entities in `TenderAI.Core/Entities`; do not create entity classes inside services.
+- One class should have one responsibility. Split only when responsibilities are genuinely different.
+- Repositories should do data access only. No parsing, GPT calls, HTTP calls, scoring algorithms, or complex business logic in repositories.
+- Services/jobs should orchestrate use cases; calculators/classifiers should hold deterministic business logic; parsers should only parse.
+- Prefer DTOs/snapshots for API, GPT prompts, and cross-layer data transfer instead of leaking persistence models everywhere.
+
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.

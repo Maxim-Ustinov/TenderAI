@@ -10,12 +10,15 @@ var tests = new (string Name, Action Run)[]
 {
     ("44-ФЗ common-info: core fields", HtmlParserFixtureTests.EnrichTender44ExtractsCoreFields),
     ("44-ФЗ common-info: variant section labels", HtmlParserFixtureTests.EnrichTender44AcceptsVariantSectionLabels),
+    ("44-ФЗ common-info: delivery place dedupe", HtmlParserFixtureTests.EnrichTender44DeduplicatesDeliveryPlace),
     ("44-ФЗ common-info: purchase objects", HtmlParserFixtureTests.ExtractLots44ExtractsPurchaseObjects),
     ("44-ФЗ documents: document links", HtmlParserFixtureTests.ExtractDocumentLinks44ExtractsFiles),
     ("223-ФЗ common-info: core fields", HtmlParserFixtureTests.EnrichTender223ExtractsCoreFields),
     ("223-ФЗ lot-list: lots and compact classifiers", HtmlParserFixtureTests.ExtractLots223CompactsClassifierDescriptions),
     ("223-ФЗ documents: document links", HtmlParserFixtureTests.ExtractDocumentLinks223ExtractsFiles),
     ("customer organization links: agencyId and organizationCode", HtmlParserFixtureTests.ExtractOrganizationLinksSupportsBothUrlShapes),
+    ("customer organization info: clean fields from section card", HtmlParserFixtureTests.ParseInfoPageExtractsCleanSectionFields),
+    ("customer organization search: empty vs degraded detection", HtmlParserFixtureTests.OrganizationSearchEmptyVsDegraded),
     ("customer organization parser: split combined INN/KPP text", HtmlParserFixtureTests.CustomerOrganizationParserSplitsCombinedInnKpp),
     ("parse coverage: tender flags", HtmlParserFixtureTests.ParseCoverageDetectsFilledFields),
     ("44-ФЗ contracts list: parse cards", Contracts44ListFixtureTests.ParseSearchPage_ExtractsCards),
@@ -40,6 +43,8 @@ var tests = new (string Name, Action Run)[]
     ("stats calculator: missing savings excluded from avg", CustomerStatsCalculatorTests.MissingSavings_AvgFromNonNull),
     ("stats calculator: top suppliers ordered by value", CustomerStatsCalculatorTests.TopSuppliers_OrderedByValue),
     ("stats calculator: 44+223 combined into one aggregate", CustomerStatsCalculatorTests.Mix_44_And_223_Combined),
+    ("tender feed sort: newest uses createdAt tie-breaker", TenderFeedSortTests.Newest_UsesCreatedAtTieBreaker),
+    ("tender feed sort: price asc keeps missing prices last", TenderFeedSortTests.PriceAsc_MissingPricesLast),
     ("procurement method classifier: common methods", ProcurementMethodClassifierTests.CommonMethods),
     ("advanced stats calculator: empty contracts returns empty snapshot", CustomerAdvancedStatsCalculatorTests.Empty_ReturnsEmptySnapshot),
     ("advanced stats calculator: completeness and monthly breakdowns", CustomerAdvancedStatsCalculatorTests.CompletenessAndBreakdowns),
@@ -177,6 +182,59 @@ internal static class HtmlParserFixtureTests
         Check.Equal("г Москва", tender.ContractConditions?.DeliveryPlace, "ContractConditions.DeliveryPlace");
     }
 
+    public static void EnrichTender44DeduplicatesDeliveryPlace()
+    {
+        var tender = NewTender("44-ФЗ");
+
+        Parser.EnrichTender(tender, """
+            <html><body>
+                <section class="blockInfo__section section">
+                    <span class="section__title">Место поставки товара, выполнения работы или оказания услуги</span>
+                    <span class="section__info">
+                        г Москва, ул Тверская, д. 1;
+                        г Москва, ул Тверская, д. 1;
+                        г Москва, ул Тверская, д. 1
+                    </span>
+                </section>
+            </body></html>
+            """);
+
+        Check.Equal("г Москва, ул Тверская, д. 1", tender.ContractConditions?.DeliveryPlace, "ContractConditions.DeliveryPlace");
+
+        var gluedTender = NewTender("44-ФЗ");
+        Parser.EnrichTender(gluedTender, """
+            <html><body>
+                <section class="blockInfo__section section">
+                    <span class="section__title">Место поставки товара</span>
+                    <span class="section__info">
+                        г Москва, ул Тверская, д. 1 г Москва, ул Тверская, д. 1
+                    </span>
+                </section>
+            </body></html>
+            """);
+
+        Check.Equal("г Москва, ул Тверская, д. 1", gluedTender.ContractConditions?.DeliveryPlace, "ContractConditions.DeliveryPlace glued");
+
+        // Реальный кейс (извещение 0373200017326000269): 19 объектов закупки → адрес
+        // повторён через <br>, разделитель повторов — пробел, а в самом адресе есть
+        // внутренний «;». Split по «;» бьёт адрес пополам; добивает CollapseRepeatedWholeValue.
+        var multiObjectTender = NewTender("44-ФЗ");
+        Parser.EnrichTender(multiObjectTender, """
+            <html><body>
+                <section class="blockInfo__section section">
+                    <span class="section__title">Место поставки товара, выполнения работы или оказания услуги</span>
+                    <span class="section__info">
+                        Российская Федерация, г Москва, Город Москва; Бульвар Маршала Катукова<br>
+                        Российская Федерация, г Москва, Город Москва; Бульвар Маршала Катукова<br>
+                        Российская Федерация, г Москва, Город Москва; Бульвар Маршала Катукова<br>
+                        Российская Федерация, г Москва, Город Москва; Бульвар Маршала Катукова
+                    </span>
+                </section>
+            </body></html>
+            """);
+        Check.Equal("Российская Федерация, г Москва, Город Москва; Бульвар Маршала Катукова", multiObjectTender.ContractConditions?.DeliveryPlace, "ContractConditions.DeliveryPlace multi-object br");
+    }
+
     public static void ExtractDocumentLinks44ExtractsFiles()
     {
         var links = Parser.ExtractDocumentLinks(ReadFixture("44-ea20-documents.html"), "44-ФЗ");
@@ -245,6 +303,90 @@ internal static class HtmlParserFixtureTests
         Check.Equal(2, links.Count, "OrganizationLinks.Count");
         Check.True(links.Any(l => l.Contains("organizationCode=05073000005")), "organizationCode link");
         Check.True(links.Any(l => l.Contains("agencyId=7613")), "agencyId link");
+
+        // ЕИС также отдаёт ссылку в onclick=getInformation(...) (223-орг., две ссылки
+        // внутри) и в <a href> с параметром organizationId (обычные орг.) — оба шейпа
+        // должны ловиться, иначе заказчик уходит в not_found.
+        var jsLinks = parser.ExtractOrganizationInfoUrls("""
+            <div class="registry-entry" onclick="getInformation(0, '/epz/organization/view223/info.html?agencyId=152321', '/epz/organization/view/info.html?organizationId=1433827')">org</div>
+            <a href="/epz/organization/view/info.html?organizationId=620383">обычная</a>
+            <a href="/epz/organization/view223/info.html?inn=8621005550&kpp=862101001">223 inn/kpp</a>
+            """);
+
+        Check.True(jsLinks.Any(l => l.Contains("agencyId=152321")), "onclick agencyId link");
+        Check.True(jsLinks.Any(l => l.Contains("organizationId=1433827")), "onclick organizationId link");
+        Check.True(jsLinks.Any(l => l.Contains("organizationId=620383")), "href organizationId link");
+        Check.True(jsLinks.Any(l => l.Contains("inn=8621005550")), "href inn link (P2a)");
+        Check.True(jsLinks.Any(l => l.Contains("kpp=862101001")), "href inn link keeps kpp (not cut at &)");
+    }
+
+    public static void ParseInfoPageExtractsCleanSectionFields()
+    {
+        var parser = new CustomerOrganizationParser();
+        // Карточка ЕИС: section__title → section__info внутри section-блоков, всё
+        // в контейнере blockInfo (его InnerText = метка + хвост всех полей — на нём
+        // прежняя эвристика тащила простыню в Name/ShortName/Address). Лейбл адреса —
+        // 223-вариант «Адрес (место нахождения)».
+        var result = parser.ParseInfoPage("""
+            <html><body>
+              <div class="blockInfo">
+                <section class="blockInfo__section section">
+                  <span class="section__title">Полное наименование</span>
+                  <span class="section__info">ГБУ ЛО ЦЕНТР ПАТРИОТИЧЕСКОГО ВОСПИТАНИЯ</span>
+                </section>
+                <section class="blockInfo__section section">
+                  <span class="section__title">Сокращенное наименование</span>
+                  <span class="section__info">ГБУ ЛО ЦПВ</span>
+                </section>
+                <section class="blockInfo__section section">
+                  <span class="section__title">ИНН</span>
+                  <span class="section__info">4705108995</span>
+                </section>
+                <section class="blockInfo__section section">
+                  <span class="section__title">КПП</span>
+                  <span class="section__info">470501001</span>
+                </section>
+                <section class="blockInfo__section section">
+                  <span class="section__title">ОГРН</span>
+                  <span class="section__info">1244700005791</span>
+                </section>
+                <section class="blockInfo__section section">
+                  <span class="section__title">Адрес (место нахождения)</span>
+                  <span class="section__info">188304, ЛЕНИНГРАДСКАЯ ОБЛАСТЬ, Г. ГАТЧИНА</span>
+                </section>
+              </div>
+            </body></html>
+            """, "https://zakupki.gov.ru/epz/organization/view223/info.html?agencyId=1", "4705108995");
+
+        var p = result.Item!;
+        Check.True(result.Success, "ParseInfoPage success");
+        Check.Equal("ГБУ ЛО ЦЕНТР ПАТРИОТИЧЕСКОГО ВОСПИТАНИЯ", p.Name, "Name without trailing fields");
+        Check.Equal("ГБУ ЛО ЦПВ", p.ShortName, "ShortName without trailing fields");
+        Check.Equal("4705108995", p.Inn, "Inn");
+        Check.Equal("470501001", p.Kpp, "Kpp");
+        Check.Equal("1244700005791", p.Ogrn, "Ogrn");
+        Check.Equal("188304, ЛЕНИНГРАДСКАЯ ОБЛАСТЬ, Г. ГАТЧИНА", p.Address, "Address without trailing fields");
+    }
+
+    public static void OrganizationSearchEmptyVsDegraded()
+    {
+        var parser = new CustomerOrganizationParser();
+
+        // search-results__total = 0 → легитимная пустая выдача (→ not_found ок).
+        Check.True(
+            parser.IsEmptyResults("""<html><body><div class="search-results__total">0 записей</div></body></html>"""),
+            "zero results = empty");
+
+        // N > 0 → есть результаты, не пусто.
+        Check.True(
+            !parser.IsEmptyResults("""<html><body><div class="search-results__total">5 записей</div></body></html>"""),
+            "non-zero results = not empty");
+
+        // Ни счётчика, ни маркера пустоты → НЕ считаем пустым: это аномальная
+        // страница (деградация), повтор — not_found клеить нельзя.
+        Check.True(
+            !parser.IsEmptyResults("""<html><body><div class="error">502 Bad Gateway</div></body></html>"""),
+            "degraded page = not empty");
     }
 
     public static void CustomerOrganizationParserSplitsCombinedInnKpp()
@@ -1647,6 +1789,57 @@ internal static class DeepAnalysisCustomerHistoryPromptBuilderTests
         Check.Contains("ООО НОВЫЙ: 5 контр., 1 500 000 ₽, доля 60%", text, "advanced supplier");
         Check.Contains("41.20 Строительство: 6 контр., 2 000 000 ₽, доля 80%", text, "advanced okpd");
         Check.True(!text.Contains("Топ поставщиков:"), "legacy supplier block should not duplicate advanced supplier block");
+    }
+}
+
+internal static class TenderFeedSortTests
+{
+    public static void Newest_UsesCreatedAtTieBreaker()
+    {
+        var published = new DateTime(2026, 06, 06, 0, 0, 0, DateTimeKind.Utc);
+        var older = Tender(id: "00000000-0000-0000-0000-000000000001", published, createdAtMinutes: 1);
+        var newer = Tender(id: "00000000-0000-0000-0000-000000000002", published, createdAtMinutes: 10);
+
+        var sorted = TenderAI.Core.Services.TenderService
+            .ApplySort(new[] { older, newer }.AsQueryable(), TenderFeedSort.Newest)
+            .ToList();
+
+        Check.Equal(newer.Id, sorted[0].Id, "newest first");
+        Check.Equal(older.Id, sorted[1].Id, "older second");
+    }
+
+    public static void PriceAsc_MissingPricesLast()
+    {
+        var published = new DateTime(2026, 06, 06, 0, 0, 0, DateTimeKind.Utc);
+        var expensive = Tender("00000000-0000-0000-0000-000000000001", published, 1, price: 1_000_000m);
+        var cheap = Tender("00000000-0000-0000-0000-000000000002", published, 2, price: 100_000m);
+        var noPrice = Tender("00000000-0000-0000-0000-000000000003", published, 3);
+
+        var sorted = TenderAI.Core.Services.TenderService
+            .ApplySort(new[] { expensive, noPrice, cheap }.AsQueryable(), TenderFeedSort.PriceAsc)
+            .ToList();
+
+        Check.Equal(cheap.Id, sorted[0].Id, "cheapest first");
+        Check.Equal(expensive.Id, sorted[1].Id, "expensive second");
+        Check.Equal(noPrice.Id, sorted[2].Id, "missing price last");
+    }
+
+    private static Tender Tender(
+        string id,
+        DateTime publishedAt,
+        int createdAtMinutes,
+        decimal? price = null)
+    {
+        return new Tender
+        {
+            Id = Guid.Parse(id),
+            ExternalId = id,
+            PublishedAt = publishedAt,
+            CreatedAt = publishedAt.AddMinutes(createdAtMinutes),
+            ContractPrice = price.HasValue
+                ? new ContractPrice { StartPrice = price.Value }
+                : null
+        };
     }
 }
 

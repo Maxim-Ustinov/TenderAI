@@ -391,6 +391,7 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 ?? FindSectionValueContaining(sections, "Место оказания услуги")
                 ?? FindSectionValueContaining(sections, "Место доставки товара")
                 ?? FindSectionValueContaining(sections, "Место поставки");
+            deliveryPlace = NormalizeDeliveryPlace(deliveryPlace);
             var refusalRaw = FindSectionValueContaining(sections, "одностороннего отказа от исполнения контракта");
 
             if (string.IsNullOrEmpty(deliveryPlace) && string.IsNullOrEmpty(refusalRaw))
@@ -404,6 +405,96 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
                 "Нет" => false,
                 _ => null
             };
+        }
+
+        private static string? NormalizeDeliveryPlace(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+
+            var text = CleanText(raw);
+            if (string.IsNullOrWhiteSpace(text)) return null;
+
+            text = DeduplicateDelimitedFragments(text);
+            text = CollapseRepeatedWholeValue(text);
+            return NullIfEmpty(text);
+        }
+
+        private static string DeduplicateDelimitedFragments(string value)
+        {
+            var parts = Regex.Split(value, @"\s*(?:;|\r?\n|\u2028|\u2029)\s*")
+                .Select(p => CleanText(p))
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToList();
+            if (parts.Count <= 1) return value;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var unique = new List<string>();
+            foreach (var part in parts)
+            {
+                var key = NormalizeDeliveryPlaceFragment(part);
+                if (seen.Add(key))
+                    unique.Add(part);
+            }
+
+            return string.Join("; ", unique);
+        }
+
+        private static string CollapseRepeatedWholeValue(string value)
+        {
+            var text = CleanText(value);
+
+            // Иногда ЕИС отдаёт один и тот же адрес подряд без разделителей:
+            // "г Москва, ул X, д. 1 г Москва, ул X, д. 1". Ищем минимальный
+            // повторяющийся префикс и схлопываем только точное повторение.
+            for (var len = 12; len <= text.Length / 2; len++)
+            {
+                if (len < text.Length
+                    && !char.IsWhiteSpace(text[len])
+                    && !char.IsPunctuation(text[len]))
+                    continue;
+
+                var candidate = text[..len].Trim(' ', ',', ';');
+                if (candidate.Length < 12) continue;
+                if (ConsumesWholeRepeatedValue(text, candidate))
+                    return candidate;
+            }
+
+            return text;
+        }
+
+        private static bool ConsumesWholeRepeatedValue(string text, string candidate)
+        {
+            var pos = 0;
+            var repetitions = 0;
+
+            while (pos < text.Length)
+            {
+                while (pos < text.Length && IsDeliveryPlaceSeparator(text[pos]))
+                    pos++;
+                if (pos >= text.Length) break;
+
+                if (!text.AsSpan(pos).StartsWith(candidate.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                pos += candidate.Length;
+                repetitions++;
+            }
+
+            return repetitions > 1;
+        }
+
+        private static bool IsDeliveryPlaceSeparator(char c)
+        {
+            return char.IsWhiteSpace(c) || c is ';' or ',';
+        }
+
+        private static string NormalizeDeliveryPlaceFragment(string value)
+        {
+            var text = HtmlEntity.DeEntitize(value ?? string.Empty)
+                .Replace('ё', 'е')
+                .ToLowerInvariant();
+            text = Regex.Replace(text, @"[.,;:()\[\]""'«»\-–—/\\]+", " ");
+            return Regex.Replace(text, @"\s+", " ").Trim();
         }
 
         // Применение национального режима по ст. 14 (44-ФЗ) — длинный текст.

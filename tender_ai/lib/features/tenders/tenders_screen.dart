@@ -5,6 +5,7 @@ import 'package:tender_ai/features/tenders/tender_card.dart';
 import 'package:tender_ai/core/models/search_profile.dart';
 import 'package:tender_ai/core/services/profile_service.dart';
 import 'package:tender_ai/core/models/parsedSearchParams.dart';
+import 'package:tender_ai/core/models/tender_feed_sort.dart';
 import 'package:tender_ai/features/tenders/tender_screen.dart';
 import 'package:tender_ai/core/services/saved_service.dart';
 import 'package:tender_ai/features/saved/savedTenders_screen.dart';
@@ -48,8 +49,27 @@ class _TendersScreenState extends State<TendersScreen> {
   Set<String> _selectedRegions = {};
   int? _minProfitability;
   int? _maxCompetition;
+  TenderFeedSort _sort = TenderFeedSort.newest;
+  bool _showScrollTop = false;
 
   static const _stageOptions = ['ПодачаЗаявок', 'РаботаКомиссии', 'Завершён'];
+  static const _sortOptions = [
+    _SortOption(TenderFeedSort.newest, 'Новые', Icons.schedule_rounded),
+    _SortOption(TenderFeedSort.priceAsc, 'По цене ↑', Icons.payments_outlined),
+    _SortOption(TenderFeedSort.priceDesc, 'По цене ↓', Icons.payments_rounded),
+    _SortOption(TenderFeedSort.deadlineAsc, 'Дедлайн ↑', Icons.timer_outlined),
+    _SortOption(TenderFeedSort.deadlineDesc, 'Дедлайн ↓', Icons.timer_rounded),
+    _SortOption(
+      TenderFeedSort.profitabilityDesc,
+      'Профит',
+      Icons.trending_up_rounded,
+    ),
+    _SortOption(
+      TenderFeedSort.competitionAsc,
+      'Конкуренция',
+      Icons.people_alt_outlined,
+    ),
+  ];
 
   @override
   void initState() {
@@ -97,6 +117,12 @@ class _TendersScreenState extends State<TendersScreen> {
   }
 
   void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final shouldShowScrollTop = _scrollController.position.pixels > 700;
+    if (shouldShowScrollTop != _showScrollTop && mounted) {
+      setState(() => _showScrollTop = shouldShowScrollTop);
+    }
+
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 200) {
       _loadMore();
@@ -125,6 +151,7 @@ class _TendersScreenState extends State<TendersScreen> {
         profileId: selectedProfile!.id!,
         page: 1,
         pageSize: 20,
+        sort: _sort,
       );
       if (!mounted || seq != _loadSeq) return;
       setState(() {
@@ -132,6 +159,7 @@ class _TendersScreenState extends State<TendersScreen> {
         currentPage = 1;
         totalCount = result.total;
         isInitialLoading = false;
+        _showScrollTop = false;
         lastUpdated = DateTime.now();
       });
     } catch (e, st) {
@@ -204,6 +232,7 @@ class _TendersScreenState extends State<TendersScreen> {
       profileId: selectedProfile!.id!,
       page: nextPage,
       pageSize: 20,
+      sort: _sort,
     );
     if (!mounted) return;
     setState(() {
@@ -858,6 +887,102 @@ class _TendersScreenState extends State<TendersScreen> {
     await _loadTenders();
   }
 
+  _SortOption get _currentSortOption {
+    return _sortOptions.firstWhere(
+      (option) => option.sort == _sort,
+      orElse: () => _sortOptions.first,
+    );
+  }
+
+  void _openSortPicker() {
+    final pal = context.pal;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: pal.surface,
+      barrierColor: Colors.black.withValues(alpha: 0.6),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.66,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+            child: Column(
+              children: [
+                Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: ctx.pal.border,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Сортировка',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: ctx.pal.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: _sortOptions.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 6),
+                    itemBuilder: (_, i) {
+                      final option = _sortOptions[i];
+                      return _SortItem(
+                        option: option,
+                        selected: option.sort == _sort,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _changeSort(option.sort);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _changeSort(TenderFeedSort sort) async {
+    if (_sort == sort || selectedProfile == null) return;
+    setState(() {
+      _sort = sort;
+      isInitialLoading = true;
+      isLoadingMore = false;
+      lastError = null;
+      _showScrollTop = false;
+    });
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+    await _loadTenders();
+  }
+
+  void _scrollToTop() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   // ─── BUILD ─────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
@@ -975,6 +1100,11 @@ class _TendersScreenState extends State<TendersScreen> {
                         showDot: hasFilters,
                         onTap: _openFilters,
                       ),
+                      const SizedBox(width: 8),
+                      _SortPill(
+                        option: _currentSortOption,
+                        onTap: _openSortPicker,
+                      ),
                       if (hasFilters) const SizedBox(width: 8),
                       if (hasFilters)
                         _ActionBtn(
@@ -1007,111 +1137,136 @@ class _TendersScreenState extends State<TendersScreen> {
             const SizedBox(height: 12),
             // ── Body
             Expanded(
-              child: RefreshIndicator(
-                color: context.pal.accent,
-                backgroundColor: context.pal.surface,
-                onRefresh: _loadTenders,
-                child: isInitialLoading
-                    ? Center(
-                        child: CircularProgressIndicator(
-                          color: context.pal.accent,
-                        ),
-                      )
-                    : lastError != null
-                    ? Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: SingleChildScrollView(
-                          child: SelectableText(
-                            'DEBUG ERROR:\n$lastError',
-                            style: TextStyle(
-                              color: context.pal.red,
-                              fontSize: 12,
-                              fontFamily: 'JetBrains Mono',
+              child: Stack(
+                children: [
+                  RefreshIndicator(
+                    color: context.pal.accent,
+                    backgroundColor: context.pal.surface,
+                    onRefresh: _loadTenders,
+                    child: isInitialLoading
+                        ? Center(
+                            child: CircularProgressIndicator(
+                              color: context.pal.accent,
                             ),
-                          ),
-                        ),
-                      )
-                    : tenders.isEmpty
-                    ? _EmptyState(
-                        onAi: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                ChatScreen(initialProfile: selectedProfile),
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        controller: _scrollController,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
-                        itemCount: tenders.length + (isLoadingMore ? 1 : 0),
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          if (index >= tenders.length) {
-                            return const _LoaderRow();
-                          }
-                          final tender = tenders[index];
-                          return Dismissible(
-                            key: ValueKey(tender.id),
-                            direction: DismissDirection.startToEnd,
-                            background: Container(
-                              margin: const EdgeInsets.symmetric(vertical: 1),
-                              decoration: BoxDecoration(
-                                color: context.pal.gold.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(
-                                  color: context.pal.gold.withValues(
-                                    alpha: 0.32,
-                                  ),
+                          )
+                        : lastError != null
+                        ? Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: SingleChildScrollView(
+                              child: SelectableText(
+                                'DEBUG ERROR:\n$lastError',
+                                style: TextStyle(
+                                  color: context.pal.red,
+                                  fontSize: 12,
+                                  fontFamily: 'JetBrains Mono',
                                 ),
                               ),
-                              alignment: Alignment.centerLeft,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 22,
+                            ),
+                          )
+                        : tenders.isEmpty
+                        ? _EmptyState(
+                            onAi: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    ChatScreen(initialProfile: selectedProfile),
                               ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.bookmark_added_rounded,
-                                    color: context.pal.gold,
-                                    size: 22,
+                            ),
+                          )
+                        : ListView.separated(
+                            controller: _scrollController,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 86),
+                            itemCount: tenders.length + (isLoadingMore ? 1 : 0),
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              if (index >= tenders.length) {
+                                return const _LoaderRow();
+                              }
+                              final tender = tenders[index];
+                              return Dismissible(
+                                key: ValueKey(tender.id),
+                                direction: DismissDirection.startToEnd,
+                                background: Container(
+                                  margin: const EdgeInsets.symmetric(
+                                    vertical: 1,
                                   ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'В избранное',
-                                    style: TextStyle(
-                                      fontFamily: 'Manrope',
-                                      color: context.pal.gold,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
+                                  decoration: BoxDecoration(
+                                    color: context.pal.gold.withValues(
+                                      alpha: 0.16,
+                                    ),
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: context.pal.gold.withValues(
+                                        alpha: 0.32,
+                                      ),
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            confirmDismiss: (_) async {
-                              await _saveTender(tender);
-                              return false;
-                            },
-                            child: TenderCard(
-                              tender: tender,
-                              personalScore:
-                                  personalScoresNotifier.value[tender.id],
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => TenderScreen(
-                                    tender: tender,
-                                    personalScore:
-                                        personalScoresNotifier.value[tender.id],
+                                  alignment: Alignment.centerLeft,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 22,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.bookmark_added_rounded,
+                                        color: context.pal.gold,
+                                        size: 22,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'В избранное',
+                                        style: TextStyle(
+                                          fontFamily: 'Manrope',
+                                          color: context.pal.gold,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                            ),
-                          );
-                        },
+                                confirmDismiss: (_) async {
+                                  await _saveTender(tender);
+                                  return false;
+                                },
+                                child: TenderCard(
+                                  tender: tender,
+                                  personalScore:
+                                      personalScoresNotifier.value[tender.id],
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => TenderScreen(
+                                        tender: tender,
+                                        personalScore: personalScoresNotifier
+                                            .value[tender.id],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  Positioned(
+                    right: 18,
+                    bottom: 22,
+                    child: IgnorePointer(
+                      ignoring: !_showScrollTop || tenders.isEmpty,
+                      child: AnimatedOpacity(
+                        opacity: _showScrollTop && tenders.isNotEmpty ? 1 : 0,
+                        duration: const Duration(milliseconds: 160),
+                        child: AnimatedScale(
+                          scale: _showScrollTop ? 1 : 0.92,
+                          duration: const Duration(milliseconds: 160),
+                          child: _ScrollTopButton(onTap: _scrollToTop),
+                        ),
                       ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -1131,6 +1286,172 @@ class _ActiveFilter {
   final String displayValue;
   _ActiveFilter(this.type, this.value, {String? displayValue})
     : displayValue = displayValue ?? value;
+}
+
+class _SortOption {
+  const _SortOption(this.sort, this.label, this.icon);
+
+  final TenderFeedSort sort;
+  final String label;
+  final IconData icon;
+}
+
+class _SortPill extends StatelessWidget {
+  const _SortPill({required this.option, required this.onTap});
+
+  final _SortOption option;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Сортировка',
+      child: Material(
+        color: context.pal.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: context.pal.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 118, minHeight: 40),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.sort_rounded,
+                    size: 16,
+                    color: context.pal.accent2,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      option.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Manrope',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: context.pal.ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: context.pal.inkMute,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SortItem extends StatelessWidget {
+  const _SortItem({
+    required this.option,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _SortOption option;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected
+              ? context.pal.accent.withValues(alpha: 0.10)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected
+                ? context.pal.accent.withValues(alpha: 0.25)
+                : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              option.icon,
+              size: 18,
+              color: selected ? context.pal.accent2 : context.pal.inkDim,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                option.label,
+                style: TextStyle(
+                  fontFamily: 'Manrope',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: context.pal.ink,
+                ),
+              ),
+            ),
+            if (selected)
+              Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: context.pal.accent,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.check, size: 13, color: Colors.white),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScrollTopButton extends StatelessWidget {
+  const _ScrollTopButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Наверх',
+      child: Material(
+        color: context.pal.accent,
+        shape: const CircleBorder(),
+        elevation: 8,
+        shadowColor: Colors.black.withValues(alpha: 0.35),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: const SizedBox(
+            width: 48,
+            height: 48,
+            child: Icon(
+              Icons.keyboard_arrow_up_rounded,
+              color: Colors.white,
+              size: 28,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ProfileChip extends StatelessWidget {

@@ -29,5 +29,11 @@ namespace TenderAI.Core.Interfaces
         // CustomerContractsRefreshJob. Только активные: те, по которым мы
         // видели новые тендеры за последние 30 дней.
         Task<List<string>> GetStaleActiveInnsAsync(int staleDays, int activityDays, int limit);
+
+        // Список ИНН активных заказчиков, чья карточка организации устарела
+        // (ProfileSyncedAt < now - staleDays) — для CustomerProfileRefreshJob.
+        // Активность определяется так же, как у контракт-рефреша: есть тендер
+        // за последние activityDays.
+        Task<List<string>> GetStaleProfileInnsAsync(int staleDays, int activityDays, int limit);
     }
 }

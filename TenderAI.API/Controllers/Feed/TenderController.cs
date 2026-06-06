@@ -26,10 +26,14 @@ public class TenderController : ControllerBase
     }
 
     [HttpGet("TendersFeed")]
-    public ActionResult<PagedResult<Tender>> GetTendersForUser([FromQuery, BindRequired] Guid profileId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+    public ActionResult<PagedResult<Tender>> GetTendersForUser(
+        [FromQuery, BindRequired] Guid profileId,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] TenderFeedSort sort = TenderFeedSort.Newest)
     {
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
-        var result = _tenderService.GetTendersForUser(userId, profileId, page, pageSize);
+        var result = _tenderService.GetTendersForUser(userId, profileId, page, pageSize, sort);
         var user = _userRepository.GetById(userId);
         if (!PlanLimits.HasActivePro(user))
         {
@@ -83,6 +87,9 @@ public class TenderController : ControllerBase
         var score = tender.TenderScore;
         if (score == null) return;
 
+        var hasFreeScore = score.DeepStatus == "preliminary"
+            || score.DeepStatus == "done";
+
         score.OverallScore = null;
         score.ScoreBreakdown = null;
         score.Summary = null;
@@ -92,7 +99,7 @@ public class TenderController : ControllerBase
         score.Recommendation = null;
         score.Confidence = null;
         score.DeepAnalyzedAt = null;
-        score.DeepStatus = null;
+        score.DeepStatus = hasFreeScore ? "preliminary" : null;
         score.AttachmentsFingerprint = null;
         score.TokensUsed = null;
     }

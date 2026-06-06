@@ -15,6 +15,12 @@ namespace TenderAI.Core.Entities
     public DateTime? PublishedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 
+    // Время добавления тендера В НАШУ базу (DB-default now() на вставке, EF не
+    // трогает на апдейте). PublishedAt с ЕИС — только дата (полночь UTC), поэтому
+    // внутри одного дня лента сортируется вторично по CreatedAt DESC — чтобы
+    // только что добавленные тендеры были наверху, а не тонули в произвольном порядке.
+    public DateTime CreatedAt { get; set; }
+
     // Время, когда LotsParseJob обработал тендер (создал/догрузил лоты).
     // null — ещё не обрабатывался. Тендер с непустым LotsParsedAt джоб больше
     // не берёт — даже если лоты не извлеклись (непарсящийся шаблон страницы).
