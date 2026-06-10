@@ -21,8 +21,8 @@ public class NotificationController : ControllerBase
     // Регистрация FCM-токена устройства. Клиент шлёт его при логине / старте
     // приложения и при ротации токена самим FCM. Хранится один токен на юзера —
     // см. план single-device session: активное устройство всегда одно.
-    // Не PRO-gated: токен безвреден сам по себе, а пуши и так шлёт только
-    // NotificationJob и только PRO-юзерам.
+    // Не PRO-gated: токен безвреден сам по себе, а ограничения применяет
+    // NotificationJob (Free — один профиль, Pro — все включённые профили).
     [HttpPost("register-token")]
     public IActionResult RegisterToken([FromBody] RegisterFcmTokenDto dto)
     {

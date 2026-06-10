@@ -40,11 +40,14 @@ class TenderCard extends StatelessWidget {
     );
   }
 
-  ({Color fg, Color bg, Color border}) _deadlineColors(AppPalette p, DateTime? d) {
+  ({Color fg, Color bg, Color border}) _deadlineColors(
+    AppPalette p,
+    DateTime? d,
+  ) {
     if (d == null) {
       return (fg: p.inkDim, bg: p.surface2, border: p.border);
     }
-    final days = d.difference(DateTime.now()).inDays;
+    final days = _calendarDaysUntil(d);
     if (days <= 3) {
       return (
         fg: p.red,
@@ -62,6 +65,16 @@ class TenderCard extends StatelessWidget {
     return (fg: p.inkDim, bg: p.surface2, border: p.border);
   }
 
+  int _calendarDaysUntil(DateTime date) {
+    // date приходит из API как UTC (DateTime.parse ISO с Z) — сравниваем в локальном
+    // календаре пользователя, иначе восточные пояса/вечерний UTC дают off-by-one.
+    final local = date.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(local.year, local.month, local.day);
+    return target.difference(today).inDays;
+  }
+
   String _formatPrice(double? price) {
     if (price == null) return '—';
     final str = price.toStringAsFixed(0);
@@ -73,15 +86,17 @@ class TenderCard extends StatelessWidget {
 
   String _formatDate(DateTime? date) {
     if (date == null) return '—';
-    return '${date.day.toString().padLeft(2, '0')}.'
-        '${date.month.toString().padLeft(2, '0')}';
+    final d = date.toLocal();
+    return '${d.day.toString().padLeft(2, '0')}.'
+        '${d.month.toString().padLeft(2, '0')}';
   }
 
   String _deadlineLabel(DateTime? d) {
     if (d == null) return '—';
-    final days = d.difference(DateTime.now()).inDays;
+    final days = _calendarDaysUntil(d);
     final base = 'До ${_formatDate(d)}';
-    if (days <= 0) return '$base · сегодня';
+    if (days < 0) return '$base · истёк';
+    if (days == 0) return '$base · сегодня';
     if (days <= 10) return '$base · $days дн';
     return base;
   }
@@ -94,10 +109,12 @@ class TenderCard extends StatelessWidget {
     final deadline = tender.tenderProcedure?.applicationDeadline;
     final customer = tender.customer?.organization;
 
-    // Балл показываем только при готовом анализе (preliminary/done). pending/
-    // skipped/failed/null → «—», а не дефолтный «0».
-    final hasScore = score != null && score.hasAnalysis;
-    final scoreColors = _scoreColors(p, hasScore ? score.profitability : null);
+    // Metacritic-квадрат: effective OverallScore (бэк уже подменил по тарифу:
+    // Free — tender-only, Pro — customer-aware ?? tender-only). null → «—».
+    // Предварительная оценка (без заказчика) помечается warning-иконкой.
+    final displayedScore = score?.overallScore;
+    final showScoreWarning = score != null && score.isOverallScorePreliminary;
+    final scoreColors = _scoreColors(p, displayedScore);
     final deadlineColors = _deadlineColors(p, deadline);
 
     return Container(
@@ -136,40 +153,56 @@ class TenderCard extends StatelessWidget {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            color: scoreColors.bg,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: scoreColors.border),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                hasScore ? '${score.profitability ?? '—'}' : '—',
-                                style: TextStyle(
-                                  fontFamily: 'Manrope',
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: scoreColors.fg,
-                                  height: 1,
+                        Stack(
+                          children: [
+                            Container(
+                              width: 46,
+                              height: 46,
+                              decoration: BoxDecoration(
+                                color: scoreColors.bg,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: scoreColors.border),
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    displayedScore?.toString() ?? '—',
+                                    style: TextStyle(
+                                      fontFamily: 'Manrope',
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: scoreColors.fg,
+                                      height: 1,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'БАЛЛ',
+                                    style: TextStyle(
+                                      fontFamily: 'Manrope',
+                                      fontSize: 8,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.5,
+                                      color: scoreColors.fg.withValues(
+                                        alpha: 0.85,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (showScoreWarning)
+                              Positioned(
+                                top: 3,
+                                right: 3,
+                                child: Icon(
+                                  Icons.priority_high_rounded,
+                                  size: 11,
+                                  color: p.orange,
                                 ),
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'БАЛЛ',
-                                style: TextStyle(
-                                  fontFamily: 'Manrope',
-                                  fontSize: 8,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.5,
-                                  color: scoreColors.fg.withValues(alpha: 0.85),
-                                ),
-                              ),
-                            ],
-                          ),
+                          ],
                         ),
                         const SizedBox(width: 12),
                         Expanded(

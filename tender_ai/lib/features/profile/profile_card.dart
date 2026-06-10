@@ -32,20 +32,15 @@ class _ProfileCardState extends State<ProfileCard> {
   @override
   void initState() {
     super.initState();
-    _notificationsEnabled = widget.hasActivePro
-        ? widget.searchProfile.notificationsEnabled
-        : false;
+    _notificationsEnabled = widget.searchProfile.notificationsEnabled;
   }
 
   @override
   void didUpdateWidget(covariant ProfileCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.hasActivePro != widget.hasActivePro ||
-        oldWidget.searchProfile.notificationsEnabled !=
+    if (oldWidget.searchProfile.notificationsEnabled !=
             widget.searchProfile.notificationsEnabled) {
-      _notificationsEnabled = widget.hasActivePro
-          ? widget.searchProfile.notificationsEnabled
-          : false;
+      _notificationsEnabled = widget.searchProfile.notificationsEnabled;
     }
   }
 
@@ -58,45 +53,32 @@ class _ProfileCardState extends State<ProfileCard> {
 
   Future<void> _toggleNotifications(bool value) async {
     if (_saving) return;
-    if (value && !widget.hasActivePro) {
-      _showProSnack();
-      return;
-    }
     setState(() {
       _notificationsEnabled = value;
       _saving = true;
     });
-    final updated = await widget.searchService
+    final result = await widget.searchService
         .updateProfile(widget.searchProfile.id!, {
           'name': widget.searchProfile.name,
           'parsedParams': widget.searchProfile.parsedParams,
           'notificationsEnabled': value,
         });
     if (!mounted) return;
-    if (updated == null) {
+    if (result.profile == null) {
       setState(() {
         _notificationsEnabled = !value;
         _saving = false;
       });
       ScaffoldMessenger.of(context).showAppSnackBar(
-        const SnackBar(
-          content: Text('Не удалось изменить уведомления'),
-          duration: Duration(seconds: 2),
+        SnackBar(
+          content: Text(result.error ?? 'Не удалось изменить уведомления'),
+          duration: const Duration(seconds: 2),
         ),
       );
     } else {
       setState(() => _saving = false);
       widget.onNotificationsChanged?.call(value);
     }
-  }
-
-  void _showProSnack() {
-    ScaffoldMessenger.of(context).showAppSnackBar(
-      const SnackBar(
-        content: Text('Уведомления доступны только для PRO-статуса.'),
-        duration: Duration(seconds: 2),
-      ),
-    );
   }
 
   void _confirmDelete() {
@@ -342,7 +324,7 @@ class _ProfileCardState extends State<ProfileCard> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    widget.hasActivePro ? 'Уведомления' : 'Уведомления · PRO',
+                    'Уведомления',
                     style: TextStyle(
                       fontFamily: 'Manrope',
                       fontSize: 13,
@@ -351,26 +333,19 @@ class _ProfileCardState extends State<ProfileCard> {
                     ),
                   ),
                 ),
-                if (widget.hasActivePro)
-                  Switch(
-                    value: _notificationsEnabled,
-                    onChanged: _saving ? null : _toggleNotifications,
-                    activeThumbColor: Colors.white,
-                    activeTrackColor: p.accent,
-                    inactiveThumbColor: p.inkMute,
-                    inactiveTrackColor: p.surface2,
-                    trackOutlineColor: WidgetStateProperty.resolveWith(
-                      (states) => states.contains(WidgetState.selected)
-                          ? p.accent
-                          : p.border,
-                    ),
-                  )
-                else
-                  IconButton(
-                    tooltip: 'PRO-статус',
-                    onPressed: _showProSnack,
-                    icon: Icon(Icons.lock_rounded, color: p.gold, size: 19),
+                Switch(
+                  value: _notificationsEnabled,
+                  onChanged: _saving ? null : _toggleNotifications,
+                  activeThumbColor: Colors.white,
+                  activeTrackColor: p.accent,
+                  inactiveThumbColor: p.inkMute,
+                  inactiveTrackColor: p.surface2,
+                  trackOutlineColor: WidgetStateProperty.resolveWith(
+                    (states) => states.contains(WidgetState.selected)
+                        ? p.accent
+                        : p.border,
                   ),
+                ),
               ],
             ),
           ),

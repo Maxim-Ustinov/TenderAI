@@ -35,11 +35,9 @@ public class TenderController : ControllerBase
         var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         var result = _tenderService.GetTendersForUser(userId, profileId, page, pageSize, sort);
         var user = _userRepository.GetById(userId);
-        if (!PlanLimits.HasActivePro(user))
-        {
-            foreach (var tender in result.Items)
-                StripDeepAnalysis(tender);
-        }
+        var hasActivePro = PlanLimits.HasActivePro(user);
+        foreach (var tender in result.Items)
+            TenderScorePresenter.Apply(tender.TenderScore, hasActivePro);
         return Ok(result);
     }
 
@@ -50,8 +48,7 @@ public class TenderController : ControllerBase
         var tender = _tenderService.GetById(id);
         if (tender == null) return NotFound();
         var user = _userRepository.GetById(userId);
-        if (!PlanLimits.HasActivePro(user))
-            StripDeepAnalysis(tender);
+        TenderScorePresenter.Apply(tender.TenderScore, PlanLimits.HasActivePro(user));
         return Ok(tender);
     }
 
@@ -80,27 +77,5 @@ public class TenderController : ControllerBase
 
         BackgroundJob.Enqueue<DeepAnalysisJob>(j => j.Run(id, true));
         return Accepted(new { status = "enqueued", tenderId = id });
-    }
-
-    private static void StripDeepAnalysis(Tender tender)
-    {
-        var score = tender.TenderScore;
-        if (score == null) return;
-
-        var hasFreeScore = score.DeepStatus == "preliminary"
-            || score.DeepStatus == "done";
-
-        score.OverallScore = null;
-        score.ScoreBreakdown = null;
-        score.Summary = null;
-        score.TechnicalRequirements = null;
-        score.Risks = null;
-        score.RequirementsForBidder = null;
-        score.Recommendation = null;
-        score.Confidence = null;
-        score.DeepAnalyzedAt = null;
-        score.DeepStatus = hasFreeScore ? "preliminary" : null;
-        score.AttachmentsFingerprint = null;
-        score.TokensUsed = null;
     }
 }

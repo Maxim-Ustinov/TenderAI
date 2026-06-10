@@ -161,6 +161,22 @@ namespace TenderAI.Core.Services
                 ["80+"] = q.Count(t => t.TenderScore != null && t.TenderScore.Competition >= 80),
             };
 
+            var scoreReadiness = new Dictionary<string, int>
+            {
+                ["none"] = q.Count(t => t.TenderScore == null
+                    || (t.TenderScore.TenderOnlyOverallScore == null
+                        && t.TenderScore.CustomerAwareOverallScore == null
+                        && t.TenderScore.OverallScore == null)),
+                ["preliminary"] = q.Count(t => t.TenderScore != null
+                    && t.TenderScore.DeepStatus != "done"
+                    && t.TenderScore.CustomerAwareOverallScore == null
+                    && (t.TenderScore.TenderOnlyOverallScore != null
+                        || (t.TenderScore.DeepStatus == "preliminary" && t.TenderScore.OverallScore != null))),
+                ["complete"] = q.Count(t => t.TenderScore != null
+                    && (t.TenderScore.CustomerAwareOverallScore != null
+                        || (t.TenderScore.DeepStatus == "done" && t.TenderScore.OverallScore != null))),
+            };
+
             var titles = q
                 .Where(t => t.Title != null)
                 .Select(t => t.Title!)
@@ -180,6 +196,7 @@ namespace TenderAI.Core.Services
                 PriceMedian = priceMedian,
                 ProfitabilityBuckets = profitabilityBuckets,
                 CompetitionBuckets = competitionBuckets,
+                ScoreReadiness = scoreReadiness,
                 TopKeywords = topKeywords,
                 GeneratedAt = DateTime.UtcNow,
             };
@@ -237,6 +254,31 @@ namespace TenderAI.Core.Services
             if (p.MaxCompetition.HasValue)
                 query = query.Where(t => t.TenderScore != null && t.TenderScore.Competition <= p.MaxCompetition.Value);
 
+            var scoreReadiness = NormalizeScoreReadiness(p.ScoreReadiness);
+            if (scoreReadiness.Count > 0)
+            {
+                var includeNone = scoreReadiness.Contains("none");
+                var includePreliminary = scoreReadiness.Contains("preliminary");
+                var includeComplete = scoreReadiness.Contains("complete");
+
+                query = query.Where(t =>
+                    (includeNone
+                        && (t.TenderScore == null
+                            || (t.TenderScore.TenderOnlyOverallScore == null
+                                && t.TenderScore.CustomerAwareOverallScore == null
+                                && t.TenderScore.OverallScore == null)))
+                    || (includePreliminary
+                        && t.TenderScore != null
+                        && t.TenderScore.DeepStatus != "done"
+                        && t.TenderScore.CustomerAwareOverallScore == null
+                        && (t.TenderScore.TenderOnlyOverallScore != null
+                            || (t.TenderScore.DeepStatus == "preliminary" && t.TenderScore.OverallScore != null)))
+                    || (includeComplete
+                        && t.TenderScore != null
+                        && (t.TenderScore.CustomerAwareOverallScore != null
+                            || (t.TenderScore.DeepStatus == "done" && t.TenderScore.OverallScore != null))));
+            }
+
             if (p.PriceFrom.HasValue)
                 query = query.Where(t => t.ContractPrice != null && t.ContractPrice.StartPrice >= p.PriceFrom.Value);
 
@@ -244,6 +286,35 @@ namespace TenderAI.Core.Services
                 query = query.Where(t => t.ContractPrice != null && t.ContractPrice.StartPrice <= p.PriceTo.Value);
 
             return query;
+        }
+
+        private static HashSet<string> NormalizeScoreReadiness(IEnumerable<string>? values)
+        {
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var raw in values ?? Enumerable.Empty<string>())
+            {
+                var value = raw.Trim().ToLowerInvariant().Replace("-", "").Replace("_", "");
+                switch (value)
+                {
+                    case "none":
+                    case "noscore":
+                    case "unscored":
+                        result.Add("none");
+                        break;
+                    case "preliminary":
+                    case "prelim":
+                    case "partial":
+                        result.Add("preliminary");
+                        break;
+                    case "complete":
+                    case "full":
+                    case "final":
+                    case "done":
+                        result.Add("complete");
+                        break;
+                }
+            }
+            return result;
         }
 
         public static IOrderedQueryable<Tender> ApplySort(IQueryable<Tender> query, TenderFeedSort sort)
@@ -266,12 +337,18 @@ namespace TenderAI.Core.Services
                     .OrderBy(t => t.TenderProcedure == null || t.TenderProcedure.ApplicationDeadline == null)
                     .ThenByDescending(t => t.TenderProcedure == null ? null : t.TenderProcedure.ApplicationDeadline)),
 
+                // Ранжируем только тендеры с РЕАЛЬНЫМ free-score (DeepStatus preliminary/done).
+                // У skipped/failed/pending остаётся placeholder Profitability/Competition
+                // (старый scoring = 70) — их вниз, как и тендеры без score: иначе они всплывают
+                // наверх с «— БАЛЛ» на фронте (там hasAnalysis = preliminary/done).
                 TenderFeedSort.ProfitabilityDesc => ThenByNewest(query
-                    .OrderBy(t => t.TenderScore == null)
+                    .OrderBy(t => t.TenderScore == null
+                        || (t.TenderScore.DeepStatus != "preliminary" && t.TenderScore.DeepStatus != "done"))
                     .ThenByDescending(t => t.TenderScore == null ? null : (int?)t.TenderScore.Profitability)),
 
                 TenderFeedSort.CompetitionAsc => ThenByNewest(query
-                    .OrderBy(t => t.TenderScore == null)
+                    .OrderBy(t => t.TenderScore == null
+                        || (t.TenderScore.DeepStatus != "preliminary" && t.TenderScore.DeepStatus != "done"))
                     .ThenBy(t => t.TenderScore == null ? null : (int?)t.TenderScore.Competition)),
 
                 _ => OrderByNewest(query)

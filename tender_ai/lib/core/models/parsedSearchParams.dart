@@ -3,20 +3,24 @@ class ParsedSearchParams {
   List<String>? regionCodes;
   List<String>? stage;
   List<String>? lawType;
+  List<String>? scoreReadiness;
   int? minProfitability;
   int? maxCompetition;
   double? priceFrom;
   double? priceTo;
+  String? sort;
 
   ParsedSearchParams({
     this.keywords,
     this.regionCodes,
     this.stage,
     this.lawType,
+    this.scoreReadiness,
     this.minProfitability,
     this.maxCompetition,
     this.priceFrom,
     this.priceTo,
+    this.sort,
   });
 
   factory ParsedSearchParams.fromJson(Map<String, dynamic> json) {
@@ -33,10 +37,14 @@ class ParsedSearchParams {
       lawType: json['lawType'] != null
           ? List<String>.from(json['lawType'])
           : <String>[],
+      scoreReadiness: json['scoreReadiness'] != null
+          ? List<String>.from(json['scoreReadiness'])
+          : <String>[],
       minProfitability: (json['minProfitability'] as num?)?.toInt(),
       maxCompetition: (json['maxCompetition'] as num?)?.toInt(),
       priceFrom: (json['priceFrom'] as num?)?.toDouble(),
       priceTo: (json['priceTo'] as num?)?.toDouble(),
+      sort: json['sort'] as String?,
     );
   }
 
@@ -46,10 +54,12 @@ class ParsedSearchParams {
       'regionCodes': regionCodes ?? <String>[],
       'stage': stage ?? <String>[],
       'lawType': lawType ?? <String>[],
+      'scoreReadiness': scoreReadiness ?? <String>[],
       'minProfitability': minProfitability,
       'maxCompetition': maxCompetition,
       'priceFrom': priceFrom,
       'priceTo': priceTo,
+      'sort': sort,
     };
   }
 
@@ -58,6 +68,7 @@ class ParsedSearchParams {
       (regionCodes?.isEmpty ?? true) &&
       (stage?.isEmpty ?? true) &&
       (lawType?.isEmpty ?? true) &&
+      (scoreReadiness?.isEmpty ?? true) &&
       minProfitability == null &&
       maxCompetition == null &&
       priceFrom == null &&

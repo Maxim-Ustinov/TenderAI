@@ -4,6 +4,7 @@ using TenderAI.Core.Entities;
 using TenderAI.Core.Services;
 using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
+using TenderAI.Infrastructure.Jobs;
 using TenderAI.Infrastructure.Services;
 
 var tests = new (string Name, Action Run)[]
@@ -19,6 +20,12 @@ var tests = new (string Name, Action Run)[]
     ("customer organization links: agencyId and organizationCode", HtmlParserFixtureTests.ExtractOrganizationLinksSupportsBothUrlShapes),
     ("customer organization info: clean fields from section card", HtmlParserFixtureTests.ParseInfoPageExtractsCleanSectionFields),
     ("customer organization search: empty vs degraded detection", HtmlParserFixtureTests.OrganizationSearchEmptyVsDegraded),
+    ("feed sort: ranks only real free-score (not placeholder)", HtmlParserFixtureTests.FeedSortRanksOnlyRealScore),
+    ("score presenter: free sees tender-only score with warning state", HtmlParserFixtureTests.PresenterFreeDoneReturnsTenderOnlyWithWarning),
+    ("score presenter: pro preliminary falls back to tender-only", HtmlParserFixtureTests.PresenterProPreliminaryReturnsTenderOnly),
+    ("score presenter: pro done returns customer-aware", HtmlParserFixtureTests.PresenterProDoneReturnsCustomerAware),
+    ("score presenter: free legacy overall falls back to preliminary", HtmlParserFixtureTests.PresenterFreeLegacyOverallFallsBackToPreliminary),
+    ("score presenter: pro legacy done keeps overall", HtmlParserFixtureTests.PresenterProLegacyDoneKeepsOverall),
     ("customer organization parser: split combined INN/KPP text", HtmlParserFixtureTests.CustomerOrganizationParserSplitsCombinedInnKpp),
     ("parse coverage: tender flags", HtmlParserFixtureTests.ParseCoverageDetectsFilledFields),
     ("44-ФЗ contracts list: parse cards", Contracts44ListFixtureTests.ParseSearchPage_ExtractsCards),
@@ -45,6 +52,7 @@ var tests = new (string Name, Action Run)[]
     ("stats calculator: 44+223 combined into one aggregate", CustomerStatsCalculatorTests.Mix_44_And_223_Combined),
     ("tender feed sort: newest uses createdAt tie-breaker", TenderFeedSortTests.Newest_UsesCreatedAtTieBreaker),
     ("tender feed sort: price asc keeps missing prices last", TenderFeedSortTests.PriceAsc_MissingPricesLast),
+    ("tender feed filters: score readiness states", TenderFeedSortTests.ScoreReadiness_FiltersThreeStates),
     ("procurement method classifier: common methods", ProcurementMethodClassifierTests.CommonMethods),
     ("advanced stats calculator: empty contracts returns empty snapshot", CustomerAdvancedStatsCalculatorTests.Empty_ReturnsEmptySnapshot),
     ("advanced stats calculator: completeness and monthly breakdowns", CustomerAdvancedStatsCalculatorTests.CompletenessAndBreakdowns),
@@ -67,6 +75,9 @@ var tests = new (string Name, Action Run)[]
     ("deep analysis aggregator: customer reliability from stats", DeepAnalysisAggregatorTests.CustomerReliability_UsesStatsScore),
     ("deep analysis aggregator: zero-contract stats are neutral", DeepAnalysisAggregatorTests.ZeroContractsStats_AreNeutral),
     ("deep analysis aggregator: no stats keeps gpt component", DeepAnalysisAggregatorTests.NoStats_KeepsGptComponent),
+    ("deep analysis eligibility: expired deadline is inactive", DeepAnalysisEligibilityTests.ExpiredDeadline_IsInactive),
+    ("deep analysis eligibility: future deadline is active", DeepAnalysisEligibilityTests.FutureDeadline_IsActive),
+    ("deep analysis eligibility: unknown deadline requires application stage", DeepAnalysisEligibilityTests.UnknownDeadline_RequiresApplicationStage),
     ("protocol participants: bid-list extracts counts", ProtocolParticipantsParserTests.BidList_ExtractsCounts),
     ("protocol participants: inconsistent summary warns", ProtocolParticipantsParserTests.BidList_InconsistentSummary_Warns),
     ("protocol participants: missing summary is structural fail", ProtocolParticipantsParserTests.BidList_MissingSummary_IsStructuralFail),
@@ -387,6 +398,148 @@ internal static class HtmlParserFixtureTests
         Check.True(
             !parser.IsEmptyResults("""<html><body><div class="error">502 Bad Gateway</div></body></html>"""),
             "degraded page = not empty");
+    }
+
+    public static void FeedSortRanksOnlyRealScore()
+    {
+        // skipped/failed/pending несут placeholder Profitability/Competition (старый
+        // scoring = 70) — в Профит/Конкуренция-сортировках они НЕ должны опережать
+        // реальные free-score (preliminary/done), иначе всплывают наверх с «— БАЛЛ».
+        static Tender Make(string? status, int profit, int comp) => new()
+        {
+            Id = Guid.NewGuid(),
+            ExternalId = Guid.NewGuid().ToString(),
+            Title = "t",
+            PublishedAt = new DateTime(2026, 6, 6, 0, 0, 0, DateTimeKind.Utc),
+            CreatedAt = DateTime.UtcNow,
+            TenderScore = status == null ? null : new TenderScore
+            {
+                Id = Guid.NewGuid(),
+                DeepStatus = status,
+                Profitability = profit,
+                Competition = comp,
+            },
+        };
+
+        var done50 = Make("done", 50, 40);
+        var skipped70 = Make("skipped", 70, 10);   // placeholder: выше профит, ниже конкуренция
+        var prelim60 = Make("preliminary", 60, 30);
+        var noScore = Make(null, 0, 0);
+        var list = new[] { skipped70, done50, prelim60, noScore }.AsQueryable();
+
+        var byProfit = TenderService.ApplySort(list, TenderFeedSort.ProfitabilityDesc).ToList();
+        Check.True(byProfit.IndexOf(prelim60) < byProfit.IndexOf(done50), "profit: real 60 before real 50");
+        Check.True(byProfit.IndexOf(done50) < byProfit.IndexOf(skipped70), "profit: real 50 ABOVE placeholder 70");
+
+        var byComp = TenderService.ApplySort(list, TenderFeedSort.CompetitionAsc).ToList();
+        Check.True(byComp.IndexOf(prelim60) < byComp.IndexOf(skipped70), "comp: real ABOVE placeholder");
+        Check.True(byComp.IndexOf(done50) < byComp.IndexOf(skipped70), "comp: real ABOVE placeholder 2");
+    }
+
+    // §5 two-stage: Free всегда видит только состояние-1 (tender-only) с вечным
+    // preliminary — даже когда customer-aware итог уже готов в БД.
+    public static void PresenterFreeDoneReturnsTenderOnlyWithWarning()
+    {
+        var score = new TenderScore
+        {
+            Id = Guid.NewGuid(),
+            TenderOnlyOverallScore = 82,
+            CustomerAwareOverallScore = 61,
+            OverallScore = 61,
+            DeepStatus = "done",
+            Summary = "pro summary",
+            Risks = "[]",
+            Recommendation = "participate",
+            Confidence = 90,
+            TokensUsed = 1234,
+            CustomerContextAppliedAt = DateTime.UtcNow,
+        };
+
+        TenderScorePresenter.Apply(score, hasActivePro: false);
+
+        Check.True(score.OverallScore == 82, "free: overall = tenderOnly");
+        Check.True(score.CustomerAwareOverallScore == null, "free: customerAware stripped");
+        Check.True(score.TenderOnlyOverallScore == 82, "free: tenderOnly kept");
+        Check.True(score.DeepStatus == "preliminary", "free: status forced to preliminary");
+        Check.True(score.Summary == null && score.Risks == null && score.Recommendation == null,
+            "free: deep fields stripped");
+        Check.True(score.Confidence == null && score.TokensUsed == null
+            && score.CustomerContextAppliedAt == null, "free: meta fields stripped");
+    }
+
+    public static void PresenterProPreliminaryReturnsTenderOnly()
+    {
+        var score = new TenderScore
+        {
+            Id = Guid.NewGuid(),
+            TenderOnlyOverallScore = 82,
+            CustomerAwareOverallScore = null,
+            OverallScore = 82,
+            DeepStatus = "preliminary",
+            Summary = "summary",
+        };
+
+        TenderScorePresenter.Apply(score, hasActivePro: true);
+
+        Check.True(score.OverallScore == 82, "pro prelim: overall = tenderOnly");
+        Check.True(score.DeepStatus == "preliminary", "pro prelim: status preliminary");
+        Check.True(score.Summary == "summary", "pro prelim: deep fields kept");
+    }
+
+    public static void PresenterProDoneReturnsCustomerAware()
+    {
+        var score = new TenderScore
+        {
+            Id = Guid.NewGuid(),
+            TenderOnlyOverallScore = 82,
+            CustomerAwareOverallScore = 61,
+            OverallScore = 61,
+            DeepStatus = "done",
+            Summary = "summary",
+        };
+
+        TenderScorePresenter.Apply(score, hasActivePro: true);
+
+        Check.True(score.OverallScore == 61, "pro done: overall = customerAware");
+        Check.True(score.TenderOnlyOverallScore == 82, "pro done: tenderOnly intact");
+        Check.True(score.CustomerAwareOverallScore == 61, "pro done: customerAware intact");
+        Check.True(score.DeepStatus == "done", "pro done: status done");
+        Check.True(score.Summary == "summary", "pro done: deep fields kept");
+    }
+
+    public static void PresenterFreeLegacyOverallFallsBackToPreliminary()
+    {
+        var score = new TenderScore
+        {
+            Id = Guid.NewGuid(),
+            OverallScore = 74,
+            DeepStatus = "done",
+            Summary = "legacy summary",
+        };
+
+        TenderScorePresenter.Apply(score, hasActivePro: false);
+
+        Check.True(score.OverallScore == 74, "free legacy: overall kept");
+        Check.True(score.DeepStatus == "preliminary", "free legacy: status preliminary");
+        Check.True(score.CustomerAwareOverallScore == null, "free legacy: customer-aware stripped");
+        Check.True(score.Summary == null, "free legacy: deep fields stripped");
+    }
+
+    public static void PresenterProLegacyDoneKeepsOverall()
+    {
+        var score = new TenderScore
+        {
+            Id = Guid.NewGuid(),
+            OverallScore = 74,
+            DeepStatus = "done",
+            Summary = "legacy summary",
+        };
+
+        TenderScorePresenter.Apply(score, hasActivePro: true);
+
+        Check.True(score.OverallScore == 74, "pro legacy: overall kept");
+        Check.True(score.DeepStatus == "done", "pro legacy: status done");
+        Check.True(score.Summary == "legacy summary", "pro legacy: deep fields kept");
     }
 
     public static void CustomerOrganizationParserSplitsCombinedInnKpp()
@@ -1824,6 +1977,61 @@ internal static class TenderFeedSortTests
         Check.Equal(noPrice.Id, sorted[2].Id, "missing price last");
     }
 
+    public static void ScoreReadiness_FiltersThreeStates()
+    {
+        var published = new DateTime(2026, 06, 06, 0, 0, 0, DateTimeKind.Utc);
+        var noneNoScore = Tender("00000000-0000-0000-0000-000000000001", published, 1);
+        var noneSkipped = Tender("00000000-0000-0000-0000-000000000002", published, 2);
+        noneSkipped.TenderScore = new TenderScore { DeepStatus = "skipped", Profitability = 70, Competition = 70 };
+        var preliminary = Tender("00000000-0000-0000-0000-000000000003", published, 3);
+        preliminary.TenderScore = new TenderScore
+        {
+            DeepStatus = "preliminary",
+            OverallScore = 62,
+            TenderOnlyOverallScore = 62,
+            Profitability = 62,
+            Competition = 40
+        };
+        var complete = Tender("00000000-0000-0000-0000-000000000004", published, 4);
+        complete.TenderScore = new TenderScore
+        {
+            DeepStatus = "done",
+            OverallScore = 74,
+            TenderOnlyOverallScore = 62,
+            CustomerAwareOverallScore = 74,
+            Profitability = 62,
+            Competition = 40
+        };
+        var legacyComplete = Tender("00000000-0000-0000-0000-000000000005", published, 5);
+        legacyComplete.TenderScore = new TenderScore
+        {
+            DeepStatus = "done",
+            OverallScore = 80,
+            Profitability = 80,
+            Competition = 20
+        };
+
+        var list = new[] { noneNoScore, noneSkipped, preliminary, complete, legacyComplete }.AsQueryable();
+
+        var none = TenderAI.Core.Services.TenderService
+            .ApplyFilters(list, new ParsedSearchParams { ScoreReadiness = ["none"] })
+            .Select(t => t.Id)
+            .ToHashSet();
+        Check.True(none.SetEquals([noneNoScore.Id, noneSkipped.Id]), "none readiness");
+
+        var prelim = TenderAI.Core.Services.TenderService
+            .ApplyFilters(list, new ParsedSearchParams { ScoreReadiness = ["preliminary"] })
+            .Select(t => t.Id)
+            .ToHashSet();
+        Check.True(prelim.SetEquals([preliminary.Id]), "preliminary readiness");
+
+        var full = TenderAI.Core.Services.TenderService
+            .ApplyFilters(list, new ParsedSearchParams { ScoreReadiness = ["complete"] })
+            .Select(t => t.Id)
+            .ToHashSet();
+        Check.True(full.SetEquals([complete.Id, legacyComplete.Id]), "complete readiness");
+    }
+
     private static Tender Tender(
         string id,
         DateTime publishedAt,
@@ -1925,6 +2133,57 @@ internal static class DeepAnalysisAggregatorTests
                     }
                 }
             }
+        };
+    }
+}
+
+internal static class DeepAnalysisEligibilityTests
+{
+    private static readonly DateTime Now = new(2026, 6, 10, 12, 0, 0, DateTimeKind.Utc);
+
+    public static void ExpiredDeadline_IsInactive()
+    {
+        var tender = NewTender("Подача заявок", Now.AddMinutes(-1));
+
+        Check.True(!DeepAnalysisEligibility.IsActiveForDeepAnalysis(tender, Now),
+            "expired deadline is inactive");
+    }
+
+    public static void FutureDeadline_IsActive()
+    {
+        var tender = NewTender("Подача заявок", Now.AddHours(1));
+
+        Check.True(DeepAnalysisEligibility.IsActiveForDeepAnalysis(tender, Now),
+            "future deadline is active");
+    }
+
+    public static void UnknownDeadline_RequiresApplicationStage()
+    {
+        Check.True(
+            DeepAnalysisEligibility.IsActiveForDeepAnalysis(NewTender("ПодачаЗаявок", null), Now),
+            "unknown deadline with application stage is active");
+        Check.True(
+            !DeepAnalysisEligibility.IsActiveForDeepAnalysis(NewTender("Работа комиссии", null), Now),
+            "unknown deadline with commission stage is inactive");
+        Check.True(
+            !DeepAnalysisEligibility.IsActiveForDeepAnalysis(NewTender("Подведение итогов", null), Now),
+            "unknown deadline with results stage is inactive");
+        Check.True(
+            !DeepAnalysisEligibility.IsActiveForDeepAnalysis(NewTender("Закупка завершена", null), Now),
+            "unknown deadline with completed stage is inactive");
+    }
+
+    private static Tender NewTender(string? stage, DateTime? deadline)
+    {
+        return new Tender
+        {
+            Id = Guid.NewGuid(),
+            ExternalId = Guid.NewGuid().ToString(),
+            Title = "test",
+            Stage = stage,
+            TenderProcedure = deadline.HasValue
+                ? new TenderProcedure { ApplicationDeadline = deadline }
+                : null
         };
     }
 }

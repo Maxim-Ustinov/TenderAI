@@ -28,10 +28,48 @@ namespace TenderAI.Infrastructure.Jobs
                 .Include(p => p.User)
                 .Where(p => p.IsActive == true
                 && p.NotificationsEnabled == true
-                && p.User != null
-                && p.User.IsPro
-                && (p.User.ProExpiresAt == null || p.User.ProExpiresAt > DateTime.UtcNow))
+                && p.User != null)
                 .ToListAsync();
+
+            var disabledExtras = 0;
+            activeProfiles = activeProfiles
+                .GroupBy(p => p.UserId)
+                .SelectMany(g =>
+                {
+                    var user = g.First().User;
+                    var isPro = user?.IsPro == true
+                        && (user.ProExpiresAt == null || user.ProExpiresAt > DateTime.UtcNow);
+                    if (isPro) return g;
+
+                    // Free: уведомления доступны только по одному профилю. Это также
+                    // защищает кейс истёкшего Pro, у которого в БД осталось несколько
+                    // включённых профилей.
+                    var ordered = g
+                        .OrderByDescending(p => p.NotificationsEnabledAt ?? p.CreatedAt)
+                        .ThenBy(p => p.CreatedAt)
+                        .ToList();
+
+                    // Лишние включённые профили гасим в БД, а не только пропускаем:
+                    // иначе UI показывает N активных тумблеров, а пуши идут по одному
+                    // (downgrade Pro→Free или двойное включение наперегонки).
+                    foreach (var extra in ordered.Skip(1))
+                    {
+                        extra.NotificationsEnabled = false;
+                        disabledExtras++;
+                    }
+
+                    return ordered.Take(1);
+                })
+                .ToList();
+
+            if (disabledExtras > 0)
+            {
+                // Сохраняем сразу, не дожидаясь SaveChanges алертов: состояние должно
+                // выправиться, даже если тик дальше упадёт на парсинге/отправке.
+                await _db.SaveChangesAsync();
+                _logger.LogInformation(
+                    "Disabled {Count} extra notification profiles for non-Pro users", disabledExtras);
+            }
 
             if (!activeProfiles.Any())
             {

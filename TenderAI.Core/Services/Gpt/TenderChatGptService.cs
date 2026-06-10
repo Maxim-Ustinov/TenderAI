@@ -170,6 +170,8 @@ namespace TenderAI.Core.Services
                 sb.AppendLine($"- Profitability: {string.Join(", ", summary.ProfitabilityBuckets.Select(kv => $"{kv.Key}: {kv.Value}"))}");
             if (summary.CompetitionBuckets.Count > 0)
                 sb.AppendLine($"- Competition: {string.Join(", ", summary.CompetitionBuckets.Select(kv => $"{kv.Key}: {kv.Value}"))}");
+            if (summary.ScoreReadiness.Count > 0)
+                sb.AppendLine($"- Готовность оценки: {string.Join(", ", summary.ScoreReadiness.Select(kv => $"{kv.Key}: {kv.Value}"))}");
             if (summary.TopKeywords.Count > 0)
                 sb.AppendLine($"- Топ слов в заголовках: {string.Join(", ", summary.TopKeywords)}");
             sb.AppendLine();
@@ -207,10 +209,12 @@ namespace TenderAI.Core.Services
   "regions": ["Москва"],
   "stage": [],
   "lawType": [],
+  "scoreReadiness": [],
   "minProfitability": null,
   "maxCompetition": null,
   "priceFrom": null,
-  "priceTo": null
+  "priceTo": null,
+  "sort": null
 }
 
 ГЛОССАРИЙ ПОЛЕЙ:
@@ -222,9 +226,25 @@ namespace TenderAI.Core.Services
   только полные названия. Систему сама переведёт их в коды.
 - stage: ["ПодачаЗаявок"], ["РаботаКомиссии"], ["Завершён"]. Можно несколько.
 - lawType: ["44-ФЗ"] или ["223-ФЗ"] или оба.
+- scoreReadiness: готовность оценки тендера. Можно несколько:
+  ["none"] — без оценки;
+  ["preliminary"] — есть предварительная оценка только по тендеру;
+  ["complete"] — есть полная оценка с учётом заказчика.
+  Примеры: "только оценённые" → ["preliminary","complete"],
+  "только полностью оценённые" → ["complete"],
+  "без оценки" → ["none"].
 - minProfitability: 0..100 или null. Профит ≥ этого порога.
 - maxCompetition: 0..100 или null. Конкурентность ≤ этого порога.
 - priceFrom / priceTo: число рублей или null.
+- sort: быстрый фильтр/сортировка ленты или null. Допустимые значения:
+  "Newest", "PriceAsc", "PriceDesc", "DeadlineAsc", "DeadlineDesc",
+  "ProfitabilityDesc", "CompetitionAsc".
+  Примеры: "сначала дешёвые" → "PriceAsc",
+  "сначала дорогие" → "PriceDesc",
+  "ближайший дедлайн" → "DeadlineAsc",
+  "самые выгодные" → "ProfitabilityDesc",
+  "меньше конкуренции" → "CompetitionAsc",
+  "новые сверху" → "Newest".
 
 СИНОНИМЫ КЛЮЧЕВЫХ СЛОВ:
 Когда юзер пишет одно слово/тему, расширь его синонимами и положи в keywords массивом.
@@ -265,10 +285,48 @@ namespace TenderAI.Core.Services
                 RegionCodes = regionCodes.Distinct().ToList(),
                 Stage = f.Stage ?? new(),
                 LawType = f.LawType ?? new(),
+                ScoreReadiness = NormalizeScoreReadiness(f.ScoreReadiness),
                 MinProfitability = f.MinProfitability,
                 MaxCompetition = f.MaxCompetition,
                 PriceFrom = f.PriceFrom,
-                PriceTo = f.PriceTo
+                PriceTo = f.PriceTo,
+                Sort = NormalizeSort(f.Sort)
+            };
+        }
+
+        private static List<string> NormalizeScoreReadiness(IEnumerable<string>? values)
+        {
+            var result = new List<string>();
+            foreach (var raw in values ?? Enumerable.Empty<string>())
+            {
+                var value = raw.Trim().ToLowerInvariant().Replace("-", "").Replace("_", "");
+                var normalized = value switch
+                {
+                    "none" or "noscore" or "unscored" => "none",
+                    "preliminary" or "prelim" or "partial" => "preliminary",
+                    "complete" or "full" or "final" or "done" => "complete",
+                    _ => null
+                };
+                if (normalized != null && !result.Contains(normalized))
+                    result.Add(normalized);
+            }
+            return result;
+        }
+
+        private static string? NormalizeSort(string? sort)
+        {
+            if (string.IsNullOrWhiteSpace(sort)) return null;
+            var value = sort.Trim().ToLowerInvariant().Replace("-", "").Replace("_", "");
+            return value switch
+            {
+                "newest" => nameof(TenderFeedSort.Newest),
+                "priceasc" => nameof(TenderFeedSort.PriceAsc),
+                "pricedesc" => nameof(TenderFeedSort.PriceDesc),
+                "deadlineasc" => nameof(TenderFeedSort.DeadlineAsc),
+                "deadlinedesc" => nameof(TenderFeedSort.DeadlineDesc),
+                "profitabilitydesc" => nameof(TenderFeedSort.ProfitabilityDesc),
+                "competitionasc" => nameof(TenderFeedSort.CompetitionAsc),
+                _ => null
             };
         }
 
@@ -298,6 +356,8 @@ namespace TenderAI.Core.Services
                 lines.Add($"- законы: {string.Join(", ", p.LawType)}");
             if (p.Stage.Count > 0)
                 lines.Add($"- этапы: {string.Join(", ", p.Stage)}");
+            if (p.ScoreReadiness is { Count: > 0 })
+                lines.Add($"- готовность оценки: {string.Join(", ", p.ScoreReadiness)}");
             if (p.MinProfitability.HasValue)
                 lines.Add($"- minProfitability: {p.MinProfitability}");
             if (p.MaxCompetition.HasValue)
@@ -306,6 +366,8 @@ namespace TenderAI.Core.Services
                 lines.Add($"- цена от: {p.PriceFrom:N0} ₽");
             if (p.PriceTo.HasValue)
                 lines.Add($"- цена до: {p.PriceTo:N0} ₽");
+            if (!string.IsNullOrWhiteSpace(p.Sort))
+                lines.Add($"- сортировка: {p.Sort}");
 
             return lines.Count == 0 ? "пусто" : string.Join("\n", lines);
         }

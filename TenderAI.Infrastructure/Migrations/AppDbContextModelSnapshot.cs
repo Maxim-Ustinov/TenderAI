@@ -910,6 +910,9 @@ namespace TenderAI.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("CustomerAwareOverallScore")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("CustomerContextAppliedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -948,6 +951,9 @@ namespace TenderAI.Infrastructure.Migrations
 
                     b.Property<Guid>("TenderId")
                         .HasColumnType("uuid");
+
+                    b.Property<int?>("TenderOnlyOverallScore")
+                        .HasColumnType("integer");
 
                     b.Property<int?>("TokensUsed")
                         .HasColumnType("integer");

@@ -7,7 +7,11 @@ class TenderScore {
   String? description;
 
   // Глубокий анализ
-  int? overallScore;
+  int? overallScore; // effective: бэк уже подменил по тарифу (Free — tender-only)
+  // Двухступенчатый итог: состояние-1 (только тендер) / состояние-2 (с заказчиком).
+  // customerAwareOverallScore для Free всегда null — бэк срезает.
+  int? tenderOnlyOverallScore;
+  int? customerAwareOverallScore;
   String? recommendation; // "participate" | "skip" | "review"
   int? confidence;
   String? summary;
@@ -26,6 +30,8 @@ class TenderScore {
     this.competition,
     this.description,
     this.overallScore,
+    this.tenderOnlyOverallScore,
+    this.customerAwareOverallScore,
     this.recommendation,
     this.confidence,
     this.summary,
@@ -46,12 +52,24 @@ class TenderScore {
   // Полный анализ с учётом заказчика (состояние-2). false = предварительный.
   bool get isFinal => deepStatus == 'done';
 
+  bool get hasOverallScore => overallScore != null;
+
+  // Итог финальный: customer-aware оценка готова. Для Free бэк всегда срезает
+  // customerAwareOverallScore и шлёт deepStatus=preliminary — Free сюда не попадает.
+  bool get isOverallScoreFinal =>
+      deepStatus == 'done' && customerAwareOverallScore != null;
+
+  // Оценка есть, но предварительная (без заказчика) — показываем warning.
+  bool get isOverallScorePreliminary => hasOverallScore && !isOverallScoreFinal;
+
   factory TenderScore.fromJson(Map<String, dynamic> json) {
     return TenderScore(
       profitability: json['profitability'],
       competition: json['competition'],
       description: json['description'],
       overallScore: json['overallScore'],
+      tenderOnlyOverallScore: json['tenderOnlyOverallScore'],
+      customerAwareOverallScore: json['customerAwareOverallScore'],
       recommendation: json['recommendation'],
       confidence: json['confidence'],
       summary: json['summary'],

@@ -52,13 +52,13 @@ class TenderScreen extends StatelessWidget {
     if (d == null) {
       return (fg: p.inkDim, bg: p.surface2, border: p.border, badge: null);
     }
-    final days = d.difference(DateTime.now()).inDays;
+    final days = _calendarDaysUntil(d);
     if (days <= 3) {
       return (
         fg: p.red,
         bg: p.red.withValues(alpha: 0.14),
         border: p.red.withValues(alpha: 0.25),
-        badge: days <= 0 ? 'сегодня' : '$days дн',
+        badge: days < 0 ? 'истёк' : days == 0 ? 'сегодня' : '$days дн',
       );
     }
     if (days <= 10) {
@@ -70,6 +70,16 @@ class TenderScreen extends StatelessWidget {
       );
     }
     return (fg: p.inkDim, bg: p.surface2, border: p.border, badge: '$days дн');
+  }
+
+  int _calendarDaysUntil(DateTime date) {
+    // date из API — UTC; сравниваем в локальном календаре пользователя, иначе
+    // восточные пояса/вечерний UTC дают off-by-one в бейдже дедлайна.
+    final local = date.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(local.year, local.month, local.day);
+    return target.difference(today).inDays;
   }
 
   String? _regionLabel(Customer? customer) {
@@ -565,6 +575,19 @@ class TenderScreen extends StatelessWidget {
                     deadline: deadline,
                     deadlineColors: deadlineColors,
                   ),
+                  // §9 two-stage: предупреждение «оценка предварительная», пока
+                  // customer-aware итог не готов (Free — всегда: бэк шлёт preliminary).
+                  if (tender.tenderScore?.isOverallScorePreliminary == true)
+                    FutureBuilder<bool>(
+                      future: TokenStorage().getHasActivePro(),
+                      builder: (context, snapshot) {
+                        if (!snapshot.hasData) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: _PreliminaryScoreBanner(isPro: snapshot.data!),
+                        );
+                      },
+                    ),
                   const SizedBox(height: 10),
                   _AssuranceSummary(
                     bid: tender.bidAssurance,
@@ -1463,6 +1486,51 @@ class _CustomerBlock extends StatelessWidget {
   }
 }
 
+// Баннер «оценка предварительная» (§9 two-stage). Текст второй строки зависит
+// от тарифа: Pro ждёт статистику заказчика, Free упирается в PRO-гейт.
+class _PreliminaryScoreBanner extends StatelessWidget {
+  const _PreliminaryScoreBanner({required this.isPro});
+  final bool isPro;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final detail = isPro
+        ? 'Полная оценка будет доступна после завершения сбора и анализа '
+              'статистики заказчика.'
+        : 'Полный анализ тендера доступен только для PRO.';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+      decoration: BoxDecoration(
+        color: p.orange.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.orange.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber_rounded, size: 16, color: p.orange),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Внимание! Оценка тендера предварительная, так как основана '
+              'на неполных данных. $detail',
+              style: TextStyle(
+                fontFamily: 'Manrope',
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: p.ink,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PriceCard extends StatelessWidget {
   const _PriceCard({
     required this.price,
@@ -1474,6 +1542,15 @@ class _PriceCard extends StatelessWidget {
   final String currency;
   final DateTime? deadline;
   final ({Color fg, Color bg, Color border, String? badge}) deadlineColors;
+
+  // Дедлайн из API — UTC; показываем в локальном поясе, чтобы дата совпадала с
+  // бейджем (его _calendarDaysUntil тоже локальный) и не было off-by-one.
+  static String _fullDate(DateTime date) {
+    final d = date.toLocal();
+    return '${d.day.toString().padLeft(2, '0')}.'
+        '${d.month.toString().padLeft(2, '0')}.'
+        '${d.year}';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1569,9 +1646,7 @@ class _PriceCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 1),
                         Text(
-                          '${deadline!.day.toString().padLeft(2, '0')}.'
-                          '${deadline!.month.toString().padLeft(2, '0')}.'
-                          '${deadline!.year}',
+                          _fullDate(deadline!),
                           style: TextStyle(
                             fontFamily: 'Manrope',
                             fontSize: 14,

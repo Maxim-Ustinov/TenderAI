@@ -54,7 +54,8 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
-            var ageCutoff = DateTime.UtcNow.AddDays(-_maxTenderAgeDays);
+            var nowUtc = DateTime.UtcNow;
+            var ageCutoff = nowUtc.AddDays(-_maxTenderAgeDays);
 
             // Берём пары (TenderId, Url, текущий UpdatedAt) для готовых анализов.
             // Сортируем по DeepAnalyzedAt ASC — давно не проверяли смотрим первыми.
@@ -62,6 +63,7 @@ namespace TenderAI.Infrastructure.Jobs
                 .Where(s => s.DeepStatus == "done"
                             && s.Tender!.Url != null
                             && s.Tender.PublishedAt > ageCutoff)
+                .WhereTenderActiveForDeepAnalysis(nowUtc)
                 .OrderBy(s => s.DeepAnalyzedAt)
                 .Take(_batchSize)
                 .Select(s => new

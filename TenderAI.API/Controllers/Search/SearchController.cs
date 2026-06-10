@@ -95,6 +95,15 @@ public class SearchController : ControllerBase
                 limit = ex.Limit
             });
         }
+        catch (NotificationProfileLimitException ex)
+        {
+            return StatusCode(403, new
+            {
+                error = "notification_profile_limit",
+                message = ex.Message,
+                limit = ex.Limit
+            });
+        }
         if (updated == null) return NotFound();
         return Ok(updated);
     }

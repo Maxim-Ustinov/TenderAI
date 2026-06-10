@@ -35,6 +35,17 @@ namespace TenderAI.Core.Services
         public int Limit { get; }
     }
 
+    public class NotificationProfileLimitException : Exception
+    {
+        public NotificationProfileLimitException(int limit)
+            : base($"Уведомления в Free доступны только для {limit} профиля поиска.")
+        {
+            Limit = limit;
+        }
+
+        public int Limit { get; }
+    }
+
     public class SearchProfileService
     {
         private readonly ISearchRepository _searchRepository;
@@ -109,12 +120,21 @@ namespace TenderAI.Core.Services
                 EnforceRegionCodesLimit(profileDTO.ParsedParams, hasActivePro);
                 profile.ParsedParams = profileDTO.ParsedParams;
             }
-            // Уведомления трогаем ТОЛЬКО если поле пришло в DTO — иначе у PRO-юзера
-            // настройка сбрасывалась бы при любом редактировании профиля (смена
-            // имени/фильтров). Для Free принудительно false — это PRO-фича.
+            // Уведомления трогаем ТОЛЬКО если поле пришло в DTO — иначе настройка
+            // сбрасывалась бы при любом редактировании профиля (смена имени/фильтров).
+            // Free может включить уведомления на один профиль; Pro — на все профили.
             if (profileDTO.NotificationsEnabled.HasValue)
             {
-                var enabled = hasActivePro && profileDTO.NotificationsEnabled.Value;
+                var enabled = profileDTO.NotificationsEnabled.Value;
+                if (enabled && !hasActivePro && !profile.NotificationsEnabled)
+                {
+                    var hasOtherEnabledProfile = _searchRepository
+                        .GetByUserId(userId)
+                        .Any(p => p.Id != profile.Id && p.NotificationsEnabled);
+                    if (hasOtherEnabledProfile)
+                        throw new NotificationProfileLimitException(1);
+                }
+
                 // Отсечка флуда: при включении (false→true) запоминаем момент.
                 // NotificationJob шлёт только тендеры, опубликованные после него.
                 if (enabled && !profile.NotificationsEnabled)

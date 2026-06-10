@@ -15,7 +15,11 @@ namespace TenderAI.Core.Entities
 
         // Глубокий анализ (DeepAnalysisJob) — заполняется из скачанных документов.
         // Все поля nullable: null = глубокий анализ ещё не делали / невозможен.
-        public int? OverallScore { get; set; }            // Metacritic-style итог 0-100
+        public int? OverallScore { get; set; }            // Metacritic-style итог 0-100; effective/compat-поле: джобы пишут сюда актуальный итог, API подменяет по тарифу
+        // Двухступенчатый итог. Состояние-2 НЕ трогает TenderOnlyOverallScore,
+        // состояние-1 НЕ трогает CustomerAwareOverallScore.
+        public int? TenderOnlyOverallScore { get; set; }     // состояние-1: оценка только самого тендера, без заказчика. Видна Free и Pro
+        public int? CustomerAwareOverallScore { get; set; }  // состояние-2: оценка с учётом статистики заказчика. Только Pro
         public string? ScoreBreakdown { get; set; }       // JSON-объект с детализацией Profitability/Competition
         public string? Summary { get; set; }
         public string? TechnicalRequirements { get; set; }  // JSON-массив строк

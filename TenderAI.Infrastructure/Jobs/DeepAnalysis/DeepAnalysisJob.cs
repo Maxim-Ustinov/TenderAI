@@ -98,19 +98,11 @@ namespace TenderAI.Infrastructure.Jobs
                 return;
             }
 
-            // 1. Готовность HtmlParseJob (детальная страница распарсена). Сигнал —
-            //    есть Customer.Email. Свежий тендер без обогащения → бросаем,
-            //    Hangfire ретраит.
-            var publishedAt = tender.PublishedAt ?? DateTime.UtcNow;
-            var waitDeadline = publishedAt.AddHours(_readinessWaitHours);
-            if (string.IsNullOrEmpty(tender.Customer?.Email) && DateTime.UtcNow < waitDeadline)
-            {
-                throw new InvalidOperationException(
-                    $"Tender {tenderId} HTML not yet enriched (waiting for HtmlParseJob)");
-            }
+            var nowUtc = DateTime.UtcNow;
 
-            // 2. TenderScore раньше создавал ScoringJob; теперь его нет — создаём
-            //    здесь, состояние-1 заполнит поля.
+            // 1. TenderScore раньше создавал ScoringJob; теперь его нет — создаём
+            //    здесь, состояние-1 заполнит поля. Создаём до readiness-guard,
+            //    чтобы просроченные тендеры можно было пометить skipped без GPT.
             var score = tender.TenderScore;
             if (score == null)
             {
@@ -118,9 +110,36 @@ namespace TenderAI.Infrastructure.Jobs
                 {
                     Id = Guid.NewGuid(),
                     TenderId = tender.Id,
-                    CreatedAt = DateTime.UtcNow
+                    CreatedAt = nowUtc
                 };
                 _db.TenderScores.Add(score);
+            }
+
+            if (!DeepAnalysisEligibility.IsActiveForDeepAnalysis(tender, nowUtc))
+            {
+                if (score.DeepStatus is null or "pending" or "failed" or "failed_budget" or "waiting_customer_stats")
+                {
+                    score.DeepStatus = "skipped";
+                    await _db.SaveChangesAsync();
+                }
+
+                _log.LogInformation(
+                    "Tender {Id}: skipped deep analysis — deadline expired or stage is inactive ({Stage}, deadline={Deadline})",
+                    tenderId,
+                    tender.Stage,
+                    tender.TenderProcedure?.ApplicationDeadline);
+                return;
+            }
+
+            // 2. Готовность HtmlParseJob (детальная страница распарсена). Сигнал —
+            //    есть Customer.Email. Свежий тендер без обогащения → бросаем,
+            //    Hangfire ретраит.
+            var publishedAt = tender.PublishedAt ?? DateTime.UtcNow;
+            var waitDeadline = publishedAt.AddHours(_readinessWaitHours);
+            if (string.IsNullOrEmpty(tender.Customer?.Email) && nowUtc < waitDeadline)
+            {
+                throw new InvalidOperationException(
+                    $"Tender {tenderId} HTML not yet enriched (waiting for HtmlParseJob)");
             }
 
             // 3. Уже финал — без форса не трогаем.
@@ -223,7 +242,7 @@ namespace TenderAI.Infrastructure.Jobs
             var tk = SplitTokens(combined);
             await _usageTracker.RecordUsageAsync(tk.In, tk.Out);
 
-            ApplyDeepFields(score, combined); // Profitability/Competition не трогает
+            ApplyDeepFields(score, combined, customerAware: true); // Profitability/Competition не трогает
             score.TokensUsed = (score.TokensUsed ?? 0) + tk.Total;
             score.DeepStatus = "done";
             score.CustomerContextAppliedAt = DateTime.UtcNow;
@@ -411,11 +430,14 @@ namespace TenderAI.Infrastructure.Jobs
             score.Profitability = preliminary.Scores?.Profitability?.Total ?? score.Profitability;
             score.Competition = preliminary.Scores?.Competition?.Total ?? score.Competition;
             score.Description = preliminary.Description;
-            ApplyDeepFields(score, preliminary);
+            ApplyDeepFields(score, preliminary, customerAware: false);
             score.TokensUsed = t1.Total;
             score.DeepAnalyzedAt = DateTime.UtcNow;
             score.DeepStatus = "preliminary";
+            // Rerun (forceReanalyze): старый customer-aware итог строился от прежнего
+            // preliminary — он невалиден, сбрасываем вместе с маркером провенанса.
             score.CustomerContextAppliedAt = null;
+            score.CustomerAwareOverallScore = null;
             await _db.SaveChangesAsync();
 
             // ===== СОСТОЯНИЕ-2: учёт заказчика (PRO). Только при готовых числах + PRO. =====
@@ -442,7 +464,7 @@ namespace TenderAI.Infrastructure.Jobs
 
                     // PRO / customer-aware поля. Profitability/Competition НЕ трогаем —
                     // Free-балл остаётся customer-free.
-                    ApplyDeepFields(score, combinedAnalysis);
+                    ApplyDeepFields(score, combinedAnalysis, customerAware: true);
                     score.TokensUsed = (score.TokensUsed ?? 0) + t2.Total;
                     score.DeepStatus = "done";
                     score.CustomerContextAppliedAt = DateTime.UtcNow;
@@ -471,10 +493,17 @@ namespace TenderAI.Infrastructure.Jobs
 
         // Пишет в TenderScore «глубокие» поля из DTO. НЕ трогает Profitability/
         // Competition/Description — это Free-поля, заполняемые только состоянием-1.
-        private void ApplyDeepFields(TenderScore score, DeepAnalysisDTO a)
+        // customerAware: какому состоянию принадлежит итог. Каждое состояние пишет
+        // ТОЛЬКО свой stage-балл (поле другого состояния не трогает) + effective
+        // OverallScore — его API подменяет по тарифу.
+        private void ApplyDeepFields(TenderScore score, DeepAnalysisDTO a, bool customerAware)
         {
             score.Summary = a.Summary;
             score.OverallScore = a.OverallScore;
+            if (customerAware)
+                score.CustomerAwareOverallScore = a.OverallScore;
+            else
+                score.TenderOnlyOverallScore = a.OverallScore;
             score.Recommendation = a.Recommendation;
             score.Confidence = a.Confidence;
             score.ScoreBreakdown = a.Scores != null

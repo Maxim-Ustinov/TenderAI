@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:tender_ai/core/api/api_client.dart';
 import 'package:tender_ai/core/models/search_profile.dart';
 
@@ -41,16 +42,27 @@ class SearchService
       }
     }
 
-    Future<SearchProfile?> updateProfile(String id, Map<String, dynamic> body) async
+    Future<({SearchProfile? profile, String? error})> updateProfile(String id, Map<String, dynamic> body) async
     {
       try
       {
         final response = await apiClient.put('/api/search/$id', body);
-        return SearchProfile.fromJson(response.data);
+        return (profile: SearchProfile.fromJson(response.data), error: null);
+      }
+      on DioException catch(e)
+      {
+        // В лимитных 403 (notification_profile_limit, region_limit) бэк кладёт
+        // готовый русский текст в message; error там — машинный код, его не показываем.
+        final data = e.response?.data;
+        final message = data is Map ? data['message'] : null;
+        return (
+          profile: null,
+          error: message is String && message.isNotEmpty ? message : null,
+        );
       }
       catch(e)
       {
-        return null;
+        return (profile: null, error: null);
       }
     }
 }

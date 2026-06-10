@@ -33,6 +33,35 @@ class _TendersScreenState extends State<TendersScreen> {
   String? lastError;
   DateTime? lastUpdated;
   int _loadSeq = 0;
+  int _profileMutationSeq = 0;
+
+  // Stale-while-revalidate: показываем последние данные мгновенно, бэк догоняет
+  // фоном (тонкая полоска _isRevalidating вместо fullscreen-спиннера). Кеш — на
+  // сессию, в памяти; ключ profileId|sort.
+  final Map<String, _FeedSnapshot> _feedCache = {};
+  bool _isRevalidating = false;
+
+  String _cacheKey(String profileId, TenderFeedSort sort) =>
+      '$profileId|${sort.name}';
+
+  // Мгновенно поднимает на экран кеш текущих профиля+сортировки, если он есть.
+  bool _hydrateFromCache() {
+    final id = selectedProfile?.id;
+    if (id == null) return false;
+    final cached = _feedCache[_cacheKey(id, _sort)];
+    if (cached == null) return false;
+    tenders = List.of(cached.items);
+    totalCount = cached.total;
+    currentPage = cached.page;
+    isInitialLoading = false;
+    lastError = null;
+    return true;
+  }
+
+  // Фильтры профиля изменились — все его закешированные выборки устарели.
+  void _invalidateProfileCache(String profileId) {
+    _feedCache.removeWhere((key, _) => key.startsWith('$profileId|'));
+  }
 
   final ScrollController _scrollController = ScrollController();
   List<SearchProfile> profiles = [];
@@ -47,12 +76,18 @@ class _TendersScreenState extends State<TendersScreen> {
   Set<String> _selectedLawTypes = {};
   Set<String> _selectedStages = {};
   Set<String> _selectedRegions = {};
+  Set<String> _selectedScoreReadiness = {};
   int? _minProfitability;
   int? _maxCompetition;
   TenderFeedSort _sort = TenderFeedSort.newest;
   bool _showScrollTop = false;
 
   static const _stageOptions = ['ПодачаЗаявок', 'РаботаКомиссии', 'Завершён'];
+  static const _scoreReadinessLabels = {
+    'none': 'Без оценки',
+    'preliminary': 'Предварительная',
+    'complete': 'Полная',
+  };
   static const _sortOptions = [
     _SortOption(TenderFeedSort.newest, 'Новые', Icons.schedule_rounded),
     _SortOption(TenderFeedSort.priceAsc, 'По цене ↑', Icons.payments_outlined),
@@ -112,7 +147,15 @@ class _TendersScreenState extends State<TendersScreen> {
 
     profiles[idx].parsedParams = update.parsedParams;
     selectedProfile = profiles[idx];
-    if (mounted) setState(() {});
+    final nextSort = _sortFromParsedParams(update.parsedParams);
+    // Фильтры профиля сменились извне (чат) — кеш его выборок невалиден;
+    // текущий список остаётся видимым до прихода свежих данных.
+    _invalidateProfileCache(update.profileId);
+    if (mounted) {
+      setState(() {
+        if (nextSort != null) _sort = nextSort;
+      });
+    }
     _loadTenders();
   }
 
@@ -139,13 +182,28 @@ class _TendersScreenState extends State<TendersScreen> {
       return;
     }
     final profile = profiles.firstWhere((p) => p.id == id);
-    setState(() => selectedProfile = profile);
+    setState(() {
+      selectedProfile = profile;
+      // Недавно открывали этот профиль — мгновенно показываем его кеш; иначе
+      // лоадер в области списка (но не залипший список чужого профиля).
+      if (!_hydrateFromCache()) {
+        tenders = [];
+        totalCount = 0;
+        isInitialLoading = true;
+      }
+      _showScrollTop = false;
+    });
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
     _loadTenders();
   }
 
   Future<void> _loadTenders() async {
     if (selectedProfile == null) return;
     final seq = ++_loadSeq;
+    // Ключ фиксируем на момент старта запроса: поздний ответ после смены
+    // профиля/сортировки должен лечь в СВОЙ кеш, а не в чужой.
+    final cacheKey = _cacheKey(selectedProfile!.id!, _sort);
+    setState(() => _isRevalidating = true);
     try {
       final result = await tenderService.getTenders(
         profileId: selectedProfile!.id!,
@@ -153,40 +211,49 @@ class _TendersScreenState extends State<TendersScreen> {
         pageSize: 20,
         sort: _sort,
       );
-      if (!mounted || seq != _loadSeq) return;
+      if (!mounted) return;
+      _feedCache[cacheKey] = _FeedSnapshot(
+        items: List.of(result.items),
+        total: result.total,
+        page: 1,
+      );
+      // Юзер уже переключился: кеш пополнили, экран не трогаем.
+      if (seq != _loadSeq) return;
       setState(() {
         tenders = result.items;
         currentPage = 1;
         totalCount = result.total;
         isInitialLoading = false;
-        _showScrollTop = false;
+        _isRevalidating = false;
         lastUpdated = DateTime.now();
+        lastError = null;
       });
     } catch (e, st) {
       // ignore: avoid_print
       print('[tenders_screen] _loadTenders failed: $e\n$st');
-      if (mounted && seq == _loadSeq) {
-        setState(() {
-          isInitialLoading = false;
-          lastError = 'TENDERS: $e';
-        });
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        isInitialLoading = false;
+        _isRevalidating = false;
+        // Список на экране — не сносим его DEBUG-экраном, сообщаем снэком.
+        if (tenders.isEmpty) lastError = 'TENDERS: $e';
+      });
+      if (tenders.isNotEmpty) {
+        ScaffoldMessenger.of(context).showAppSnackBar(
+          const SnackBar(
+            content: Text('Не удалось обновить ленту'),
+            duration: Duration(seconds: 2),
+          ),
+        );
       }
     }
   }
 
   Future<void> _saveTender(Tender tender) async {
-    final ok = await savedService.save(tender.id);
-    if (!mounted) return;
+    // Optimistic: POST уходит сразу, снэк — не дожидаясь ответа; при отказе
+    // заменяем снэк ошибкой. «Отмена» дожидается save, чтобы delete не обогнал.
     // showAppSnackBar чистит очередь, чтобы быстрые сохранения не копили снэки.
-    if (!ok) {
-      ScaffoldMessenger.of(context).showAppSnackBar(
-        const SnackBar(
-          content: Text('Не удалось сохранить тендер'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-      return;
-    }
+    final saveFuture = savedService.save(tender.id);
     ScaffoldMessenger.of(context).showAppSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
@@ -214,8 +281,19 @@ class _TendersScreenState extends State<TendersScreen> {
         action: SnackBarAction(
           label: 'Отмена',
           textColor: context.pal.accent2,
-          onPressed: () async => savedService.delete(tender.id),
+          onPressed: () async {
+            if (await saveFuture) savedService.delete(tender.id);
+          },
         ),
+      ),
+    );
+
+    final ok = await saveFuture;
+    if (!mounted || ok) return;
+    ScaffoldMessenger.of(context).showAppSnackBar(
+      const SnackBar(
+        content: Text('Не удалось сохранить тендер'),
+        duration: Duration(seconds: 2),
       ),
     );
   }
@@ -225,22 +303,40 @@ class _TendersScreenState extends State<TendersScreen> {
     if (tenders.length >= totalCount) return;
     if (selectedProfile == null) return;
 
+    // Снимок seq: любой _loadTenders (смена профиля/сортировки/refresh) его
+    // инкрементит — поздняя страница чужой выборки не доклеится к новой ленте.
+    final seq = _loadSeq;
+    final cacheKey = _cacheKey(selectedProfile!.id!, _sort);
     setState(() => isLoadingMore = true);
 
     final nextPage = currentPage + 1;
-    final result = await tenderService.getTenders(
-      profileId: selectedProfile!.id!,
-      page: nextPage,
-      pageSize: 20,
-      sort: _sort,
-    );
-    if (!mounted) return;
-    setState(() {
-      tenders.addAll(result.items);
-      currentPage = nextPage;
-      totalCount = result.total;
-      isLoadingMore = false;
-    });
+    try {
+      final result = await tenderService.getTenders(
+        profileId: selectedProfile!.id!,
+        page: nextPage,
+        pageSize: 20,
+        sort: _sort,
+      );
+      if (!mounted) return;
+      if (seq != _loadSeq) {
+        setState(() => isLoadingMore = false);
+        return;
+      }
+      setState(() {
+        tenders.addAll(result.items);
+        currentPage = nextPage;
+        totalCount = result.total;
+        isLoadingMore = false;
+      });
+      _feedCache[cacheKey] = _FeedSnapshot(
+        items: List.of(tenders),
+        total: totalCount,
+        page: currentPage,
+      );
+    } catch (e) {
+      // Тихо: скролл к концу списка перезапустит подгрузку.
+      if (mounted) setState(() => isLoadingMore = false);
+    }
   }
 
   Future<void> _loadProfiles() async {
@@ -276,6 +372,28 @@ class _TendersScreenState extends State<TendersScreen> {
         lastError = 'PROFILES: $e';
       });
     }
+  }
+
+  TenderFeedSort? _sortFromParsedParams(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final params = ParsedSearchParams.fromJson(jsonDecode(raw));
+      return _sortFromApiValue(params.sort);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  TenderFeedSort? _sortFromApiValue(String? value) {
+    if (value == null || value.trim().isEmpty) return null;
+    final normalized = value.trim().toLowerCase();
+    for (final sort in TenderFeedSort.values) {
+      if (sort.apiValue.toLowerCase() == normalized ||
+          sort.name.toLowerCase() == normalized) {
+        return sort;
+      }
+    }
+    return null;
   }
 
   // ─── Active filter chips parsed from selected profile ──────────────────
@@ -322,6 +440,17 @@ class _TendersScreenState extends State<TendersScreen> {
       if (params.stage != null) {
         for (final s in params.stage!) {
           out.add(_ActiveFilter('stage', s, displayValue: s));
+        }
+      }
+      if (params.scoreReadiness != null) {
+        for (final s in params.scoreReadiness!) {
+          out.add(
+            _ActiveFilter(
+              'scoreReady',
+              s,
+              displayValue: _scoreReadinessLabels[s] ?? s,
+            ),
+          );
         }
       }
       if (params.minProfitability != null) {
@@ -431,6 +560,7 @@ class _TendersScreenState extends State<TendersScreen> {
     _selectedLawTypes = {};
     _selectedStages = {};
     _selectedRegions = {};
+    _selectedScoreReadiness = {};
     _minProfitability = null;
     _maxCompetition = null;
     if (selectedProfile?.parsedParams != null) {
@@ -444,6 +574,7 @@ class _TendersScreenState extends State<TendersScreen> {
         _selectedLawTypes = (params.lawType ?? []).toSet();
         _selectedStages = (params.stage ?? []).toSet();
         _selectedRegions = (params.regionCodes ?? []).toSet();
+        _selectedScoreReadiness = (params.scoreReadiness ?? []).toSet();
         _minProfitability = params.minProfitability;
         _maxCompetition = params.maxCompetition;
       } catch (_) {
@@ -511,6 +642,7 @@ class _TendersScreenState extends State<TendersScreen> {
                           _selectedLawTypes = {};
                           _selectedStages = {};
                           _selectedRegions = {};
+                          _selectedScoreReadiness = {};
                           _minProfitability = null;
                           _maxCompetition = null;
                         });
@@ -573,6 +705,27 @@ class _TendersScreenState extends State<TendersScreen> {
                               _selectedStages.remove(s);
                             } else {
                               _selectedStages.add(s);
+                            }
+                          }),
+                        ),
+                      )
+                      .toList(),
+                ),
+                const SizedBox(height: 14),
+                const _FieldLabel('Оценка'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _scoreReadinessLabels.entries
+                      .map(
+                        (entry) => _ToggleChip(
+                          label: entry.value,
+                          selected: _selectedScoreReadiness.contains(entry.key),
+                          onTap: () => setModalState(() {
+                            if (_selectedScoreReadiness.contains(entry.key)) {
+                              _selectedScoreReadiness.remove(entry.key);
+                            } else {
+                              _selectedScoreReadiness.add(entry.key);
                             }
                           }),
                         ),
@@ -755,10 +908,11 @@ class _TendersScreenState extends State<TendersScreen> {
                     Expanded(
                       flex: 2,
                       child: ElevatedButton(
-                        onPressed: () async {
-                          await _saveFilters();
-                          if (!ctx.mounted) return;
+                        onPressed: () {
+                          // Шит закрывается сразу: _saveFilters оптимистичен,
+                          // ждать PUT+GET с открытым шитом не нужно.
                           Navigator.pop(ctx);
+                          _saveFilters();
                         },
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -802,10 +956,12 @@ class _TendersScreenState extends State<TendersScreen> {
       regionCodes: _selectedRegions.toList(),
       stage: _selectedStages.toList(),
       lawType: _selectedLawTypes.toList(),
+      scoreReadiness: _selectedScoreReadiness.toList(),
       minProfitability: _minProfitability,
       maxCompetition: _maxCompetition,
       priceFrom: double.tryParse(priceFromController.text),
       priceTo: double.tryParse(priceToController.text),
+      sort: _sort.apiValue,
     );
     await _persistParams(params);
   }
@@ -835,6 +991,9 @@ class _TendersScreenState extends State<TendersScreen> {
         case 'stage':
           params.stage?.remove(f.value);
           break;
+        case 'scoreReady':
+          params.scoreReadiness?.remove(f.value);
+          break;
         case 'minProf':
           params.minProfitability = null;
           break;
@@ -853,36 +1012,74 @@ class _TendersScreenState extends State<TendersScreen> {
       regionCodes: [],
       stage: [],
       lawType: [],
+      scoreReadiness: [],
+      sort: _sort.apiValue,
     );
     await _persistParams(empty);
   }
 
   Future<void> _persistParams(ParsedSearchParams params) async {
     if (selectedProfile == null) return;
+    final profile = selectedProfile!;
+    final profileId = profile.id!;
+    final prevParams = profile.parsedParams;
+    final prevItems = List.of(tenders);
+    final prevTotal = totalCount;
+    final prevPage = currentPage;
+    final mutationSeq = ++_profileMutationSeq;
+
+    // Optimistic: фильтр применяется мгновенно (чипы + локальное превью по уже
+    // загруженному), PUT уходит фоном, ревалидация мягко заменит превью правдой.
+    final encoded = jsonEncode(params.toJson());
+    profile.parsedParams = encoded;
+    _invalidateProfileCache(profile.id!);
+    setState(() {
+      tenders = _localFilterPreview(prevItems, params);
+      totalCount = tenders.length;
+      currentPage = 1;
+      // Пустое превью покажет лоадер, а не ложные «0 результатов».
+      _isRevalidating = true;
+    });
+
     final body = {
-      'name': selectedProfile!.name,
-      'parsedParams': jsonEncode(params.toJson()),
-      'notificationsEnabled': selectedProfile!.notificationsEnabled,
+      'name': profile.name,
+      'parsedParams': encoded,
+      'notificationsEnabled': profile.notificationsEnabled,
     };
-    final result = await searchService.updateProfile(
-      selectedProfile!.id!,
-      body,
-    );
+    final result = await searchService.updateProfile(profileId, body);
     if (!mounted) return;
-    if (result == null) {
+    final isLatestMutation = mutationSeq == _profileMutationSeq;
+    final stillSelected = selectedProfile?.id == profileId;
+    final updated = result.profile;
+    if (updated == null) {
+      if (!isLatestMutation) return;
+      // Бэк отверг (лимит регионов Free и т.п.) — откатываем ровно то
+      // состояние, которое он не принял.
+      profile.parsedParams = prevParams;
+      if (!stillSelected) return;
+      setState(() {
+        tenders = prevItems;
+        totalCount = prevTotal;
+        currentPage = prevPage;
+        _isRevalidating = false;
+      });
       ScaffoldMessenger.of(context).showAppSnackBar(
-        const SnackBar(
-          content: Text('Не удалось сохранить фильтры. Попробуйте снова'),
-          duration: Duration(seconds: 2),
+        SnackBar(
+          content: Text(
+            result.error ?? 'Не удалось сохранить фильтры. Попробуйте снова',
+          ),
+          duration: const Duration(seconds: 2),
         ),
       );
       return;
     }
-    final idx = profiles.indexWhere((p) => p.id == selectedProfile!.id);
+    if (!isLatestMutation) return;
+    final idx = profiles.indexWhere((p) => p.id == profileId);
     if (idx != -1) {
-      profiles[idx] = result;
-      selectedProfile = profiles[idx];
+      profiles[idx] = updated;
     }
+    if (!stillSelected) return;
+    if (idx != -1) selectedProfile = profiles[idx];
     setState(() {});
     await _loadTenders();
   }
@@ -963,15 +1160,157 @@ class _TendersScreenState extends State<TendersScreen> {
     if (_sort == sort || selectedProfile == null) return;
     setState(() {
       _sort = sort;
-      isInitialLoading = true;
       isLoadingMore = false;
       lastError = null;
       _showScrollTop = false;
+      // Мгновенная реакция: кеш этой сортировки, либо локально пересортированная
+      // текущая выборка. Серверная правда мягко заменит превью при ревалидации.
+      if (!_hydrateFromCache()) {
+        if (tenders.isEmpty) {
+          isInitialLoading = true;
+        } else {
+          tenders = _localSortPreview(tenders, sort);
+          currentPage = 1;
+        }
+      }
     });
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
     }
     await _loadTenders();
+  }
+
+  // Локальный предпросмотр сортировки уже загруженных карточек (<100ms-реакция).
+  // Приближение серверного ApplySort: nulls — вниз, у Профит/Конкуренция реальный
+  // score (preliminary/done) выше остальных. Точный порядок придёт с ревалидацией.
+  List<Tender> _localSortPreview(List<Tender> items, TenderFeedSort sort) {
+    final list = List.of(items);
+    int nullsLast(Comparable? a, Comparable? b, {bool desc = false}) {
+      if (a == null && b == null) return 0;
+      if (a == null) return 1;
+      if (b == null) return -1;
+      final c = a.compareTo(b);
+      return desc ? -c : c;
+    }
+
+    switch (sort) {
+      case TenderFeedSort.newest:
+        list.sort(
+          (x, y) => nullsLast(x.publishedAt, y.publishedAt, desc: true),
+        );
+      case TenderFeedSort.priceAsc:
+        list.sort(
+          (x, y) =>
+              nullsLast(x.contractPrice?.startPrice, y.contractPrice?.startPrice),
+        );
+      case TenderFeedSort.priceDesc:
+        list.sort(
+          (x, y) => nullsLast(
+            x.contractPrice?.startPrice,
+            y.contractPrice?.startPrice,
+            desc: true,
+          ),
+        );
+      case TenderFeedSort.deadlineAsc:
+        list.sort(
+          (x, y) => nullsLast(
+            x.tenderProcedure?.applicationDeadline,
+            y.tenderProcedure?.applicationDeadline,
+          ),
+        );
+      case TenderFeedSort.deadlineDesc:
+        list.sort(
+          (x, y) => nullsLast(
+            x.tenderProcedure?.applicationDeadline,
+            y.tenderProcedure?.applicationDeadline,
+            desc: true,
+          ),
+        );
+      case TenderFeedSort.profitabilityDesc:
+        list.sort((x, y) {
+          final xReal = x.tenderScore?.hasAnalysis == true;
+          final yReal = y.tenderScore?.hasAnalysis == true;
+          if (xReal != yReal) return xReal ? -1 : 1;
+          if (!xReal) return 0;
+          return nullsLast(
+            x.tenderScore!.profitability,
+            y.tenderScore!.profitability,
+            desc: true,
+          );
+        });
+      case TenderFeedSort.competitionAsc:
+        list.sort((x, y) {
+          final xReal = x.tenderScore?.hasAnalysis == true;
+          final yReal = y.tenderScore?.hasAnalysis == true;
+          if (xReal != yReal) return xReal ? -1 : 1;
+          if (!xReal) return 0;
+          return nullsLast(
+            x.tenderScore!.competition,
+            y.tenderScore!.competition,
+          );
+        });
+    }
+    return list;
+  }
+
+  // Локальное превью фильтров по уже загруженным карточкам. Принцип мягкости:
+  // null в поле карточку НЕ выбрасывает — лучше ложное совпадение на секунду,
+  // чем ложная пустота; серверный ответ всё выправит.
+  List<Tender> _localFilterPreview(List<Tender> items, ParsedSearchParams f) {
+    bool matches(Tender t) {
+      final kws = f.keywords ?? const <String>[];
+      if (kws.isNotEmpty) {
+        final hay = '${t.title ?? ''} ${t.customer?.organization ?? ''}'
+            .toLowerCase();
+        if (!kws.any((k) => hay.contains(k.toLowerCase()))) return false;
+      }
+      final laws = f.lawType ?? const <String>[];
+      if (laws.isNotEmpty && t.lawType != null && !laws.contains(t.lawType)) {
+        return false;
+      }
+      final stages = f.stage ?? const <String>[];
+      if (stages.isNotEmpty && t.stage != null && !stages.contains(t.stage)) {
+        return false;
+      }
+      final readiness = f.scoreReadiness ?? const <String>[];
+      if (readiness.isNotEmpty &&
+          !readiness.contains(_scoreReadinessOf(t))) {
+        return false;
+      }
+      final regions = f.regionCodes ?? const <String>[];
+      if (regions.isNotEmpty &&
+          t.regionCode != null &&
+          !regions.contains(t.regionCode)) {
+        return false;
+      }
+      final price = t.contractPrice?.startPrice;
+      if (f.priceFrom != null && price != null && price < f.priceFrom!) {
+        return false;
+      }
+      if (f.priceTo != null && price != null && price > f.priceTo!) {
+        return false;
+      }
+      final score = t.tenderScore;
+      if (f.minProfitability != null &&
+          score?.profitability != null &&
+          score!.profitability! < f.minProfitability!) {
+        return false;
+      }
+      if (f.maxCompetition != null &&
+          score?.competition != null &&
+          score!.competition! > f.maxCompetition!) {
+        return false;
+      }
+      return true;
+    }
+
+    return items.where(matches).toList();
+  }
+
+  String _scoreReadinessOf(Tender t) {
+    final score = t.tenderScore;
+    if (score?.hasOverallScore != true) return 'none';
+    return score!.isFinal ? 'complete' : 'preliminary';
   }
 
   void _scrollToTop() {
@@ -1164,15 +1503,24 @@ class _TendersScreenState extends State<TendersScreen> {
                             ),
                           )
                         : tenders.isEmpty
-                        ? _EmptyState(
-                            onAi: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) =>
-                                    ChatScreen(initialProfile: selectedProfile),
-                              ),
-                            ),
-                          )
+                        // Пока бэк не подтвердил пустоту — лоадер: локальное
+                        // превью фильтра могло отсеять всё по неполным данным.
+                        ? (_isRevalidating
+                              ? Center(
+                                  child: CircularProgressIndicator(
+                                    color: context.pal.accent,
+                                  ),
+                                )
+                              : _EmptyState(
+                                  onAi: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => ChatScreen(
+                                        initialProfile: selectedProfile,
+                                      ),
+                                    ),
+                                  ),
+                                ))
                         : ListView.separated(
                             controller: _scrollController,
                             physics: const AlwaysScrollableScrollPhysics(),
@@ -1250,6 +1598,19 @@ class _TendersScreenState extends State<TendersScreen> {
                             },
                           ),
                   ),
+                  // Фоновая ревалидация: тонкая полоска вместо fullscreen-спиннера,
+                  // список остаётся видимым и интерактивным.
+                  if (_isRevalidating && !isInitialLoading)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        color: context.pal.accent,
+                        backgroundColor: Colors.transparent,
+                      ),
+                    ),
                   Positioned(
                     right: 18,
                     bottom: 22,
@@ -1294,6 +1655,15 @@ class _SortOption {
   final TenderFeedSort sort;
   final String label;
   final IconData icon;
+}
+
+// Снимок успешно загруженной ленты для stale-while-revalidate (ключ profileId|sort).
+class _FeedSnapshot {
+  _FeedSnapshot({required this.items, required this.total, required this.page});
+
+  final List<Tender> items;
+  final int total;
+  final int page;
 }
 
 class _SortPill extends StatelessWidget {

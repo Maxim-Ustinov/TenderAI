@@ -143,10 +143,12 @@ namespace TenderAI.Infrastructure.Jobs
         // PRO-гейт проверяется в Run() один раз на батч — здесь только eligibility.
         private async Task<bool> RequeueSkippedDeepAnalysisAsync(Guid tenderId)
         {
-            var eligible = await _db.TenderScores.AnyAsync(s =>
-                s.TenderId == tenderId
-                && s.DeepStatus == "skipped"
-                && s.Profitability >= _minProfitability);
+            var eligible = await _db.TenderScores
+                .Where(s => s.TenderId == tenderId
+                    && s.DeepStatus == "skipped"
+                    && s.Profitability >= _minProfitability)
+                .WhereTenderActiveForDeepAnalysis(DateTime.UtcNow)
+                .AnyAsync();
 
             if (!eligible) return false;
 

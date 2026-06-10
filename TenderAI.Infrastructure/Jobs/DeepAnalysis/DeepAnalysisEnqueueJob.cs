@@ -37,7 +37,8 @@ namespace TenderAI.Infrastructure.Jobs
         [DisableConcurrentExecution(timeoutInSeconds: 120)]
         public async Task Run()
         {
-            var ageCutoff = DateTime.UtcNow.AddDays(-_maxTenderAgeDays);
+            var nowUtc = DateTime.UtcNow;
+            var ageCutoff = nowUtc.AddDays(-_maxTenderAgeDays);
 
             var picked = await _db.Tenders
                 .Where(t => t.Title != null
@@ -47,6 +48,7 @@ namespace TenderAI.Infrastructure.Jobs
                         || t.TenderScore.DeepStatus == "failed"
                         || t.TenderScore.DeepStatus == "failed_budget"
                         || t.TenderScore.DeepStatus == "waiting_customer_stats"))
+                .WhereActiveForDeepAnalysis(nowUtc)
                 .OrderByDescending(t => t.PublishedAt)
                 .Take(_batchSize)
                 .Select(t => new { t.Id, HasScore = t.TenderScore != null })
