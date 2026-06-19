@@ -34,5 +34,16 @@ namespace TenderAI.Infrastructure.Repositories
                 .Include(t => t.FinancialAssurance)
                 .Include(t => t.Documents.OrderBy(d => d.Section).ThenBy(d => d.FileName));
         }
+
+        // Лёгкий запрос для ленты: без 1:N-коллекций (Lots/FinancialAssurance/Documents).
+        // Owned-сущности (Customer, TenderProcedure, ContractPrice, ...) приходят сами —
+        // они в той же таблице Tenders (table splitting), Include для них не нужен.
+        // TenderScore — отдельная таблица, оставляем: нужна карточке, фильтру «оценка» и сортировке.
+        public IQueryable<Tender> QueryFeed()
+        {
+            return _db.Tenders
+                .AsNoTracking()
+                .Include(t => t.TenderScore);
+        }
     }
 }

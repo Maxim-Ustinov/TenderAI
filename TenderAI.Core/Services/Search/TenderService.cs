@@ -59,7 +59,7 @@ namespace TenderAI.Core.Services
             if (parsed == null)
                 return empty;
 
-            var filtered = ApplyFilters(_tenderRepository.Query(), parsed);
+            var filtered = ApplyFilters(_tenderRepository.QueryFeed(), parsed);
 
             var total = filtered.Count();
 
