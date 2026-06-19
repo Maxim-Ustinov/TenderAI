@@ -3,6 +3,7 @@ import 'package:tender_ai/core/models/tender.dart';
 import 'package:tender_ai/core/models/customer.dart';
 import 'package:tender_ai/core/models/customer_analytics.dart';
 import 'package:tender_ai/core/services/customer_service.dart';
+import 'package:tender_ai/core/services/tender_service.dart';
 import 'package:tender_ai/core/models/tender_procedure.dart';
 import 'package:tender_ai/core/models/tender_score.dart';
 import 'package:tender_ai/core/storage/token_storage.dart';
@@ -23,11 +24,50 @@ import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 import 'package:tender_ai/features/customers/customer_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-class TenderScreen extends StatelessWidget {
+// Самодостаточный экран тендера: лента отдаёт лёгкий объект (без лотов/документов/
+// обеспечения), поэтому показываем его мгновенно как плейсхолдер и догружаем полный
+// тендер по id. Публичный конструктор не меняется — вызовы остаются прежними.
+class TenderScreen extends StatefulWidget {
   final Tender tender;
   final PersonalScore? personalScore;
 
   const TenderScreen({super.key, required this.tender, this.personalScore});
+
+  @override
+  State<TenderScreen> createState() => _TenderScreenState();
+}
+
+class _TenderScreenState extends State<TenderScreen> {
+  late Tender _tender = widget.tender;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFull();
+  }
+
+  Future<void> _loadFull() async {
+    try {
+      final full = await TenderService().getTenderById(widget.tender.id);
+      if (!mounted) return;
+      setState(() => _tender = full);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[tender_screen] getTenderById failed: $e');
+      // Оставляем переданный объект — карточные поля уже на экране.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _TenderDetailView(tender: _tender, personalScore: widget.personalScore);
+}
+
+class _TenderDetailView extends StatelessWidget {
+  final Tender tender;
+  final PersonalScore? personalScore;
+
+  const _TenderDetailView({required this.tender, this.personalScore});
 
   String _formatPrice(double? price) {
     if (price == null) return '—';
