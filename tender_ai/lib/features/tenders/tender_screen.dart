@@ -1153,10 +1153,52 @@ class _CustomerContextCardState extends State<_CustomerContextCard> {
     final s = _stats;
     if (s == null) return const SizedBox.shrink();
 
+    final collectionComplete =
+        s.advancedStats?.dataCompleteness.isComplete == true;
+
+    // Сбор по заказчику завершён, но контрактов у него нет вовсе — это финальное
+    // состояние, а не процесс. Иначе «собирается» висело бы вечно у заказчиков
+    // без истории (и противоречило бы customer-aware оценке, которая уже готова).
+    if (collectionComplete && s.totalContracts == 0) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _openProfile,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: p.border),
+            ),
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Icon(Icons.info_outline_rounded, size: 18, color: p.inkMute),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'У заказчика нет истории контрактов',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: p.inkDim,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(Icons.chevron_right_rounded, size: 22, color: p.inkMute),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     // Пока данные заказчика не собраны полностью — не показываем вердикт из
     // неполных чисел. Тап ведёт в профиль, где виден прогресс сбора.
-    final ready = s.advancedStats?.dataCompleteness.isComplete == true &&
-        s.totalContracts > 0;
+    final ready = collectionComplete && s.totalContracts > 0;
     if (!ready) {
       return Material(
         color: Colors.transparent,
