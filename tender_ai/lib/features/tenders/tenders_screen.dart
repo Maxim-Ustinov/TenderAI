@@ -322,6 +322,16 @@ class _TendersScreenState extends State<TendersScreen> {
         setState(() => isLoadingMore = false);
         return;
       }
+      // Пустая страница, хотя totalCount обещает ещё: тянуть нечего — фиксируем
+      // конец (length == total), иначе скролл в самый низ будет бесконечно дёргать
+      // _loadMore. totalCount перезапишется при следующем _loadTenders.
+      if (result.items.isEmpty) {
+        setState(() {
+          totalCount = tenders.length;
+          isLoadingMore = false;
+        });
+        return;
+      }
       setState(() {
         tenders.addAll(result.items);
         currentPage = nextPage;
@@ -334,8 +344,16 @@ class _TendersScreenState extends State<TendersScreen> {
         page: currentPage,
       );
     } catch (e) {
-      // Тихо: скролл к концу списка перезапустит подгрузку.
-      if (mounted) setState(() => isLoadingMore = false);
+      // ignore: avoid_print
+      print('[tenders_screen] _loadMore failed: $e');
+      if (!mounted) return;
+      setState(() => isLoadingMore = false);
+      ScaffoldMessenger.of(context).showAppSnackBar(
+        const SnackBar(
+          content: Text('Не удалось загрузить ещё тендеры'),
+          duration: Duration(seconds: 2),
+        ),
+      );
     }
   }
 
