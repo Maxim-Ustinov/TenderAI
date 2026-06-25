@@ -1,12 +1,12 @@
 **Язык общения:** отвечать пользователю на русском, технические имена/код оставлять как есть.
 
-# TenderAI
+# TenderScope
 
-Мобильное приложение (Flutter) для участников госзакупок РФ. Юзер описывает что ищет → GPT парсит в фильтры → бэк мониторит `zakupki.gov.ru` → push-уведомления + AI-оценка.
+Мобильное приложение (Flutter) для участников госзакупок РФ. Юзер описывает что ищет → GPT парсит в фильтры → бэк мониторит `zakupki.gov.ru` → push-уведомления + AI-оценка. Внутреннее техническое имя проекта/namespace пока остаётся `TenderAI`.
 
 **Аудитория:** ИП/малые ООО без тендерного отдела. Не для крупняка (у них Контур).
 **MVP scope:** 44-ФЗ + 223-ФЗ через `zakupki.gov.ru`. Коммерческие площадки — после релиза.
-**Pro:** 699 руб/мес.
+**Pro:** целевая цена 999 руб/мес (часть dev-конфига ещё может содержать старое значение 699 до финального прохода по billing).
 **Статус на 20.05.2026:** MVP-пайплайн уже собран end-to-end (поиск → профиль/чат → лента → сохранённые → deep analysis). Основной фокус до релиза: безопасность/деплой, Pro/paywall, платежи, push и полировка UX.
 
 ---
@@ -56,7 +56,7 @@ zakupki.gov.ru
 
 **Saved** — закладки тендеров (`SavedController` / `SavedService` / `SavedTender`).
 
-**Billing** — Pro/фримиум: `Payment`, проверки `IsPro`, лимиты (чат, реанализ). ЮKassa — в планах.
+**Billing** — Pro/фримиум: `Payment`, проверки `IsPro`, лимиты (чат, реанализ). ЮKassa backend/frontend scaffold готов, магазин/секреты/webhook в кабинете ещё не настроены.
 
 **Health** — наблюдаемость парсеров: каждый парсер возвращает `ParseResult`, `ParserHealthMonitor` собирает метрики → `ParserHealthFlushJob`/`AlertJob`/`SnapshotsCleanupJob` → `ParserHealthSample` + email-алерты при деградации. Сюда же debug-контроллеры и сырые HTML-снапшоты.
 
@@ -110,7 +110,8 @@ zakupki.gov.ru
 ## Структура проекта
 
 ```
-SmartTender/                              ← файлы сгруппированы по функциональным модулям (см. «Как это работает»):
+SmartTender/                              ← историческое имя рабочей папки; публичный бренд — TenderScope.
+                                            Файлы сгруппированы по функциональным модулям (см. «Как это работает»):
                                             Feed, Scoring, DeepAnalysis, Search, Customers, Auth, Alerts, Saved,
                                             Billing, Health, Gpt, Platform. Namespace плоские (Фаза 1 реорга) —
                                             не обязаны совпадать с папкой; сборка и миграции не задеты.
@@ -353,7 +354,7 @@ SmartTender/                              ← файлы сгруппирова�
 
 ## Что работает (Postman-протестировано на живых данных)
 
-**Auth:** `POST /send-code` (двухэтапная регистрация: email-код через Yandex SMTP `SmartTenderAI@yandex.com`, BCrypt-хэш кода в БД, TTL 5 мин, 5 попыток, cooldown 60 сек, Cloudflare Turnstile на эндпоинте), `POST /register` (требует `code`, создаёт default profile, возвращает JWT 7 дней), `POST /login`. Hangfire job `email-code-cleanup` каждые 10 мин чистит просроченные.
+**Auth:** `POST /send-code` (двухэтапная регистрация: email-код через текущий SMTP-ящик, `Smtp:FromName=TenderScope`, BCrypt-хэш кода в БД, TTL 5 мин, 5 попыток, cooldown 60 сек, Cloudflare Turnstile на эндпоинте), `POST /register` (требует `code`, создаёт default profile, возвращает JWT 7 дней), `POST /login`. Hangfire job `email-code-cleanup` каждые 10 мин чистит просроченные.
 **Search profiles:** `POST /Create` (создаёт с пустыми фильтрами — настраивается через чат), `GET /GetProfiles`, `PUT /{id}`, `DELETE /{id}` (auto-recreate "Все тендеры").
 **Tenders:** `GET /TendersFeed?profileId=&page=&pageSize=` → `PagedResult<Tender>`. `GET /{id}`.
 **Notifications:** `POST /toggle` (мастер-свитч).
@@ -400,7 +401,7 @@ SmartTender/                              ← файлы сгруппирова�
 
 ## Freemium модель
 
-| Функция | Free | Pro (699 руб/мес) |
+| Функция | Free | Pro (999 руб/мес) |
 |---|---|---|
 | Профилей поиска | 1 | 10 |
 | AI оценка | универсальная | универсальная **+ персональная** |
@@ -1838,7 +1839,7 @@ SmartTender/                              ← файлы сгруппирова�
 
 10. **🔐 Single-device session — защита от abuse подписки**
 
-   *Проблема:* один Pro-аккаунт можно расшарить между 5 людьми, они скачают приложение, войдут с одной почты/пароля → 5 человек платят 0 ₽ вместо 5 × 699 ₽. Это распространённый abuse подписочных моделей.
+   *Проблема:* один Pro-аккаунт можно расшарить между 5 людьми, они скачают приложение, войдут с одной почты/пароля → 5 человек платят 0 ₽ вместо 5 × 999 ₽. Это распространённый abuse подписочных моделей.
 
    *Цель:* активная сессия только на одном устройстве одновременно. Войти на втором — первый автоматически логаутится.
 
@@ -1855,7 +1856,7 @@ SmartTender/                              ← файлы сгруппирова�
 
    **Когда делать:** после первой Pro-выручки и появления первых случаев шеринга. Не делать преждевременно — добавляет UX-трение.
 
-11. **🌐 Сайт smarttenderai.ru + регистрация/вход + покупка подписки**
+11. **🌐 Сайт tenderscope.ru + регистрация/вход + покупка подписки**
 
    Сайт нужен для двух сценариев одновременно:
    - **Маркетинговый лендинг** — описание продукта, скриншоты, кнопки скачать в App Store / Google Play / RuStore.
@@ -1868,7 +1869,7 @@ SmartTender/                              ← файлы сгруппирова�
    - `/checkout` — оплата Pro через ЮKassa (получает JWT из cookie/localStorage)
    - `/privacy`, `/terms` — обязательны для магазинов и платежей
 
-   **Стек (рекомендация):** Next.js + Vercel. Бесплатный хостинг, SSR, простой deploy. Бэкенд тот же что у мобилки — ходит на `https://api.smarttenderai.ru` (или текущий VPS).
+   **Стек (рекомендация):** для MVP можно держать сайт на том же российском VPS, что и бэк (Caddy/Nginx + статический сайт или Next.js). Бэкенд тот же что у мобилки — ходит на `https://api.tenderscope.ru`. Cloudflare не является обязательной частью прод-инфраструктуры.
 
    **Дополнительная задача — In-App Purchase для RuStore-билда.** В то время как `STORE=external` шлёт юзера на сайт, `STORE=rustore` должен иметь in-app покупку Pro прямо в приложении через RuStore Billing SDK. Это требует Flutter package `flutter_rustore_billing` + интеграция на бэке для верификации покупки.
 
@@ -1960,69 +1961,46 @@ SmartTender/                              ← файлы сгруппирова�
 
 Базовый backend-слой оплаты. Поверх него потом строится дуальная модель из этапа 6.7.
 
-- [ ] YuKassa `PaymentController` + webhook (один эндпоинт, обслуживает и in-app, и web-сценарий)
-- [ ] Обновление `User.IsPro`/`ProExpiresAt` после оплаты
+- [x] YuKassa scaffold: `Payment`, `PaymentController`, `PaymentService`, `YookassaClient`, `PaymentRepository`, Flutter `PaymentService` + `PaywallScreen`.
+- [x] Обновление `User.IsPro`/`ProExpiresAt` после подтверждённого `payment.succeeded`.
+- [x] Бренд в платёжке: `TenderScope PRO на 1 месяц`.
+- [ ] Настроить кабинет ЮKassa: `ShopId`, `SecretKey`, webhook `https://api.tenderscope.ru/api/payments/yookassa/webhook`, return URL `https://tenderscope.ru/payment/success`.
+- [ ] Применить миграцию `AddYookassaPaymentFlow` на БД перед боевым тестом.
+- [ ] Перевести цену в коде/конфиге с dev-значения 699 ₽ на целевую цену **999 ₽/мес**.
+- [ ] Прогнать live sandbox/боевой платёж: create → redirect → webhook → Pro активирован → account обновился.
 - [ ] Cron job на проверку истечения подписки
-- [ ] Регистрация ИП на УСН 6% (необходимо для ЮKassa и рекуррентных платежей; самозанятый поддерживает только разовые подтверждаемые транзакции)
+- [x] Регистрация ИП подана/получена; далее подключить ЮKassa как ИП.
 
 ### 🌐 Бренд + социальный auth (этап 6.5 — отложено)
 
 *Требует верификацию через Госуслуги для Yandex OAuth-приложения и покупки домена. Делается одним блоком, потому что всё взаимосвязано.*
 
 **1. Покупка домена**
-- [x] Купить домен — **`smarttenderai.ru` куплен** (reg.ru, ~199 ₽/год). `smarttender.ru` был занят, `.online` отбросили (плохой TLD для российского B2B).
-- [x] Привязать NS-серверы к Cloudflare — DNS управляется через Cloudflare. **Named Tunnel настроен:** `dev.smarttenderai.ru` → локальный `localhost:5033` через `cloudflared`. Туннель `tenderai-dev` (UUID `bec22477-...`), конфиг в `~/.cloudflared/config.yml`, автозапуск через user-сервис `systemd --user`. Это убирает геморрой Quick Tunnel (менявшийся URL при каждом запуске) и даёт HTTPS из коробки. Production endpoint (`api.smarttenderai.ru`) пропишется когда поедем на VPS.
-  - **⚠️ Известная проблема (17.05.2026):** с РФ-телефонов БЕЗ VPN запросы на `dev.smarttenderai.ru` иногда висят до timeout. Cloudflare использует QUIC/UDP, который у российских мобильных операторов фильтруется, fallback на TCP-TLS бывает медленным до 60+ секунд. Симптом: `DioException [receive timeout]`. Лечится включением любого VPN. На проде это уйдёт — российский VPS под `api.smarttenderai.ru` отвечает напрямую без Cloudflare. На dev — терпим, для тестирования с мобильника держать VPN включённым.
-- [ ] Все upsell-услуги при покупке домена (платная почта, DomainSSL, переадресация, «электронное свидетельство», хостинг-пакеты) — **не брать**. Почта через Yandex 360, SSL через Let's Encrypt/Cloudflare, DNS-менеджмент через Cloudflare — всё бесплатно и лучше регистраторских поделок.
+- [x] Публичный бренд выбран: **TenderScope**.
+- [x] Купить домен — **`tenderscope.ru` куплен** (Selectel, 120 ₽).
+- [x] Flutter/UI переименован в `TenderScope`: app title, Android/iOS display name, splash/auth wordmark, account footer, paywall.
+- [x] Backend user-facing тексты обновлены: SMTP `FromName=TenderScope`, тема письма подтверждения, YooKassa description.
+- [ ] DNS пока остаётся у Selectel, **Cloudflare не используем как обязательную часть прод-инфраструктуры** (в РФ с ним бывают проблемы). Когда появится VPS:
+  - `A @ -> VPS_IP` для сайта/лендинга
+  - `A api -> VPS_IP` для backend API
+  - `CNAME www -> tenderscope.ru.`
+  - HTTPS через Caddy/Let's Encrypt или Nginx + certbot на VPS
+- [ ] Все upsell-услуги при покупке домена (платная почта, DomainSSL, переадресация, «электронное свидетельство», хостинг-пакеты) — **не брать**. Почта отдельно, SSL через Let's Encrypt, DNS-менеджмент через Selectel.
 
-**2. Email-инфраструктура — два варианта на выбор**
+**2. Email-инфраструктура**
 
-*Бесплатный тариф Yandex 360 для бизнеса был отменён в 2024 — для нового домена либо платить за Yandex, либо использовать связку специализированных бесплатных сервисов. Решение зависит от того, нужен ли тебе полноценный почтовый клиент или достаточно автоматических уведомлений.*
+**Текущее MVP-решение:** без доменного `noreply`. Письма уходят через уже настроенный SMTP-ящик, но видимый отправитель и тексты — `TenderScope`.
 
-**Вариант A — Yandex 360 для бизнеса (платно, всё в одном)**
-- Тариф «Минимальный»: 319₽/мес за одного пользователя (~3800₽/год за ящик `noreply@smarttenderai.ru`)
-- + Полноценный почтовый веб-клиент (можно читать и отвечать с почты домена)
-- + Можно создать несколько ящиков (support@, admin@, sales@) и видеть все в одной панели
-- + DKIM/SPF/DMARC настраиваются автоматически
-- + Единая инфраструктура (отправка, приём, веб-клиент)
-- − Платно даже для одного ящика
-- − SMTP-лимит на отправку (~500/день) — на росте может стать узким местом
-- Идеально если планируется регулярная переписка с юзерами и нужна полноценная почта.
+- [x] `Smtp:FromName` в user-secrets установлен в `TenderScope`.
+- [x] Тема и HTML/text письма подтверждения: `TenderScope`.
+- [ ] Позже подключить доменную почту:
+  - `support@tenderscope.ru` — для общения с пользователями
+  - `noreply@tenderscope.ru` — для кодов/уведомлений
+  - MX/SPF/DKIM/DMARC прописывать в Selectel DNS
+  - Варианты: Yandex 360 / VK WorkMail / другой SMTP-провайдер
+- [ ] Когда появится доменная почта, обновить user-secrets: `Smtp:Username`, `Smtp:Password`, `Smtp:From`; `Smtp:FromName` оставить `TenderScope`.
 
-Шаги внедрения (когда выберешь):
-- [ ] Подключить домен к Yandex 360 → подтвердить владение TXT-записью через Cloudflare DNS
-- [ ] Прописать MX, SPF, DKIM, DMARC записи (Yandex даст инструкцию)
-- [ ] Создать ящик `noreply@smarttenderai.ru` (+опционально `support@`, `admin@`)
-- [ ] Сгенерировать пароль приложения для SMTP
-- [ ] Обновить user-secrets бэка: `Smtp:Username`/`Smtp:Password`/`Smtp:From` на новые значения. `Smtp:Host` остаётся `smtp.yandex.ru`
-
-**Вариант B — Resend (отправка) + Cloudflare Email Routing (приём) — бесплатно**
-
-*Resend — специализированный transactional email service. Аналоги: SendGrid (100/день free), Brevo (300/день free), Mailgun (3 месяца free).*
-- Resend: 3 000 транзакционных писем/мес бесплатно. SMTP host `smtp.resend.com`, верификация домена через DKIM. Лучше доставляемость для писем-уведомлений, чем Yandex (Resend существует ровно для этого)
-- Cloudflare Email Routing: бесплатный форвардинг `support@smarttenderai.ru` → твой Gmail
-- + Полностью бесплатно
-- + Превосходная доставляемость для транзакционных писем (Resend = SaaS-стандарт для startup'ов)
-- + Не требует мейлбокса как такового — `SmtpEmailSender` просто меняет хост и креды
-- + Можно перейти на API-вызовы вместо SMTP, если захочешь быструю отправку
-- − Нет полноценного веб-клиента (отвечаешь на письма со своего Gmail)
-- − Два сервиса вместо одного
-
-Шаги внедрения (когда выберешь):
-- [ ] Зарегистрироваться на resend.com → добавить домен `smarttenderai.ru` → получить DKIM-записи
-- [ ] Прописать DKIM/SPF/DMARC записи в Cloudflare DNS → дождаться verified
-- [ ] Создать API key (или SMTP-credentials)
-- [ ] Обновить user-secrets бэка:
-  - `Smtp:Host` → `smtp.resend.com`
-  - `Smtp:Port` → `465`
-  - `Smtp:Username` → `resend` (буквальная строка)
-  - `Smtp:Password` → твой API token
-  - `Smtp:From` → `noreply@smarttenderai.ru`
-- [ ] Cloudflare → Email → Email Routing → Enable. Создать правило `support@smarttenderai.ru` → твой Gmail. CF сам пропишет MX-записи
-
-**Что выбрать — решишь сам перед production-релизом.** Для MVP подойдёт любой. Yandex предпочтительнее если будешь активно отвечать пользователям, Resend+CF — если коммуникация на 95% автоматическая (коды, push-уведомления, billing).
-
-- [ ] Перевыпустить Cloudflare Turnstile site (добавить production-домен в hostnames) — это нужно в обоих случаях
+- [ ] Перевыпустить Cloudflare Turnstile site / либо заменить капчу, если Turnstile будет нестабилен для российской аудитории. Это касается только captcha-сервиса, не DNS/CDN.
 
 **3. Yandex OAuth (вход через Яндекс)**
 
@@ -2030,7 +2008,7 @@ SmartTender/                              ← файлы сгруппирова�
 
 - [ ] **Регистрация приложения** на [oauth.yandex.ru](https://oauth.yandex.ru):
   - Платформа: Android-приложение
-  - Redirect URI: `smarttender://oauth/yandex` (custom scheme)
+  - Redirect URI: `tenderscope://oauth/yandex` (custom scheme)
   - Доступы: `login:email`, `login:info` (имя)
   - **Верификация через Госуслуги** — Яндекс требует подтвердить владельца домена/орг через ЕСИА, иначе scopes ограничены
   - Получить `Client ID` (фронт) и `Client Secret` (user-secrets бэка)
@@ -2046,8 +2024,8 @@ SmartTender/                              ← файлы сгруппирова�
 
 - [ ] **Фронтенд:**
   - Кнопка «Войти через Яндекс» на Login и Register с Я-логотипом (стилистика брендбука Яндекса)
-  - При нажатии: `flutter_inappwebview` открывает `https://oauth.yandex.ru/authorize?response_type=code&client_id=...&redirect_uri=smarttender://oauth/yandex`
-  - Перехват редиректа на `smarttender://oauth/yandex?code=...` через `shouldOverrideUrlLoading`
+  - При нажатии: `flutter_inappwebview` открывает `https://oauth.yandex.ru/authorize?response_type=code&client_id=...&redirect_uri=tenderscope://oauth/yandex`
+  - Перехват редиректа на `tenderscope://oauth/yandex?code=...` через `shouldOverrideUrlLoading`
   - Закрыть WebView, отправить code на бэк, получить JWT, сохранить
   - Custom scheme в `AndroidManifest.xml`:
     ```xml
@@ -2055,7 +2033,7 @@ SmartTender/                              ← файлы сгруппирова�
       <action android:name="android.intent.action.VIEW" />
       <category android:name="android.intent.category.DEFAULT" />
       <category android:name="android.intent.category.BROWSABLE" />
-      <data android:scheme="smarttender" android:host="oauth" />
+      <data android:scheme="tenderscope" android:host="oauth" />
     </intent-filter>
     ```
 
@@ -2080,8 +2058,8 @@ SmartTender/                              ← файлы сгруппирова�
 
 | Билд | Магазин | Способ оплаты | Что видит юзер в Paywall |
 |---|---|---|---|
-| `STORE=rustore` | RuStore | ЮKassa **внутри приложения** | Кнопка «Оформить Pro 699₽», открывает WebView с ЮKassa |
-| `STORE=external` | App Store + Google Play | ЮKassa **на сайте `smarttenderai.ru`** | Текст «Pro доступен на smarttenderai.ru», без цены и без CTA-кнопок |
+| `STORE=rustore` | RuStore | ЮKassa **внутри приложения** | Кнопка «Оформить Pro 999₽», открывает WebView с ЮKassa |
+| `STORE=external` | App Store + Google Play | ЮKassa **на сайте `tenderscope.ru`** | Текст «Pro доступен на tenderscope.ru», без цены и без CTA-кнопок |
 
 После оплаты на сайте — бэк обновляет `User.IsPro`, юзер при следующем заходе в приложение видит активный Pro. Без in-app транзакции, без anti-steering риска.
 
@@ -2100,23 +2078,24 @@ SmartTender/                              ← файлы сгруппирова�
   ```
 - [ ] `PaywallScreen` ветвится по `isInAppPayment`:
   - `true`: открывает in-app payment screen (WebView с ЮKassa)
-  - `false`: `url_launcher.launch('https://smarttenderai.ru/checkout?token=$jwt')` — внешний браузер
-- [ ] Deep link `smarttender://payment-success` для возврата после оплаты на сайте (показать «Pro активирован»)
+  - `false`: `url_launcher.launch('https://tenderscope.ru/checkout?token=$jwt')` — внешний браузер
+- [ ] Deep link `tenderscope://payment-success` для возврата после оплаты на сайте (показать «Pro активирован»)
 
 **Реализация на бэке (одна логика для всех):**
 
-- [ ] Endpoint `POST /api/payment/create-yukassa` — создаёт платёж в ЮKassa, возвращает confirmation URL
-- [ ] Webhook `POST /api/payment/yukassa-callback` — ЮKassa дёргает после успешной оплаты, бэк проверяет подпись, ставит `IsPro=true`, `ProExpiresAt=now+1month`
-- [ ] Endpoint `GET /api/payment/status` — клиент опрашивает статус подписки (для UI)
+- [x] Endpoint `POST /api/payments/yookassa/create` — создаёт платёж в ЮKassa, возвращает confirmation URL
+- [x] Webhook `POST /api/payments/yookassa/webhook` — ЮKassa дёргает после успешной оплаты, бэк проверяет платёж через YooKassa API, ставит `IsPro=true`, `ProExpiresAt=now+1month`
+- [x] Endpoint `GET /api/payments/{paymentId}/status` — клиент опрашивает статус платежа (для UI)
+- [ ] Настроить эти URL в кабинете ЮKassa после появления домена/API на VPS
 
-**Реализация сайта `smarttenderai.ru` (минимум 4 страницы):**
+**Реализация сайта `tenderscope.ru` (минимум 4 страницы):**
 
 - [ ] **Лендинг** (`/`) — описание продукта, скриншоты, кнопки скачать в RuStore/Google Play/App Store. Нужен и для маркетинга, и для review-команд магазинов (они смотрят, есть ли у тебя сайт-визитка)
-- [ ] **Checkout** (`/checkout`) — принимает JWT юзера в URL-параметре, показывает «Pro 699₽/мес», кнопка оплаты → редирект на ЮKassa. После успеха — редирект на `/payment/success` с deep-link обратно в приложение
+- [ ] **Checkout** (`/checkout`) — принимает JWT юзера в URL-параметре, показывает «Pro 999₽/мес», кнопка оплаты → редирект на ЮKassa. После успеха — редирект на `/payment/success` с deep-link обратно в приложение
 - [ ] **Privacy Policy** (`/privacy`) — обязательно для RuStore, Google Play, App Store. Кто собирает данные, какие, зачем, как удалить
 - [ ] **Terms of Service** (`/terms`) — обязательно для приёма платежей в РФ + по требованию магазинов
 
-**Стек для сайта (рекомендация):** Vercel + Next.js. Бесплатно (free tier), deploy push-to-git, SSR из коробки, идеально для лендинга + checkout. Если из РФ тупит — через Cloudflare нормально. После выхода на серьёзную выручку — можно переехать на VPS рядом с бэком.
+**Стек для сайта (рекомендация):** для MVP — тот же российский VPS, что и API, Caddy/Nginx + статический сайт или Next.js. Это проще для РФ-аудитории и не зависит от Cloudflare.
 
 **Когда делать:**
 
