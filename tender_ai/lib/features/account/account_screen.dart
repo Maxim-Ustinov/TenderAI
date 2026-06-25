@@ -7,6 +7,7 @@ import 'package:tender_ai/core/theme/app_palette.dart';
 import 'package:tender_ai/features/saved/savedTenders_screen.dart';
 import 'package:go_router/go_router.dart';
 import 'package:tender_ai/features/account/edit_account_screen.dart';
+import 'package:tender_ai/features/billing/paywall_screen.dart';
 import 'package:tender_ai/main.dart';
 
 class AccountScreen extends StatefulWidget {
@@ -191,6 +192,14 @@ class _AccountScreenState extends State<AccountScreen> {
     });
   }
 
+  Future<void> _openPaywall() async {
+    final activated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const PaywallScreen()),
+    );
+    if (activated == true) await _loadUserData();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -270,7 +279,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 _ProBanner(
                   isActive: _hasActivePro,
                   expiresAt: _proExpiresAt,
-                  onTap: () {},
+                  onTap: _openPaywall,
                 ),
 
                 const _SectionLabel('Главное'),
@@ -361,7 +370,7 @@ class _AccountScreenState extends State<AccountScreen> {
                   child: Column(
                     children: [
                       Text(
-                        'SmartTender · Умный поиск закупок',
+                        'TenderScope · Умный поиск закупок',
                         style: TextStyle(
                           fontFamily: 'Manrope',
                           fontSize: 11,

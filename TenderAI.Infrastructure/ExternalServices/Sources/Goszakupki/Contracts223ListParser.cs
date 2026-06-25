@@ -19,10 +19,15 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
         public const string ParserName = "Goszakupki.Contracts223ListParser";
         private const int LawType = 223;
 
-        public static string BuildSearchUrl(string customerInn, int pageNumber = 1, int recordsPerPage = 50)
+        // См. Contracts44ListParser.BuildSearchUrl: фильтр заказчика — customerIdOrg
+        // (ИНН+КПП+ОГРН), а не customerInn (тот игнорируется реестром договоров).
+        public static string BuildSearchUrl(
+            string customerInn, string? customerKpp = null, string? customerOgrn = null,
+            int pageNumber = 1, int recordsPerPage = 50)
         {
+            var customerIdOrg = $"-1:zZzZzZzZ{customerInn}zZzZ{customerKpp}zZ{customerOgrn}";
             return "https://zakupki.gov.ru/epz/contractfz223/search/results.html"
-                   + $"?customerInn={Uri.EscapeDataString(customerInn)}"
+                   + $"?customerIdOrg={Uri.EscapeDataString(customerIdOrg)}"
                    + "&statuses_0=on&statuses=0"
                    + "&currencyId=-1"
                    + "&sortBy=BY_UPDATE_DATE"

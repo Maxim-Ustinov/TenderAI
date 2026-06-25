@@ -12,6 +12,8 @@ using TenderAI.Infrastructure.ExternalServices;
 using TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki;
 using TenderAI.Infrastructure.Services;
 using TenderAI.Infrastructure.Storage;
+using TenderAI.Infrastructure.ExternalServices.Yookassa;
+using TenderAI.Core.Options;
 using Hangfire.PostgreSql;
 using Hangfire;
 using Microsoft.AspNetCore.RateLimiting;
@@ -91,6 +93,8 @@ else
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(connectionString));
 builder.Services.AddMemoryCache();
+builder.Services.Configure<BillingOptions>(builder.Configuration.GetSection("Billing"));
+builder.Services.Configure<YookassaOptions>(builder.Configuration.GetSection("Yookassa"));
 builder.Services.AddHangfire(config => config.UsePostgreSqlStorage(connectionString));
 builder.Services.AddHangfireServer();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
@@ -103,6 +107,9 @@ builder.Services.AddScoped<CustomerAiSummaryGptService>();
 builder.Services.AddScoped<GptService>();
 builder.Services.AddScoped<ITenderRepository, TenderRepository>();
 builder.Services.AddScoped<TenderService>();
+builder.Services.AddScoped<IPaymentRepository, PaymentRepository>();
+builder.Services.AddScoped<PaymentService>();
+builder.Services.AddHttpClient<IYookassaClient, YookassaClient>();
 builder.Services.AddScoped<NotificationJob>();
 builder.Services.AddScoped<IAlertRepository, AlertRepository>();
 builder.Services.AddScoped<IScoreRepository, ScoreRepository>();

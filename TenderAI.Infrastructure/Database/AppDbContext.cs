@@ -69,6 +69,48 @@ namespace TenderAI.Infrastructure.Database
                 .HasIndex(s => s.UserId);
             modelBuilder.Entity<SavedTender>()
                 .HasIndex(s => s.TenderId);
+            modelBuilder.Entity<Payment>()
+                .HasIndex(p => p.UserId);
+            modelBuilder.Entity<Payment>()
+                .HasIndex(p => p.YukassaPaymentId)
+                .IsUnique();
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.Provider)
+                .HasMaxLength(32)
+                .HasDefaultValue("yookassa");
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.ProductCode)
+                .HasMaxLength(64)
+                .HasDefaultValue("pro_month");
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.Status)
+                .HasMaxLength(64)
+                .HasDefaultValue("pending");
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.Currency)
+                .HasMaxLength(3)
+                .HasDefaultValue("RUB");
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.Amount)
+                .HasColumnType("numeric(20,2)");
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.ConfirmationUrl)
+                .HasMaxLength(2048);
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.IdempotenceKey)
+                .HasMaxLength(128);
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.YukassaPaymentId)
+                .HasMaxLength(128);
+            modelBuilder.Entity<Payment>()
+                .Property(p => p.CreatedAt)
+                .HasDefaultValueSql("now()")
+                .ValueGeneratedOnAdd();
+            modelBuilder.Entity<Payment>()
+                .HasOne(p => p.User)
+                .WithMany()
+                .HasForeignKey(p => p.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<SearchProfile>()
                 .HasIndex(sp => sp.UserId);
             modelBuilder.Entity<TenderScore>()

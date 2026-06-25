@@ -74,6 +74,23 @@ namespace TenderAI.Infrastructure.Jobs
             if (!InnUtil.IsValid(customerInn) || (lawType != 44 && lawType != 223))
                 return;
 
+            // Реестр контрактов/договоров фильтруется по customerIdOrg (ИНН+КПП+ОГРН),
+            // не по ИНН. Без КПП/ОГРН валидный фильтр не построить → не дёргаем zakupki
+            // вхолостую (иначе вернётся весь реестр): ждём, пока UpsertCustomerJob
+            // допарсит профиль организации.
+            var profile = await _profiles.GetByInnLightAsync(customerInn);
+            if (profile == null
+                || string.IsNullOrWhiteSpace(profile.Kpp)
+                || string.IsNullOrWhiteSpace(profile.Ogrn))
+            {
+                _logger.LogWarning(
+                    "CustomerContractsParseJob: no KPP/OGRN for inn={Inn} (law={Law}) — skip until org profile parsed",
+                    customerInn, lawType);
+                return;
+            }
+            var customerKpp = profile.Kpp;
+            var customerOgrn = profile.Ogrn;
+
             var maxPages = Math.Max(1, _config.GetValue<int?>("Customer:MaxPagesPerLaw") ?? 10);
             var recordsPerPage = Math.Clamp(_config.GetValue<int?>("Customer:RecordsPerPage") ?? 50, 10, 100);
             var maxAgeYears = Math.Max(1, _config.GetValue<int?>("Customer:MaxContractAgeYears") ?? 3);
@@ -85,7 +102,7 @@ namespace TenderAI.Infrastructure.Jobs
 
             for (var page = 1; page <= maxPages; page++)
             {
-                var url = BuildSearchUrl(customerInn, lawType, page, recordsPerPage);
+                var url = BuildSearchUrl(customerInn, customerKpp, customerOgrn, lawType, page, recordsPerPage);
                 string html;
                 try
                 {
@@ -194,11 +211,12 @@ namespace TenderAI.Infrastructure.Jobs
             BackgroundJob.Enqueue<CustomerStatsRecalcJob>(j => j.Run(customerInn));
         }
 
-        private static string BuildSearchUrl(string inn, int lawType, int page, int recordsPerPage)
+        private static string BuildSearchUrl(
+            string inn, string? kpp, string? ogrn, int lawType, int page, int recordsPerPage)
         {
             return lawType == 44
-                ? Contracts44ListParser.BuildSearchUrl(inn, page, recordsPerPage)
-                : Contracts223ListParser.BuildSearchUrl(inn, page, recordsPerPage);
+                ? Contracts44ListParser.BuildSearchUrl(inn, kpp, ogrn, page, recordsPerPage)
+                : Contracts223ListParser.BuildSearchUrl(inn, kpp, ogrn, page, recordsPerPage);
         }
 
         private static bool ApplyListFields(Contract current, Contract incoming)

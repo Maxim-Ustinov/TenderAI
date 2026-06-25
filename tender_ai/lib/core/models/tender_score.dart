@@ -49,9 +49,6 @@ class TenderScore {
   // Есть ли вообще оценка (состояние-1 или состояние-2). pending/null — ещё анализируется.
   bool get hasAnalysis => deepStatus == 'preliminary' || deepStatus == 'done';
 
-  // Полный анализ с учётом заказчика (состояние-2). false = предварительный.
-  bool get isFinal => deepStatus == 'done';
-
   bool get hasOverallScore => overallScore != null;
 
   // Итог финальный: customer-aware оценка готова. Для Free бэк всегда срезает

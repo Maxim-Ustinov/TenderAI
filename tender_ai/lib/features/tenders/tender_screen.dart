@@ -416,7 +416,7 @@ class _TenderDetailView extends StatelessWidget {
             _SectionHead(
               icon: Icons.workspace_premium_rounded,
               iconColor: p.accent2,
-              title: tender.tenderScore!.isFinal
+              title: tender.tenderScore!.isOverallScoreFinal
                   ? 'РЕКОМЕНДАЦИЯ AI · ПОЛНЫЙ АНАЛИЗ'
                   : 'РЕКОМЕНДАЦИЯ AI · ПРЕДВАРИТЕЛЬНО',
             ),

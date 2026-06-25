@@ -18,10 +18,17 @@ namespace TenderAI.Infrastructure.ExternalServices.Sources.Goszakupki
         public const string ParserName = "Goszakupki.Contracts44ListParser";
         private const int LawType = 44;
 
-        public static string BuildSearchUrl(string customerInn, int pageNumber = 1, int recordsPerPage = 50)
+        // Фильтр заказчика на реестре контрактов — customerIdOrg (составной токен
+        // "-1:{имя}zZzZzZzZ{ИНН}zZzZ{КПП}zZ{ОГРН}"), а НЕ customerInn: последний
+        // zakupki молча игнорирует и отдаёт весь реестр. Имя необязательно,
+        // ИНН+КПП+ОГРН — обязательны (один ИНН не фильтрует).
+        public static string BuildSearchUrl(
+            string customerInn, string? customerKpp = null, string? customerOgrn = null,
+            int pageNumber = 1, int recordsPerPage = 50)
         {
+            var customerIdOrg = $"-1:zZzZzZzZ{customerInn}zZzZ{customerKpp}zZ{customerOgrn}";
             return "https://zakupki.gov.ru/epz/contract/search/results.html"
-                   + $"?customerInn={Uri.EscapeDataString(customerInn)}"
+                   + $"?customerIdOrg={Uri.EscapeDataString(customerIdOrg)}"
                    + "&fz44=on"
                    + "&contractStageList_0=on&contractStageList_1=on"
                    + "&contractStageList_2=on&contractStageList_3=on"

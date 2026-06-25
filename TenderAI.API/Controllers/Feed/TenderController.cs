@@ -71,8 +71,10 @@ public class TenderController : ControllerBase
         var tender = _tenderService.GetById(id);
         if (tender == null) return NotFound();
 
-        // Имеет смысл переанализировать только успешно проанализированные ранее
-        if (tender.TenderScore?.DeepStatus != "done")
+        // Имеет смысл переанализировать только полный анализ с customer-aware итогом.
+        if (tender.TenderScore?.DeepStatus != "done"
+            || tender.TenderScore.CustomerAwareOverallScore == null
+            || tender.TenderScore.CustomerContextAppliedAt == null)
             return BadRequest(new { error = "not_yet_analyzed", deepStatus = tender.TenderScore?.DeepStatus });
 
         BackgroundJob.Enqueue<DeepAnalysisJob>(j => j.Run(id, true));

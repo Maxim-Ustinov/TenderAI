@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tender_ai/core/widgets/app_snack_bar.dart';
 
-/// Shared design tokens & widgets for SmartTender auth screens.
+/// Shared design tokens & widgets for TenderScope auth screens.
 /// Matches the splash screen style: dark #1F1F1F, indigo #4F7CFF, gold #FFB547.
 
 class AppColors {
@@ -41,7 +41,7 @@ class AuthBackground extends StatelessWidget {
   }
 }
 
-/// Brand row: mini magnifier logo + "Smart Tender" wordmark.
+/// Brand row: mini magnifier logo + "TenderScope" wordmark.
 class BrandRow extends StatelessWidget {
   const BrandRow({super.key});
 
@@ -65,9 +65,9 @@ class BrandRow extends StatelessWidget {
               color: AppColors.ink,
             ),
             children: [
-              TextSpan(text: 'Smart'),
+              TextSpan(text: 'Tender'),
               TextSpan(
-                text: 'Tender',
+                text: 'Scope',
                 style: TextStyle(color: AppColors.accent),
               ),
             ],

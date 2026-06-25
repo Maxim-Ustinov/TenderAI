@@ -113,6 +113,9 @@ namespace TenderAI.Infrastructure.Jobs
             var participantsSettled = participantsPending == 0 || participantsParsed >= participantsCap;
 
             await _stats.UpsertAggregatesAsync(stats);
+            if (!stats.StatsCompletedAt.HasValue)
+                await _requeue.InvalidateForCustomerAsync(customerInn);
+
             var aiSummaryQueued = stats.StatsCompletedAt.HasValue && participantsSettled && shouldEnqueueAiSummary;
             if (aiSummaryQueued)
                 BackgroundJob.Enqueue<CustomerAiSummaryJob>(j => j.Run(profile.Id));

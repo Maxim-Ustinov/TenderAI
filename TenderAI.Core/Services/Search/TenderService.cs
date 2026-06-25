@@ -164,17 +164,21 @@ namespace TenderAI.Core.Services
             var scoreReadiness = new Dictionary<string, int>
             {
                 ["none"] = q.Count(t => t.TenderScore == null
-                    || (t.TenderScore.TenderOnlyOverallScore == null
-                        && t.TenderScore.CustomerAwareOverallScore == null
-                        && t.TenderScore.OverallScore == null)),
+                    || t.TenderScore.DeepStatus == null
+                    || (t.TenderScore.DeepStatus != "preliminary"
+                        && t.TenderScore.DeepStatus != "done")),
                 ["preliminary"] = q.Count(t => t.TenderScore != null
-                    && t.TenderScore.DeepStatus != "done"
-                    && t.TenderScore.CustomerAwareOverallScore == null
+                    && (t.TenderScore.DeepStatus == "preliminary"
+                        || t.TenderScore.DeepStatus == "done")
+                    && (t.TenderScore.DeepStatus != "done"
+                        || t.TenderScore.CustomerAwareOverallScore == null
+                        || t.TenderScore.CustomerContextAppliedAt == null)
                     && (t.TenderScore.TenderOnlyOverallScore != null
-                        || (t.TenderScore.DeepStatus == "preliminary" && t.TenderScore.OverallScore != null))),
+                        || t.TenderScore.OverallScore != null)),
                 ["complete"] = q.Count(t => t.TenderScore != null
-                    && (t.TenderScore.CustomerAwareOverallScore != null
-                        || (t.TenderScore.DeepStatus == "done" && t.TenderScore.OverallScore != null))),
+                    && t.TenderScore.DeepStatus == "done"
+                    && t.TenderScore.CustomerAwareOverallScore != null
+                    && t.TenderScore.CustomerContextAppliedAt != null),
             };
 
             var titles = q
@@ -237,7 +241,7 @@ namespace TenderAI.Core.Services
         public static IQueryable<Tender> ApplyFilters(IQueryable<Tender> query, ParsedSearchParams p)
         {
             if (p.Keywords.Any())
-                query = query.Where(t => p.Keywords.Any(k => t.Title != null && t.Title.Contains(k)));
+                query = query.Where(BuildKeywordPredicate(p.Keywords));
 
             if (p.LawType.Any())
                 query = query.Where(t => t.LawType != null && p.LawType.Contains(t.LawType));
@@ -264,19 +268,23 @@ namespace TenderAI.Core.Services
                 query = query.Where(t =>
                     (includeNone
                         && (t.TenderScore == null
-                            || (t.TenderScore.TenderOnlyOverallScore == null
-                                && t.TenderScore.CustomerAwareOverallScore == null
-                                && t.TenderScore.OverallScore == null)))
+                            || t.TenderScore.DeepStatus == null
+                            || (t.TenderScore.DeepStatus != "preliminary"
+                                && t.TenderScore.DeepStatus != "done")))
                     || (includePreliminary
                         && t.TenderScore != null
-                        && t.TenderScore.DeepStatus != "done"
-                        && t.TenderScore.CustomerAwareOverallScore == null
+                        && (t.TenderScore.DeepStatus == "preliminary"
+                            || t.TenderScore.DeepStatus == "done")
+                        && (t.TenderScore.DeepStatus != "done"
+                            || t.TenderScore.CustomerAwareOverallScore == null
+                            || t.TenderScore.CustomerContextAppliedAt == null)
                         && (t.TenderScore.TenderOnlyOverallScore != null
-                            || (t.TenderScore.DeepStatus == "preliminary" && t.TenderScore.OverallScore != null)))
+                            || t.TenderScore.OverallScore != null))
                     || (includeComplete
                         && t.TenderScore != null
-                        && (t.TenderScore.CustomerAwareOverallScore != null
-                            || (t.TenderScore.DeepStatus == "done" && t.TenderScore.OverallScore != null))));
+                        && t.TenderScore.DeepStatus == "done"
+                        && t.TenderScore.CustomerAwareOverallScore != null
+                        && t.TenderScore.CustomerContextAppliedAt != null));
             }
 
             if (p.PriceFrom.HasValue)
@@ -315,6 +323,100 @@ namespace TenderAI.Core.Services
                 }
             }
             return result;
+        }
+
+        private static Expression<Func<Tender, bool>> BuildKeywordPredicate(IEnumerable<string> keywords)
+        {
+            var terms = keywords
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .Select(k => k.Trim().ToLowerInvariant())
+                .Distinct()
+                .ToList();
+
+            if (terms.Count == 0)
+                return t => true;
+
+            Expression<Func<Tender, bool>> predicate = t => false;
+
+            foreach (var term in terms)
+            {
+                var q = term;
+                predicate = OrElse(predicate, t =>
+                    (t.ExternalId != null && t.ExternalId.ToLower().Contains(q))
+                    || (t.Title != null && t.Title.ToLower().Contains(q))
+                    || (t.TenderType != null && t.TenderType.ToLower().Contains(q))
+                    || (t.RegionCode != null && t.RegionCode.ToLower().Contains(q))
+                    || (t.Url != null && t.Url.ToLower().Contains(q))
+                    || (t.SourcePlatform != null && t.SourcePlatform.ToLower().Contains(q))
+                    || (t.LawType != null && t.LawType.ToLower().Contains(q))
+                    || (t.Stage != null && t.Stage.ToLower().Contains(q))
+                    || (t.PlanGraphPosition != null && t.PlanGraphPosition.ToLower().Contains(q))
+                    || (t.NationalRegime != null && t.NationalRegime.ToLower().Contains(q))
+                    || (t.BankingSupport != null && t.BankingSupport.ToLower().Contains(q))
+                    || (t.Customer != null && (
+                        (t.Customer.Organization != null && t.Customer.Organization.ToLower().Contains(q))
+                        || (t.Customer.Inn != null && t.Customer.Inn.ToLower().Contains(q))
+                        || (t.Customer.Kpp != null && t.Customer.Kpp.ToLower().Contains(q))
+                        || (t.Customer.Ogrn != null && t.Customer.Ogrn.ToLower().Contains(q))
+                        || (t.Customer.Region != null && t.Customer.Region.ToLower().Contains(q))
+                        || (t.Customer.Location != null && t.Customer.Location.ToLower().Contains(q))
+                        || (t.Customer.PostalAddress != null && t.Customer.PostalAddress.ToLower().Contains(q))
+                        || (t.Customer.ResponsiblePerson != null && t.Customer.ResponsiblePerson.ToLower().Contains(q))
+                        || (t.Customer.Email != null && t.Customer.Email.ToLower().Contains(q))
+                        || (t.Customer.PhoneNumber != null && t.Customer.PhoneNumber.ToLower().Contains(q))
+                        || (t.Customer.Fax != null && t.Customer.Fax.ToLower().Contains(q))
+                        || (t.Customer.AdditionalInformation != null && t.Customer.AdditionalInformation.ToLower().Contains(q))))
+                    || (t.ContractPrice != null && (
+                        (t.ContractPrice.Currency != null && t.ContractPrice.Currency.ToLower().Contains(q))
+                        || (t.ContractPrice.IKZ != null && t.ContractPrice.IKZ.ToLower().Contains(q))))
+                    || (t.TenderProcedure != null
+                        && t.TenderProcedure.ResultsLocation != null
+                        && t.TenderProcedure.ResultsLocation.ToLower().Contains(q))
+                    || (t.ElectronicPlatform != null && (
+                        (t.ElectronicPlatform.Name != null && t.ElectronicPlatform.Name.ToLower().Contains(q))
+                        || (t.ElectronicPlatform.Url != null && t.ElectronicPlatform.Url.ToLower().Contains(q))))
+                    || (t.ContractExecution != null && (
+                        (t.ContractExecution.Description != null && t.ContractExecution.Description.ToLower().Contains(q))
+                        || (t.ContractExecution.StartDescription != null && t.ContractExecution.StartDescription.ToLower().Contains(q))))
+                    || (t.ContractConditions != null
+                        && t.ContractConditions.DeliveryPlace != null
+                        && t.ContractConditions.DeliveryPlace.ToLower().Contains(q))
+                    || (t.BidAssurance != null && (
+                        (t.BidAssurance.Order != null && t.BidAssurance.Order.ToLower().Contains(q))
+                        || (t.BidAssurance.BankDetails != null && t.BidAssurance.BankDetails.ToLower().Contains(q))))
+                    || (t.ExecutionAssurance != null && (
+                        (t.ExecutionAssurance.Order != null && t.ExecutionAssurance.Order.ToLower().Contains(q))
+                        || (t.ExecutionAssurance.BankDetails != null && t.ExecutionAssurance.BankDetails.ToLower().Contains(q))))
+                    || (t.QualityWarranty != null && (
+                        (t.QualityWarranty.Period != null && t.QualityWarranty.Period.ToLower().Contains(q))
+                        || (t.QualityWarranty.ServiceInfo != null && t.QualityWarranty.ServiceInfo.ToLower().Contains(q))
+                        || (t.QualityWarranty.ProducerRequirements != null && t.QualityWarranty.ProducerRequirements.ToLower().Contains(q))))
+                    || t.Lots.Any(l =>
+                        (l.LotExternalId != null && l.LotExternalId.ToLower().Contains(q))
+                        || (l.Title != null && l.Title.ToLower().Contains(q))
+                        || (l.Currency != null && l.Currency.ToLower().Contains(q))
+                        || (l.OkpdCode != null && l.OkpdCode.ToLower().Contains(q))
+                        || (l.OkpdDescription != null && l.OkpdDescription.ToLower().Contains(q))
+                        || (l.OkvedCode != null && l.OkvedCode.ToLower().Contains(q))
+                        || (l.OkvedDescription != null && l.OkvedDescription.ToLower().Contains(q))
+                        || (l.Unit != null && l.Unit.ToLower().Contains(q))
+                        || (l.DetailedDescription != null && l.DetailedDescription.ToLower().Contains(q))
+                        || l.PurchaseObjects.Any(o =>
+                            (o.OkpdCode != null && o.OkpdCode.ToLower().Contains(q))
+                            || (o.OkpdDescription != null && o.OkpdDescription.ToLower().Contains(q))
+                            || (o.KtruCode != null && o.KtruCode.ToLower().Contains(q))
+                            || (o.Name != null && o.Name.ToLower().Contains(q))
+                            || (o.Unit != null && o.Unit.ToLower().Contains(q))
+                            || (o.DetailedDescription != null && o.DetailedDescription.ToLower().Contains(q))))
+                    || t.Documents.Any(d =>
+                        d.FileName.ToLower().Contains(q)
+                        || d.OriginalUrl.ToLower().Contains(q)
+                        || (d.ContentType != null && d.ContentType.ToLower().Contains(q))
+                        || (d.Section != null && d.Section.ToLower().Contains(q))
+                        || (d.Description != null && d.Description.ToLower().Contains(q))));
+            }
+
+            return predicate;
         }
 
         public static IOrderedQueryable<Tender> ApplySort(IQueryable<Tender> query, TenderFeedSort sort)

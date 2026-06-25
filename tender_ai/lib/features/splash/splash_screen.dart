@@ -5,13 +5,13 @@ import 'package:tender_ai/core/storage/token_storage.dart';
 import 'package:go_router/go_router.dart';
 import 'package:tender_ai/core/api/api_client.dart';
 
-/// SmartTender splash screen.
+/// TenderScope splash screen.
 /// Animation timeline (~2.4s total):
 ///   0.15–1.20s  ring of magnifier draws (stroke)
 ///   0.55–1.10s  6 "tender" dots pop inside the lens
 ///   1.00–1.45s  handle of magnifier draws
 ///   1.25–1.80s  golden check mark draws inside the lens
-///   1.55s+      "Smart Tender" wordmark + tagline fade up
+///   1.55s+      "TenderScope" wordmark + tagline fade up
 ///   1.70–2.20s  diagonal shine sweep across the lens
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -133,9 +133,9 @@ class _SplashScreenState extends State<SplashScreen>
                         fontFamily: 'Manrope',
                       ),
                       children: [
-                        TextSpan(text: 'Smart'),
+                        TextSpan(text: 'Tender'),
                         TextSpan(
-                          text: 'Tender',
+                          text: 'Scope',
                           style: TextStyle(color: _accent),
                         ),
                       ],

@@ -53,5 +53,37 @@ namespace TenderAI.Infrastructure.Services
                 "CustomerAnalysisRequeue: {Count} tenders → state-2 for customer {Inn}",
                 tenderIds.Count, inn);
         }
+
+        public async Task InvalidateForCustomerAsync(string? inn)
+        {
+            inn = Regex.Replace(inn ?? "", @"\D+", "");
+            if (string.IsNullOrEmpty(inn)) return;
+
+            var scores = await _db.TenderScores
+                .Where(s =>
+                    s.Tender != null
+                    && s.Tender.Customer != null
+                    && s.Tender.Customer.Inn == inn
+                    && (s.CustomerAwareOverallScore != null
+                        || s.CustomerContextAppliedAt != null
+                        || s.DeepStatus == "done"))
+                .ToListAsync();
+
+            if (scores.Count == 0) return;
+
+            foreach (var score in scores)
+            {
+                score.CustomerAwareOverallScore = null;
+                score.CustomerContextAppliedAt = null;
+                score.OverallScore = score.TenderOnlyOverallScore;
+                score.DeepStatus = score.TenderOnlyOverallScore.HasValue ? "preliminary" : null;
+            }
+
+            await _db.SaveChangesAsync();
+
+            _log.LogInformation(
+                "CustomerAnalysisRequeue: invalidated customer-aware score for {Count} tenders of customer {Inn}",
+                scores.Count, inn);
+        }
     }
 }

@@ -61,6 +61,8 @@ namespace TenderAI.Infrastructure.Jobs
             // Сортируем по DeepAnalyzedAt ASC — давно не проверяли смотрим первыми.
             var candidates = await _db.TenderScores
                 .Where(s => s.DeepStatus == "done"
+                            && s.CustomerAwareOverallScore != null
+                            && s.CustomerContextAppliedAt != null
                             && s.Tender!.Url != null
                             && s.Tender.PublishedAt > ageCutoff)
                 .WhereTenderActiveForDeepAnalysis(nowUtc)

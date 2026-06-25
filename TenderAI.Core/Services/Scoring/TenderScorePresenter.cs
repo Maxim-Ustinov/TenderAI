@@ -37,19 +37,20 @@ namespace TenderAI.Core.Services
             score.TokensUsed = null;
         }
 
-        // Pro: customer-aware итог, если готов, иначе базовый. Статус выводим из
-        // stage-полей, а не из сырого DeepStatus: во время rerun (pending) или после
-        // сбоя state-2 клиент продолжает видеть последний валидный результат.
+        // Pro: customer-aware итог только если есть и сам балл, и marker провенанса
+        // CustomerContextAppliedAt. Иначе отдаём базовый state-1 и срезаем stale
+        // customer-aware поле из ответа, чтобы клиент не принял его за полный анализ.
         private static void ApplyProVisibility(TenderScore score)
         {
             var legacyOverall = score.OverallScore;
             var tenderOnly = score.TenderOnlyOverallScore ?? legacyOverall;
-            var customerAware = score.CustomerAwareOverallScore
-                ?? (score.DeepStatus == "done" ? legacyOverall : null);
+            var customerAware = score.CustomerAwareOverallScore;
+            var hasCustomerAware = customerAware.HasValue && score.CustomerContextAppliedAt.HasValue;
 
-            score.OverallScore = customerAware ?? tenderOnly;
-            score.DeepStatus = score.CustomerAwareOverallScore.HasValue ? "done"
-                : customerAware.HasValue ? "done"
+            score.OverallScore = hasCustomerAware ? customerAware : tenderOnly;
+            if (!hasCustomerAware)
+                score.CustomerAwareOverallScore = null;
+            score.DeepStatus = hasCustomerAware ? "done"
                 : tenderOnly.HasValue ? "preliminary"
                 : null;
         }

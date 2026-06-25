@@ -89,8 +89,6 @@ class _CustomerScreenState extends State<CustomerScreen> {
       ] else ...[
         _VerdictCard(stats: stats, formatPct: _formatPct),
         const SizedBox(height: 14),
-        _AiSummaryCard(stats: stats),
-        const SizedBox(height: 14),
         if (advanced != null) ...[
           _DataCompletenessCard(
             data: advanced.dataCompleteness,
@@ -173,6 +171,8 @@ class _CustomerScreenState extends State<CustomerScreen> {
             formatPct: _formatPct,
           ),
         ],
+        const SizedBox(height: 14),
+        _AiSummaryCard(stats: stats),
       ],
     ];
   }
@@ -904,6 +904,7 @@ class _AiSummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    final hasSummary = stats.aiSummary != null && stats.aiSummary!.isNotEmpty;
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -935,7 +936,7 @@ class _AiSummaryCard extends StatelessWidget {
                 ),
             ],
           ),
-          if (stats.aiSummary != null && stats.aiSummary!.isNotEmpty) ...[
+          if (hasSummary) ...[
             const SizedBox(height: 12),
             Text(
               stats.aiSummary!,
@@ -944,6 +945,54 @@ class _AiSummaryCard extends StatelessWidget {
                 fontSize: 13,
                 height: 1.45,
                 color: p.ink,
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: p.surface2.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: p.border.withValues(alpha: 0.8)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.hourglass_empty_rounded,
+                    size: 18,
+                    color: p.inkDim,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'ИИ анализ заказчика пока не готов',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: p.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Портрет появится после завершения сбора данных и генерации вывода.',
+                          style: TextStyle(
+                            fontFamily: 'Manrope',
+                            fontSize: 12,
+                            height: 1.35,
+                            color: p.inkDim,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

@@ -7,11 +7,11 @@ import 'package:go_router/go_router.dart';
 
 class ApiClient {
   // Базовый URL переопределяется через --dart-define=API_URL=...
-  // По умолчанию — постоянный named-туннель dev.smarttenderai.ru.
-  // Для продакшна:  flutter run --dart-define=API_URL=https://api.smarttenderai.ru
+  // По умолчанию — постоянный named-туннель dev.tenderscope.ru.
+  // Для продакшна:  flutter run --dart-define=API_URL=https://api.tenderscope.ru
   static const String _baseUrl = String.fromEnvironment(
     'API_URL',
-    defaultValue: 'https://dev.smarttenderai.ru',
+    defaultValue: 'https://dev.tenderscope.ru',
   );
 
   final TokenStorage tokenStorage = TokenStorage();

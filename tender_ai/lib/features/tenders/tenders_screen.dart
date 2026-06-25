@@ -37,18 +37,19 @@ class _TendersScreenState extends State<TendersScreen> {
 
   // Stale-while-revalidate: показываем последние данные мгновенно, бэк догоняет
   // фоном (тонкая полоска _isRevalidating вместо fullscreen-спиннера). Кеш — на
-  // сессию, в памяти; ключ profileId|sort.
+  // сессию, в памяти; ключ profileId|sort|parsedParams.
   final Map<String, _FeedSnapshot> _feedCache = {};
   bool _isRevalidating = false;
 
-  String _cacheKey(String profileId, TenderFeedSort sort) =>
-      '$profileId|${sort.name}';
+  String _cacheKey(String profileId, TenderFeedSort sort, String? params) =>
+      '$profileId|${sort.name}|${params ?? ''}';
 
   // Мгновенно поднимает на экран кеш текущих профиля+сортировки, если он есть.
   bool _hydrateFromCache() {
     final id = selectedProfile?.id;
     if (id == null) return false;
-    final cached = _feedCache[_cacheKey(id, _sort)];
+    final cached =
+        _feedCache[_cacheKey(id, _sort, selectedProfile?.parsedParams)];
     if (cached == null) return false;
     tenders = List.of(cached.items);
     totalCount = cached.total;
@@ -202,7 +203,11 @@ class _TendersScreenState extends State<TendersScreen> {
     final seq = ++_loadSeq;
     // Ключ фиксируем на момент старта запроса: поздний ответ после смены
     // профиля/сортировки должен лечь в СВОЙ кеш, а не в чужой.
-    final cacheKey = _cacheKey(selectedProfile!.id!, _sort);
+    final cacheKey = _cacheKey(
+      selectedProfile!.id!,
+      _sort,
+      selectedProfile!.parsedParams,
+    );
     setState(() => _isRevalidating = true);
     try {
       final result = await tenderService.getTenders(
@@ -306,7 +311,11 @@ class _TendersScreenState extends State<TendersScreen> {
     // Снимок seq: любой _loadTenders (смена профиля/сортировки/refresh) его
     // инкрементит — поздняя страница чужой выборки не доклеится к новой ленте.
     final seq = _loadSeq;
-    final cacheKey = _cacheKey(selectedProfile!.id!, _sort);
+    final cacheKey = _cacheKey(
+      selectedProfile!.id!,
+      _sort,
+      selectedProfile!.parsedParams,
+    );
     setState(() => isLoadingMore = true);
 
     final nextPage = currentPage + 1;
@@ -1051,6 +1060,9 @@ class _TendersScreenState extends State<TendersScreen> {
     final encoded = jsonEncode(params.toJson());
     profile.parsedParams = encoded;
     _invalidateProfileCache(profile.id!);
+    // Старый запрос ленты мог стартовать до изменения фильтров. Инвалидируем его,
+    // иначе поздний ответ перезатрёт локальное превью новой выборки.
+    _loadSeq++;
     setState(() {
       tenders = _localFilterPreview(prevItems, params);
       totalCount = tenders.length;
@@ -1218,8 +1230,10 @@ class _TendersScreenState extends State<TendersScreen> {
         );
       case TenderFeedSort.priceAsc:
         list.sort(
-          (x, y) =>
-              nullsLast(x.contractPrice?.startPrice, y.contractPrice?.startPrice),
+          (x, y) => nullsLast(
+            x.contractPrice?.startPrice,
+            y.contractPrice?.startPrice,
+          ),
         );
       case TenderFeedSort.priceDesc:
         list.sort(
@@ -1278,8 +1292,7 @@ class _TendersScreenState extends State<TendersScreen> {
     bool matches(Tender t) {
       final kws = f.keywords ?? const <String>[];
       if (kws.isNotEmpty) {
-        final hay = '${t.title ?? ''} ${t.customer?.organization ?? ''}'
-            .toLowerCase();
+        final hay = _keywordHaystack(t).toLowerCase();
         if (!kws.any((k) => hay.contains(k.toLowerCase()))) return false;
       }
       final laws = f.lawType ?? const <String>[];
@@ -1291,8 +1304,7 @@ class _TendersScreenState extends State<TendersScreen> {
         return false;
       }
       final readiness = f.scoreReadiness ?? const <String>[];
-      if (readiness.isNotEmpty &&
-          !readiness.contains(_scoreReadinessOf(t))) {
+      if (readiness.isNotEmpty && !readiness.contains(_scoreReadinessOf(t))) {
         return false;
       }
       final regions = f.regionCodes ?? const <String>[];
@@ -1325,10 +1337,96 @@ class _TendersScreenState extends State<TendersScreen> {
     return items.where(matches).toList();
   }
 
+  String _keywordHaystack(Tender t) {
+    final b = StringBuffer();
+    void add(Object? value) {
+      if (value == null) return;
+      final text = value.toString();
+      if (text.isNotEmpty) b.write(' $text');
+    }
+
+    add(t.id);
+    add(t.externalId);
+    add(t.title);
+    add(t.tenderType);
+    add(t.regionCode);
+    add(t.url);
+    add(t.sourcePlatform);
+    add(t.lawType);
+    add(t.stage);
+    add(t.planGraphPosition);
+    add(t.nationalRegime);
+    add(t.bankingSupport);
+
+    final c = t.customer;
+    add(c?.organization);
+    add(c?.inn);
+    add(c?.kpp);
+    add(c?.ogrn);
+    add(c?.region);
+    add(c?.location);
+    add(c?.postalAddress);
+    add(c?.responsiblePerson);
+    add(c?.email);
+    add(c?.phoneNumber);
+    add(c?.fax);
+    add(c?.additionalInformation);
+
+    add(t.contractPrice?.startPrice);
+    add(t.contractPrice?.currency);
+    add(t.contractPrice?.ikz);
+    add(t.tenderProcedure?.resultsLocation);
+    add(t.electronicPlatform?.name);
+    add(t.electronicPlatform?.url);
+    add(t.contractExecution?.description);
+    add(t.contractExecution?.startDescription);
+    add(t.contractConditions?.deliveryPlace);
+    add(t.bidAssurance?.order);
+    add(t.bidAssurance?.bankDetails);
+    add(t.executionAssurance?.order);
+    add(t.executionAssurance?.bankDetails);
+    add(t.qualityWarranty?.period);
+    add(t.qualityWarranty?.serviceInfo);
+    add(t.qualityWarranty?.producerRequirements);
+    add(t.participantRequirements?.additionalInfo);
+    for (final value
+        in t.participantRequirements?.privileges ?? const <String>[]) {
+      add(value);
+    }
+    for (final value
+        in t.participantRequirements?.requirements ?? const <String>[]) {
+      add(value);
+    }
+
+    for (final lot in t.lots) {
+      add(lot.lotExternalId);
+      add(lot.title);
+      add(lot.startPrice);
+      add(lot.currency);
+      add(lot.okpdCode);
+      add(lot.okpdDescription);
+      add(lot.okvedCode);
+      add(lot.okvedDescription);
+      add(lot.unit);
+      add(lot.quantity);
+      add(lot.pricePerUnit);
+      add(lot.detailedDescription);
+    }
+    for (final document in t.documents) {
+      add(document.fileName);
+      add(document.originalUrl);
+      add(document.contentType);
+      add(document.section);
+      add(document.description);
+    }
+
+    return b.toString();
+  }
+
   String _scoreReadinessOf(Tender t) {
     final score = t.tenderScore;
     if (score?.hasOverallScore != true) return 'none';
-    return score!.isFinal ? 'complete' : 'preliminary';
+    return score!.isOverallScoreFinal ? 'complete' : 'preliminary';
   }
 
   void _scrollToTop() {
@@ -1458,9 +1556,14 @@ class _TendersScreenState extends State<TendersScreen> {
                         onTap: _openFilters,
                       ),
                       const SizedBox(width: 8),
-                      _SortPill(
-                        option: _currentSortOption,
-                        onTap: _openSortPicker,
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: _SortPill(
+                            option: _currentSortOption,
+                            onTap: _openSortPicker,
+                          ),
+                        ),
                       ),
                       if (hasFilters) const SizedBox(width: 8),
                       if (hasFilters)
@@ -1469,25 +1572,24 @@ class _TendersScreenState extends State<TendersScreen> {
                           tooltip: 'Сбросить все фильтры',
                           onTap: _resetAllFilters,
                         ),
-                      if (hasFilters) const SizedBox(width: 10),
-                      if (hasFilters)
-                        Expanded(
-                          child: SizedBox(
-                            height: 32,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: filters.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: 6),
-                              itemBuilder: (_, i) => _FilterChip(
-                                label: filters[i].displayValue,
-                                onClose: () => _removeFilter(filters[i]),
-                              ),
-                            ),
-                          ),
-                        ),
                     ],
                   ),
+                  if (hasFilters) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 32,
+                      width: double.infinity,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: filters.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 6),
+                        itemBuilder: (_, i) => _FilterChip(
+                          label: filters[i].displayValue,
+                          onClose: () => _removeFilter(filters[i]),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

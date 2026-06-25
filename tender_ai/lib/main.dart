@@ -193,7 +193,7 @@ class MyApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           routerConfig: router,
           scaffoldMessengerKey: scaffoldMessengerKey,
-          title: 'TenderAI',
+          title: 'TenderScope',
           theme: _lightTheme,
           darkTheme: _darkTheme,
           themeMode: themeMode,

@@ -19,14 +19,14 @@ namespace TenderAI.Infrastructure.ExternalServices
         {
             await SendAsync(
                 email,
-                "Код подтверждения SmartTender",
+                "Код подтверждения TenderScope",
                 $"Ваш код подтверждения: {code}\n\n" +
                 "Код действителен 5 минут. Если вы не запрашивали регистрацию — проигнорируйте это письмо.",
                 $"""
                 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">
                   <h2 style="margin: 0 0 16px; color: #1a1b1f;">Код подтверждения</h2>
                   <p style="color: #5c5f66; font-size: 14px; line-height: 1.5;">
-                    Введите этот код в приложении SmartTender:
+                    Введите этот код в приложении TenderScope:
                   </p>
                   <div style="margin: 24px 0; padding: 20px; background: #f7f8fa; border-radius: 12px; text-align: center;">
                     <span style="font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #4f7cff;">{code}</span>
@@ -45,7 +45,7 @@ namespace TenderAI.Infrastructure.ExternalServices
             var user = _cfg["Smtp:Username"] ?? throw new InvalidOperationException("Smtp:Username not configured");
             var pass = _cfg["Smtp:Password"] ?? throw new InvalidOperationException("Smtp:Password not configured");
             var from = _cfg["Smtp:From"] ?? user;
-            var fromName = _cfg["Smtp:FromName"] ?? "SmartTender";
+            var fromName = _cfg["Smtp:FromName"] ?? "TenderScope";
 
             var msg = new MimeMessage();
             msg.From.Add(new MailboxAddress(fromName, from));

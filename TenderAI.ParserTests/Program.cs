@@ -24,8 +24,9 @@ var tests = new (string Name, Action Run)[]
     ("score presenter: free sees tender-only score with warning state", HtmlParserFixtureTests.PresenterFreeDoneReturnsTenderOnlyWithWarning),
     ("score presenter: pro preliminary falls back to tender-only", HtmlParserFixtureTests.PresenterProPreliminaryReturnsTenderOnly),
     ("score presenter: pro done returns customer-aware", HtmlParserFixtureTests.PresenterProDoneReturnsCustomerAware),
+    ("score presenter: pro stale customer-aware falls back to preliminary", HtmlParserFixtureTests.PresenterProStaleCustomerAwareFallsBackToPreliminary),
     ("score presenter: free legacy overall falls back to preliminary", HtmlParserFixtureTests.PresenterFreeLegacyOverallFallsBackToPreliminary),
-    ("score presenter: pro legacy done keeps overall", HtmlParserFixtureTests.PresenterProLegacyDoneKeepsOverall),
+    ("score presenter: pro legacy done without customer-aware is preliminary", HtmlParserFixtureTests.PresenterProLegacyDoneWithoutCustomerAwareIsPreliminary),
     ("customer organization parser: split combined INN/KPP text", HtmlParserFixtureTests.CustomerOrganizationParserSplitsCombinedInnKpp),
     ("parse coverage: tender flags", HtmlParserFixtureTests.ParseCoverageDetectsFilledFields),
     ("44-ФЗ contracts list: parse cards", Contracts44ListFixtureTests.ParseSearchPage_ExtractsCards),
@@ -52,6 +53,7 @@ var tests = new (string Name, Action Run)[]
     ("stats calculator: 44+223 combined into one aggregate", CustomerStatsCalculatorTests.Mix_44_And_223_Combined),
     ("tender feed sort: newest uses createdAt tie-breaker", TenderFeedSortTests.Newest_UsesCreatedAtTieBreaker),
     ("tender feed sort: price asc keeps missing prices last", TenderFeedSortTests.PriceAsc_MissingPricesLast),
+    ("tender feed filters: keywords search nested tender data", TenderFeedSortTests.Keywords_SearchNestedTenderData),
     ("tender feed filters: score readiness states", TenderFeedSortTests.ScoreReadiness_FiltersThreeStates),
     ("procurement method classifier: common methods", ProcurementMethodClassifierTests.CommonMethods),
     ("advanced stats calculator: empty contracts returns empty snapshot", CustomerAdvancedStatsCalculatorTests.Empty_ReturnsEmptySnapshot),
@@ -496,6 +498,7 @@ internal static class HtmlParserFixtureTests
             OverallScore = 61,
             DeepStatus = "done",
             Summary = "summary",
+            CustomerContextAppliedAt = DateTime.UtcNow,
         };
 
         TenderScorePresenter.Apply(score, hasActivePro: true);
@@ -505,6 +508,27 @@ internal static class HtmlParserFixtureTests
         Check.True(score.CustomerAwareOverallScore == 61, "pro done: customerAware intact");
         Check.True(score.DeepStatus == "done", "pro done: status done");
         Check.True(score.Summary == "summary", "pro done: deep fields kept");
+    }
+
+    public static void PresenterProStaleCustomerAwareFallsBackToPreliminary()
+    {
+        var score = new TenderScore
+        {
+            Id = Guid.NewGuid(),
+            TenderOnlyOverallScore = 82,
+            CustomerAwareOverallScore = 61,
+            OverallScore = 61,
+            DeepStatus = "done",
+            Summary = "summary",
+            CustomerContextAppliedAt = null,
+        };
+
+        TenderScorePresenter.Apply(score, hasActivePro: true);
+
+        Check.True(score.OverallScore == 82, "pro stale: overall = tenderOnly");
+        Check.True(score.DeepStatus == "preliminary", "pro stale: status preliminary");
+        Check.True(score.CustomerAwareOverallScore == null, "pro stale: customerAware stripped");
+        Check.True(score.Summary == "summary", "pro stale: deep fields kept");
     }
 
     public static void PresenterFreeLegacyOverallFallsBackToPreliminary()
@@ -525,7 +549,7 @@ internal static class HtmlParserFixtureTests
         Check.True(score.Summary == null, "free legacy: deep fields stripped");
     }
 
-    public static void PresenterProLegacyDoneKeepsOverall()
+    public static void PresenterProLegacyDoneWithoutCustomerAwareIsPreliminary()
     {
         var score = new TenderScore
         {
@@ -538,7 +562,8 @@ internal static class HtmlParserFixtureTests
         TenderScorePresenter.Apply(score, hasActivePro: true);
 
         Check.True(score.OverallScore == 74, "pro legacy: overall kept");
-        Check.True(score.DeepStatus == "done", "pro legacy: status done");
+        Check.True(score.DeepStatus == "preliminary", "pro legacy: status preliminary");
+        Check.True(score.CustomerAwareOverallScore == null, "pro legacy: no customer-aware");
         Check.True(score.Summary == "legacy summary", "pro legacy: deep fields kept");
     }
 
@@ -1977,6 +2002,59 @@ internal static class TenderFeedSortTests
         Check.Equal(noPrice.Id, sorted[2].Id, "missing price last");
     }
 
+    public static void Keywords_SearchNestedTenderData()
+    {
+        var published = new DateTime(2026, 06, 06, 0, 0, 0, DateTimeKind.Utc);
+        var target = Tender("00000000-0000-0000-0000-000000000001", published, 1);
+        target.Title = "Поставка оборудования";
+        target.Customer = new Customer
+        {
+            Organization = "ГБУ Колледж полиции",
+            Inn = "7728123456",
+            Kpp = "772801001"
+        };
+        target.Lots.Add(new TenderLot
+        {
+            Id = Guid.NewGuid(),
+            TenderId = target.Id,
+            LotNumber = 1,
+            OkpdCode = "27.12.22.000",
+            DetailedDescription = "Выключатель автоматический"
+        });
+        target.Documents.Add(new TenderDocument
+        {
+            Id = Guid.NewGuid(),
+            TenderId = target.Id,
+            FileName = "Техническое задание.pdf",
+            OriginalUrl = "https://example.test/tz.pdf",
+            Section = "Документация"
+        });
+
+        var other = Tender("00000000-0000-0000-0000-000000000002", published, 2);
+        other.Title = "Ремонт кровли";
+        other.Customer = new Customer { Inn = "2536000000" };
+
+        var list = new[] { target, other }.AsQueryable();
+
+        var byInn = TenderAI.Core.Services.TenderService
+            .ApplyFilters(list, new ParsedSearchParams { Keywords = ["7728123456"] })
+            .Select(t => t.Id)
+            .ToHashSet();
+        Check.True(byInn.SetEquals([target.Id]), "keyword: customer inn");
+
+        var byOkpd = TenderAI.Core.Services.TenderService
+            .ApplyFilters(list, new ParsedSearchParams { Keywords = ["27.12.22"] })
+            .Select(t => t.Id)
+            .ToHashSet();
+        Check.True(byOkpd.SetEquals([target.Id]), "keyword: lot okpd");
+
+        var byDocument = TenderAI.Core.Services.TenderService
+            .ApplyFilters(list, new ParsedSearchParams { Keywords = ["техническое"] })
+            .Select(t => t.Id)
+            .ToHashSet();
+        Check.True(byDocument.SetEquals([target.Id]), "keyword: document name");
+    }
+
     public static void ScoreReadiness_FiltersThreeStates()
     {
         var published = new DateTime(2026, 06, 06, 0, 0, 0, DateTimeKind.Utc);
@@ -1999,6 +2077,7 @@ internal static class TenderFeedSortTests
             OverallScore = 74,
             TenderOnlyOverallScore = 62,
             CustomerAwareOverallScore = 74,
+            CustomerContextAppliedAt = DateTime.UtcNow,
             Profitability = 62,
             Competition = 40
         };
@@ -2007,6 +2086,8 @@ internal static class TenderFeedSortTests
         {
             DeepStatus = "done",
             OverallScore = 80,
+            TenderOnlyOverallScore = 80,
+            CustomerAwareOverallScore = 91,
             Profitability = 80,
             Competition = 20
         };
@@ -2023,13 +2104,13 @@ internal static class TenderFeedSortTests
             .ApplyFilters(list, new ParsedSearchParams { ScoreReadiness = ["preliminary"] })
             .Select(t => t.Id)
             .ToHashSet();
-        Check.True(prelim.SetEquals([preliminary.Id]), "preliminary readiness");
+        Check.True(prelim.SetEquals([preliminary.Id, legacyComplete.Id]), "preliminary readiness");
 
         var full = TenderAI.Core.Services.TenderService
             .ApplyFilters(list, new ParsedSearchParams { ScoreReadiness = ["complete"] })
             .Select(t => t.Id)
             .ToHashSet();
-        Check.True(full.SetEquals([complete.Id, legacyComplete.Id]), "complete readiness");
+        Check.True(full.SetEquals([complete.Id]), "complete readiness");
     }
 
     private static Tender Tender(

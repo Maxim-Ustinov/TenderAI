@@ -138,7 +138,7 @@ namespace TenderAI.Infrastructure.Jobs
             List<string> reasons,
             int recentMinutes)
         {
-            var subject = $"[SmartTender] Parser warning: {recent.ParserName}";
+            var subject = $"[TenderScope] Parser warning: {recent.ParserName}";
             var body = new StringBuilder();
             body.AppendLine($"Parser: {recent.ParserName}");
             body.AppendLine($"Window: last {recentMinutes} minutes");

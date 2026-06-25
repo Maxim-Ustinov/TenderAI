@@ -142,8 +142,14 @@ namespace TenderAI.Infrastructure.Jobs
                     $"Tender {tenderId} HTML not yet enriched (waiting for HtmlParseJob)");
             }
 
-            // 3. Уже финал — без форса не трогаем.
-            if (!forceReanalyze && (score.DeepStatus == "done" || score.DeepStatus == "skipped"))
+            // 3. Уже финал — без форса не трогаем. "done" считаем финалом только с
+            //    customer-aware итогом; legacy/неполный done не блокируем — его дешёвый
+            //    догон делает ApplyCustomerContext по созреванию заказчика, а не этот путь.
+            if (!forceReanalyze
+                && ((score.DeepStatus == "done"
+                        && score.CustomerAwareOverallScore.HasValue
+                        && score.CustomerContextAppliedAt.HasValue)
+                    || score.DeepStatus == "skipped"))
             {
                 _log.LogDebug("Tender {Id}: analysis already {Status}", tenderId, score.DeepStatus);
                 return;
