@@ -14,10 +14,14 @@ class ApiClient {
     defaultValue: 'https://dev.tenderscope.ru',
   );
 
-  final TokenStorage tokenStorage = TokenStorage();
-  final Dio dio = Dio();
+  final TokenStorage tokenStorage;
+  final Dio dio;
+  static Future<void>? _sessionInvalidation;
 
-  ApiClient() {
+  ApiClient({Dio? dio, TokenStorage? tokenStorage})
+    : dio = dio ?? Dio(),
+      tokenStorage = tokenStorage ?? TokenStorage() {
+    final dio = this.dio;
     dio.options.baseUrl = _baseUrl;
     dio.options.connectTimeout = const Duration(seconds: 30);
     dio.options.receiveTimeout = const Duration(seconds: 60);
@@ -26,42 +30,84 @@ class ApiClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          final token = await tokenStorage.getToken();
-          if (token != null) {
-            options.headers['Authorization'] = 'Bearer $token';
-          }
-          handler.next(options);
-        },
-        onError: (e, handler) async {
-          if (e.response?.statusCode == 401) {
-            // Бэк возвращает body вида {"reason":"session_revoked"|"token_invalid"|...}
-            // Достаём reason, чтобы показать понятный тост пользователю.
-            final reason = _extractReason(e.response?.data);
-
-            await tokenStorage.clearSession();
-
-            final ctx = navigatorKey.currentContext;
-            if (ctx != null && ctx.mounted) {
-              final message = reason == 'session_revoked'
-                  ? 'Вы вошли в аккаунт на другом устройстве. Сессия завершена.'
-                  : 'Сессия истекла. Войдите снова.';
-              ScaffoldMessenger.of(ctx).showAppSnackBar(
-                SnackBar(
-                  content: Text(message),
-                  duration: const Duration(seconds: 3),
-                ),
-              );
-              ctx.go('/login');
+          try {
+            if (options.extra['anonymous'] != true) {
+              final token = await this.tokenStorage.getToken();
+              if (token != null) {
+                options.headers['Authorization'] = 'Bearer $token';
+              }
             }
+            handler.next(options);
+          } catch (error, stackTrace) {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                error: error,
+                stackTrace: stackTrace,
+              ),
+            );
           }
-          handler.next(e);
+        },
+        onError: (error, handler) async {
+          try {
+            if (error.response?.statusCode == 401 &&
+                error.requestOptions.extra['anonymous'] != true) {
+              await _invalidateSession(error);
+            }
+          } catch (error, stackTrace) {
+            FlutterError.reportError(
+              FlutterErrorDetails(
+                exception: error,
+                stack: stackTrace,
+                library: 'TenderScope API client',
+              ),
+            );
+          } finally {
+            handler.next(error);
+          }
         },
       ),
     );
   }
 
-  Future<Response> post(String path, dynamic data) async {
-    return await dio.post(path, data: data);
+  Future<void> _invalidateSession(DioException error) async {
+    final authorization = error.requestOptions.headers['Authorization'];
+    if (authorization == null) return;
+    final pending = _sessionInvalidation;
+    if (pending != null) await pending;
+    final currentToken = await tokenStorage.getToken();
+    if (currentToken == null || authorization != 'Bearer $currentToken') return;
+    if (_sessionInvalidation != null) return;
+
+    final invalidation = _clearSession(error.response?.data);
+    _sessionInvalidation = invalidation;
+    try {
+      await invalidation;
+    } finally {
+      _sessionInvalidation = null;
+    }
+  }
+
+  Future<void> _clearSession(dynamic data) async {
+    await tokenStorage.clearSession();
+    final ctx = navigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    final reason = _extractReason(data);
+    final message = reason == 'session_revoked'
+        ? 'Вы вошли в аккаунт на другом устройстве. Сессия завершена.'
+        : 'Сессия истекла. Войдите снова.';
+    ScaffoldMessenger.maybeOf(ctx)?.showAppSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 3)),
+    );
+    ctx.go('/login');
+  }
+
+  Future<Response> post(String path, dynamic data, {bool anonymous = false}) {
+    return dio.post(
+      path,
+      data: data,
+      options: anonymous ? Options(extra: {'anonymous': true}) : null,
+    );
   }
 
   Future<Response> get(String path) async {

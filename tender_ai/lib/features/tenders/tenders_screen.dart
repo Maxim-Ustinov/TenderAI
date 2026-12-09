@@ -255,10 +255,14 @@ class _TendersScreenState extends State<TendersScreen> {
   }
 
   Future<void> _saveTender(Tender tender) async {
-    // Optimistic: POST уходит сразу, снэк — не дожидаясь ответа; при отказе
-    // заменяем снэк ошибкой. «Отмена» дожидается save, чтобы delete не обогнал.
-    // showAppSnackBar чистит очередь, чтобы быстрые сохранения не копили снэки.
-    final saveFuture = savedService.save(tender.id);
+    final ok = await savedService.save(tender.id);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showAppSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить тендер')),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showAppSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
@@ -287,18 +291,13 @@ class _TendersScreenState extends State<TendersScreen> {
           label: 'Отмена',
           textColor: context.pal.accent2,
           onPressed: () async {
-            if (await saveFuture) savedService.delete(tender.id);
+            final deleted = await savedService.delete(tender.id);
+            if (!mounted || deleted) return;
+            ScaffoldMessenger.of(context).showAppSnackBar(
+              const SnackBar(content: Text('Не удалось отменить сохранение')),
+            );
           },
         ),
-      ),
-    );
-
-    final ok = await saveFuture;
-    if (!mounted || ok) return;
-    ScaffoldMessenger.of(context).showAppSnackBar(
-      const SnackBar(
-        content: Text('Не удалось сохранить тендер'),
-        duration: Duration(seconds: 2),
       ),
     );
   }
