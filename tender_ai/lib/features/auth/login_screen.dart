@@ -5,14 +5,16 @@ import 'package:go_router/go_router.dart';
 import 'package:tender_ai/features/widgets/auth_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.authService});
+
+  final AuthService? authService;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final AuthService authService = AuthService();
+  late final AuthService authService = widget.authService ?? AuthService();
   final TokenStorage tokenStorage = TokenStorage();
   final emailController = TextEditingController();
   final passwordController = TextEditingController();

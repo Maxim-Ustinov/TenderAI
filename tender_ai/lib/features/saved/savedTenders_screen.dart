@@ -7,16 +7,21 @@ import 'package:tender_ai/features/tenders/tender_card.dart';
 import 'package:tender_ai/features/tenders/tender_screen.dart';
 
 class SavedTendersScreen extends StatefulWidget {
-  const SavedTendersScreen({super.key});
+  const SavedTendersScreen({super.key, this.savedService});
+
+  final SavedService? savedService;
 
   @override
   State<SavedTendersScreen> createState() => _SavedTendersScreenState();
 }
 
 class _SavedTendersScreenState extends State<SavedTendersScreen> {
-  final SavedService savedService = SavedService();
+  late final SavedService savedService = widget.savedService ?? SavedService();
+  final _removing = <String>{};
   List<Tender> tenders = [];
   bool isLoading = true;
+  bool _refreshing = false;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -25,20 +30,43 @@ class _SavedTendersScreenState extends State<SavedTendersScreen> {
   }
 
   Future<void> _load() async {
-    final result = await savedService.getSaved();
-    if (!mounted) return;
-    setState(() {
-      tenders = result;
-      isLoading = false;
-    });
+    if (_refreshing || _removing.isNotEmpty) return;
+    _refreshing = true;
+    try {
+      final result = await savedService.getSaved();
+      if (!mounted) return;
+      setState(() {
+        tenders = result;
+        _loadFailed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadFailed = true);
+      if (tenders.isNotEmpty) _showMessage('Не удалось обновить список');
+    } finally {
+      _refreshing = false;
+      if (mounted) setState(() => isLoading = false);
+    }
   }
 
-  Future<void> _remove(Tender tender) async {
-    await savedService.delete(tender.id);
-    if (!mounted) return;
-    setState(() {
-      tenders.removeWhere((t) => t.id == tender.id);
-    });
+  Future<bool> _confirmRemove(Tender tender) async {
+    if (_refreshing || !_removing.add(tender.id)) return false;
+    final deleted = await savedService.delete(tender.id);
+    if (!mounted) return false;
+    _removing.remove(tender.id);
+    if (deleted) {
+      setState(() => tenders.removeWhere((item) => item.id == tender.id));
+      _showMessage('Удалено из избранного');
+    } else {
+      _showMessage('Не удалось удалить закупку. Попробуйте снова.');
+    }
+    return deleted;
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showAppSnackBar(SnackBar(content: Text(message)));
   }
 
   String _plural(int n, String one, String few, String many) {
@@ -110,8 +138,24 @@ class _SavedTendersScreenState extends State<SavedTendersScreen> {
           Expanded(
             child: isLoading
                 ? Center(child: CircularProgressIndicator(color: p.accent))
+                : _loadFailed && tenders.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Не удалось загрузить сохранённые закупки'),
+                        TextButton(
+                          onPressed: _load,
+                          child: const Text('Повторить'),
+                        ),
+                      ],
+                    ),
+                  )
                 : tenders.isEmpty
-                ? _EmptySaved(onBack: () => Navigator.pop(context))
+                ? RefreshIndicator(
+                    onRefresh: _load,
+                    child: _EmptySaved(onBack: () => Navigator.pop(context)),
+                  )
                 : RefreshIndicator(
                     color: p.accent,
                     backgroundColor: p.surface,
@@ -158,37 +202,8 @@ class _SavedTendersScreenState extends State<SavedTendersScreen> {
                               ],
                             ),
                           ),
-                          onDismissed: (_) {
-                            _remove(tender);
-                            ScaffoldMessenger.of(context).showAppSnackBar(
-                              SnackBar(
-                                behavior: SnackBarBehavior.floating,
-                                backgroundColor: p.surface2,
-                                margin: const EdgeInsets.all(16),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                content: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.bookmark_remove_rounded,
-                                      color: p.red,
-                                      size: 20,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      'Удалено из избранного',
-                                      style: TextStyle(
-                                        color: p.ink,
-                                        fontFamily: 'Manrope',
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                duration: const Duration(seconds: 2),
-                              ),
-                            );
-                          },
+                          confirmDismiss: (_) => _confirmRemove(tender),
+                          resizeDuration: null,
                           child: TenderCard(
                             tender: tender,
                             onTap: () => Navigator.push(

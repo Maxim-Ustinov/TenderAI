@@ -23,7 +23,9 @@ class SendCodeResult {
 }
 
 class AuthService {
-  final ApiClient apiClient = ApiClient();
+  final ApiClient apiClient;
+
+  AuthService({ApiClient? apiClient}) : apiClient = apiClient ?? ApiClient();
   final TokenStorage tokenStorage = TokenStorage();
 
   Future<String?> login(String email, String password) async {
@@ -31,7 +33,7 @@ class AuthService {
       final response = await apiClient.post('/api/auth/login', {
         'email': email,
         'password': password,
-      });
+      }, anonymous: true);
       final user = response.data['user'];
       await tokenStorage.saveName(user?['name']?.toString() ?? '');
       await tokenStorage.saveEmail(user?['email']?.toString() ?? '');
@@ -48,7 +50,7 @@ class AuthService {
       await apiClient.post('/api/auth/send-code', {
         'email': email,
         'captchaToken': captchaToken,
-      });
+      }, anonymous: true);
       return SendCodeResult.ok();
     } on DioException catch (e) {
       final code = e.response?.statusCode;
@@ -96,7 +98,7 @@ class AuthService {
         'email': email,
         'password': password,
         'code': code,
-      });
+      }, anonymous: true);
       return null;
     } on DioException catch (e) {
       final status = e.response?.statusCode;

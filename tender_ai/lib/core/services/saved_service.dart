@@ -2,7 +2,9 @@ import 'package:tender_ai/core/api/api_client.dart';
 import 'package:tender_ai/core/models/tender.dart';
 
 class SavedService {
-  final ApiClient apiClient = ApiClient();
+  final ApiClient apiClient;
+
+  SavedService({ApiClient? apiClient}) : apiClient = apiClient ?? ApiClient();
 
   Future<bool> save(String tenderId) async {
     try {
